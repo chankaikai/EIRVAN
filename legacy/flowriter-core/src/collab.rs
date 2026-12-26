@@ -405,6 +405,10 @@ impl Session {
                 while !stop.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
+                            // Windows 上接受到的套接字会继承监听端的非阻塞设置
+                            if stream.set_nonblocking(false).is_err() {
+                                continue;
+                            }
                             let (shared, stop, cb, code) = (shared.clone(), stop.clone(), cb.clone(), code.clone());
                             std::thread::spawn(move || serve_client(stream, shared, stop, cb, code));
                         }
