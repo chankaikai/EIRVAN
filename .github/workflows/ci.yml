@@ -1,0 +1,20 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo fmt -p eirvan-domain -p eirvan-storage -p eirvan-time-machine -- --check
+      - run: cargo clippy -p eirvan-domain -p eirvan-storage -p eirvan-time-machine --all-targets --no-deps -- -D warnings
+      - run: cargo test --workspace --locked

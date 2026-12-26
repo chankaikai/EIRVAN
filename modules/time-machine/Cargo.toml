@@ -1,0 +1,12 @@
+[package]
+name = "eirvan-time-machine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+eirvan-domain = { path = "../../crates/domain" }
+flowriter-core = { path = "../../legacy/flowriter-core" }
+
+[dev-dependencies]
+tempfile.workspace = true
