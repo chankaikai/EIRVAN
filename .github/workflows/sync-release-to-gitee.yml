@@ -1,0 +1,44 @@
+
+name: Sync GitHub Release to Gitee
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  sync-release:
+    name: Sync Release to Gitee
+    if: github.event.release.prerelease == false && github.event.release.draft == false
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download GitHub Release Assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir -p release-assets
+          gh release download "$TAG_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir release-assets || {
+              echo "No downloadable assets found or download failed."
+              exit 1
+            }
+
+      - name: Create Gitee Release and Upload Assets
+        uses: nICEnnnnnnnLee/action-gitee-release@master
+        with:
+          gitee_action: create_release
+          gitee_owner: lu-chen-0213
+          gitee_repo: EIRVAN
+          gitee_token: ${{ secrets.GITEE_TOKEN }}
+          gitee_tag_name: ${{ github.event.release.tag_name }}
+          gitee_release_name: ${{ github.event.release.name }}
+          gitee_release_body: ${{ github.event.release.body }}
+          gitee_target_commitish: main
+          gitee_upload_retry_times: 3
+          gitee_files: |
+            release-assets/*
