@@ -15,6 +15,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show
-      - run: cargo fmt -p eirvan-domain -p eirvan-storage -p eirvan-time-machine -- --check
-      - run: cargo clippy -p eirvan-domain -p eirvan-storage -p eirvan-time-machine --all-targets --no-deps -- -D warnings
+      - run: cargo fmt -p eirvan-domain -p eirvan-storage -p eirvan-time-machine -p eirvan-ui-adapter -- --check
+      - run: cargo clippy -p eirvan-domain -p eirvan-storage -p eirvan-time-machine -p eirvan-ui-adapter --all-targets --no-deps -- -D warnings
       - run: cargo test --workspace --locked

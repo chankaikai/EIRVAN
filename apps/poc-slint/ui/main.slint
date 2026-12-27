@@ -1,0 +1,156 @@
+import { TextEdit, Palette } from "std-widgets.slint";
+
+export global Theme {
+    in property <color> base;
+    in property <color> surface;
+    in property <color> elevated;
+    in property <color> text-primary;
+    in property <color> text-secondary;
+    in property <color> border;
+    in property <color> accent;
+    in property <length> radius;
+    in property <length> space;
+    in property <duration> motion;
+}
+
+export struct TabItem { title: string, dirty: bool }
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 32px;
+    min-width: label.preferred-width + 2 * Theme.space;
+    border-radius: Theme.radius;
+    background: on || touch.has-hover ? Theme.elevated : transparent;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    animate background { duration: Theme.motion; }
+    label := Text { text: root.text; color: Theme.text-primary; }
+    focus := FocusScope {
+        key-pressed(e) => {
+            if e.text == "\n" || e.text == " " { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Bar inherits Rectangle {
+    height: 40px;
+    background: Theme.surface.with-alpha(0.82);
+    HorizontalLayout {
+        padding: 4px;
+        spacing: Theme.space;
+        alignment: start;
+        @children
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "EIRVAN POC (Slint)";
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    min-width: 640px;
+    min-height: 420px;
+    background: Theme.base;
+
+    in property <[TabItem]> tabs;
+    in property <bool> dark: true;
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    in property <int> active;
+    in property <string> status;
+    in-out property <string> document <=> editor.text;
+    in-out property <bool> left-open;
+    in-out property <bool> right-open;
+    in-out property <bool> confirm-close;
+
+    callback new-tab;
+    callback select-tab(int);
+    callback close-tab(int);
+    callback discard-tab;
+    callback edited(string);
+    callback toggle-theme;
+
+    forward-focus: keys;
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if e.modifiers.control && e.text == "n" { root.new-tab(); return accept; }
+            if e.modifiers.control && e.text == "w" { root.close-tab(root.active); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            Bar {
+                Btn { text: "左侧栏"; on: root.left-open; clicked => { root.left-open = !root.left-open; } }
+                Btn { text: "右侧栏"; on: root.right-open; clicked => { root.right-open = !root.right-open; } }
+                Btn { text: "深色/亮色"; clicked => { root.toggle-theme(); } }
+            }
+            Bar {
+                Btn { text: "新建  Ctrl+N"; clicked => { root.new-tab(); } }
+                Btn { text: "关闭  Ctrl+W"; clicked => { root.close-tab(root.active); } }
+            }
+            HorizontalLayout {
+                height: 36px;
+                alignment: start;
+                spacing: 2px;
+                for tab[i] in root.tabs: Btn {
+                    text: tab.title + (tab.dirty ? "  ●" : "");
+                    on: i == root.active;
+                    clicked => { root.select-tab(i); }
+                }
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                if root.left-open: Rectangle {
+                    width: 200px;
+                    background: Theme.surface;
+                    Text { x: Theme.space; y: Theme.space; text: "文件（占位）"; color: Theme.text-secondary; }
+                }
+                editor := TextEdit {
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                    edited(t) => { root.edited(t); }
+                }
+                if root.right-open: Rectangle {
+                    width: 220px;
+                    background: Theme.surface;
+                    Text { x: Theme.space; y: Theme.space; text: "大纲（占位）"; color: Theme.text-secondary; }
+                }
+            }
+            Rectangle {
+                height: 26px;
+                background: Theme.surface;
+                Text { x: Theme.space; text: root.status; color: Theme.text-secondary; height: parent.height; vertical-alignment: center; }
+            }
+        }
+    }
+
+    if root.confirm-close: Rectangle {
+        background: black.with-alpha(0.4);
+        TouchArea {}
+        Rectangle {
+            width: 320px;
+            height: 130px;
+            background: Theme.elevated;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: 2 * Theme.space;
+                spacing: Theme.space;
+                Text { text: "此标签有未保存内容"; color: Theme.text-primary; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.space;
+                    Btn { text: "取消"; clicked => { root.confirm-close = false; } }
+                    Btn { text: "放弃并关闭"; clicked => { root.discard-tab(); } }
+                }
+            }
+        }
+    }
+}

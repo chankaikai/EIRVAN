@@ -11,4 +11,5 @@ cargo test --workspace
 - `crates/`：领域层与存储层
 - `modules/`：功能模块（适配层）
 - `legacy/`：从 Flowriter 复用的实现，见 `legacy/PROVENANCE.md`
-- `docs/`：复用清单与 ADR
+- `apps/`：UI 框架原型
+- `docs/`：复用清单、ADR 与 POC 记录

@@ -1,0 +1,20 @@
+[package]
+name = "eirvan-poc-slint"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+eirvan-ui-adapter = { path = "../../crates/ui-adapter" }
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

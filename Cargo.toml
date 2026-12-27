@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/storage", "modules/time-machine", "legacy/flowriter-core"]
+members = ["crates/domain", "crates/storage", "crates/ui-adapter", "modules/time-machine", "legacy/flowriter-core"]
+exclude = ["apps"]
 
 [workspace.package]
 version = "0.1.0"

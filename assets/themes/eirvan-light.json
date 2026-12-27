@@ -1,0 +1,13 @@
+{
+  "id": "eirvan.light",
+  "version": "0.1.0",
+  "color": {
+    "surface": { "base": "#F4F3F1", "primary": "#FBFAF8", "elevated": "#FFFFFF" },
+    "text": { "primary": "#1D2025", "secondary": "#4D545F", "disabled": "#8A919C" },
+    "border": { "default": "#00000024" },
+    "accent": { "primary": "#2F5F96" }
+  },
+  "radius": { "control": 10, "panel": 16 },
+  "spacing": { "s1": 4, "s2": 8, "s3": 12, "s4": 16 },
+  "motion": { "normal_ms": 160 }
+}

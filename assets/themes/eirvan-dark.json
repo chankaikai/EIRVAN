@@ -1,0 +1,13 @@
+{
+  "id": "eirvan.dark",
+  "version": "0.1.0",
+  "color": {
+    "surface": { "base": "#17191D", "primary": "#202329", "elevated": "#292E35" },
+    "text": { "primary": "#F0F2F5", "secondary": "#B5BBC5", "disabled": "#737B87" },
+    "border": { "default": "#FFFFFF24" },
+    "accent": { "primary": "#83A9D8" }
+  },
+  "radius": { "control": 10, "panel": 16 },
+  "spacing": { "s1": 4, "s2": 8, "s3": 12, "s4": 16 },
+  "motion": { "normal_ms": 160 }
+}

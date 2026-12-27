@@ -48,6 +48,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "eirvan-ui-adapter"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "errno"
 version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"

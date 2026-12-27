@@ -1,0 +1,28 @@
+name: UI POC
+on:
+  push:
+    branches: [main]
+    paths: ["apps/**", "crates/ui-adapter/**", "assets/themes/**", ".github/workflows/ui-poc.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        poc: [slint, egui]
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/poc-${{ matrix.poc }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt -- --check
+      - run: cargo clippy --release --locked -- -D warnings
+      - run: cargo build --release --locked
+      - run: '"{0:N1} MB" -f ((Get-Item target/release/eirvan-poc-${{ matrix.poc }}.exe).Length / 1MB)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eirvan-poc-${{ matrix.poc }}
+          path: apps/poc-${{ matrix.poc }}/target/release/eirvan-poc-${{ matrix.poc }}.exe
