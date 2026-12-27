@@ -1,7 +1,7 @@
 # UI 框架 POC 记录（手册 33.5.2）
 
-原型：`apps/poc-slint`、`apps/poc-egui`，共用 `crates/ui-adapter` 的界面状态和主题 Token。
-Win32 + Direct2D/DirectWrite/DirectComposition、Iced 的原型尚未做。
+原型：`apps/poc-slint`、`apps/poc-egui`、`apps/poc-iced`、`apps/poc-win32`，共用 `crates/ui-adapter` 的界面状态和主题 Token。
+下表只列 Slint 与 egui。Iced 与 Win32 见表后。DirectComposition 尚未使用。
 
 “Linux 通过”指在虚拟显示器里操作过。它不能代替 Windows 实机结果。
 
@@ -27,6 +27,12 @@ Win32 + Direct2D/DirectWrite/DirectComposition、Iced 的原型尚未做。
 | 18 | 启动和退出 | 已做 | 待实机 | 待实机 |
 | 19 | 安装包体积 | CI 打印 exe 体积（尚无安装包） | 见 CI | 见 CI |
 | 20 | 空闲内存 | | 待实机 | 待实机 |
+
+## Iced 与 Win32
+
+- Iced：第 1、3、5、8、14 项在 Linux 虚拟显示器通过（确认框为窗口内弹层）。第 4、18 项已做，待实机。
+- Win32：第 1、3、5、8、14 项在 GitHub Actions 的 Windows 机器上运行通过（仅英文和数字输入）。第 9 项原生菜单已做。第 10 项托盘图标已写，未验证。编辑区复用系统 RichEdit。
+- Win32 已知缺口：自绘的工具按钮和标签没有无障碍信息，也不能用 Tab 键聚焦，可经原生菜单操作大部分命令（不能切换标签）。深色模式下菜单栏仍是浅色。
 
 持续编辑、窗口缩放、滚动和长时间运行（33.5.2 末段）均未测。
 

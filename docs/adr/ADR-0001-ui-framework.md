@@ -19,7 +19,7 @@ Proposed
 未决定。
 
 ## 理由
-已有 Slint 与 egui 原型，实机数据未取得。见 `docs/testing/ui-poc.md`。
+四个候选均有原型，实机数据未取得。见 `docs/testing/ui-poc.md`。
 
 ## 缺点与风险
 当前原型使用框架自带的文本框。EIRVAN 的块级编辑器要求可能超出其能力。
