@@ -127,6 +127,10 @@ export component MainWindow inherits Window {
     in-out property <bool> show-bottom: false;
     in property <string> bottom-text;
     callback toggle-bottom();
+    // 手册 7.7.4/7.10.5 侧栏调宽+尺寸记忆
+    in-out property <length> left-w: 240px;
+    in-out property <length> right-w: 240px;
+    callback save-layout(length, length);
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
     in-out property <int> cursor-line;
@@ -399,7 +403,7 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
                 // 左侧栏：搜索 + 文档列表 + 标签面板（列表均虚拟化）
                 Rectangle {
-                    width: root.focus-mode || !root.show-left ? 0px : 240px;
+                    width: root.focus-mode || !root.show-left ? 0px : root.left-w;
                     visible: !root.focus-mode && root.show-left;
                     background: Theme.glass-sidebar;
                     VerticalLayout {
@@ -610,7 +614,19 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                Rectangle { width: 1px; background: Theme.border; }
+                Rectangle {
+                    width: 5px;
+                    background: left-drag.has-hover || left-drag.pressed ? Theme.accent : Theme.border;
+                    left-drag := TouchArea {
+                        mouse-cursor: ew-resize;
+                        moved => {
+                            root.left-w = max(160px, min(480px, root.left-w + (self.mouse-x - self.pressed-x)));
+                        }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.up) { root.save-layout(root.left-w, root.right-w); }
+                        }
+                    }
+                }
                 // 编辑区：普通文档可编辑；大文件走行虚拟化
                 if !root.palette-mode && !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && !root.large-mode: HorizontalLayout {
                     horizontal-stretch: 1;
@@ -929,10 +945,22 @@ export component MainWindow inherits Window {
                         Btn { text: "复位"; clicked => { root.graph-zoom(0); } }
                     }
                 }
-                Rectangle { width: 1px; background: Theme.border; }
+                Rectangle {
+                    width: 5px;
+                    background: right-drag.has-hover || right-drag.pressed ? Theme.accent : Theme.border;
+                    right-drag := TouchArea {
+                        mouse-cursor: ew-resize;
+                        moved => {
+                            root.right-w = max(160px, min(480px, root.right-w - (self.mouse-x - self.pressed-x)));
+                        }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.up) { root.save-layout(root.left-w, root.right-w); }
+                        }
+                    }
+                }
                 // 右侧栏：双链与反向链接（手册 38.10）
                 Rectangle {
-                    width: root.focus-mode || !root.show-right ? 0px : 240px;
+                    width: root.focus-mode || !root.show-right ? 0px : root.right-w;
                     visible: !root.focus-mode && root.show-right;
                     background: Theme.glass-sidebar;
                     VerticalLayout {
