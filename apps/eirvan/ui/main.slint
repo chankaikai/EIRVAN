@@ -92,6 +92,7 @@ export component MainWindow inherits Window {
     callback nav-back;
     callback nav-forward;
     callback find-step(int);
+    callback goto-line(string);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -208,6 +209,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "0" { root.font-delta(0); return accept; }
             if e.modifiers.control && e.text == "." { root.find-step(1); return accept; }
             if e.modifiers.control && e.text == "/" { root.find-step(-1); return accept; }
+            if e.modifiers.control && e.text == ";" { root.focus-mode = false; goto-input.focus(); return accept; }
             reject
         }
 
@@ -752,6 +754,10 @@ export component MainWindow inherits Window {
                             }
                             Btn { text: "↑"; clicked => { root.find-step(-1); } }
                             Btn { text: "↓"; clicked => { root.find-step(1); } }
+                        }
+                        goto-input := LineEdit {
+                            placeholder-text: "跳到行号 Ctrl+;，回车";
+                            accepted(t) => { root.goto-line(t); }
                         }
                         HorizontalLayout {
                             spacing: 4px;
