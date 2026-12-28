@@ -696,6 +696,17 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_status(format!("全空间：{docs} 篇文档 · {assets} 个资源 · 共 {total} 字").into());
     });
 
+    on!(on_export_html, |ui, app| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档再导出".into());
+            return;
+        };
+        match app.ws.export_html(id) {
+            Ok(path) => ui.set_status(format!("已导出：{}", path.display()).into()),
+            Err(e) => ui.set_status(format!("导出失败：{e}").into()),
+        }
+    });
+
     ui.run()
 }
 

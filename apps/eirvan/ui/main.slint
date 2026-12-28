@@ -74,6 +74,7 @@ export component MainWindow inherits Window {
     callback apply-line(string);
     callback toggle-theme;
     callback show-stats;
+    callback export-html;
     in property <string> stats-label;
     in property <string> theme-label;
     callback clear-filter;
@@ -107,6 +108,7 @@ export component MainWindow inherits Window {
                     Btn { text: "保存  Ctrl+S"; clicked => { root.save(); } }
                     Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
                     Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
+                    Btn { text: "导出 HTML"; clicked => { root.export-html(); } }
                     Text {
                         text: root.current-title;
                         color: Theme.text-primary;

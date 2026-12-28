@@ -1267,6 +1267,24 @@ impl Workspace {
     /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
     /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    /// 导出文档为独立 HTML 到 Exports/，同名自动加序号不覆盖。
+    pub fn export_html(&self, id: ObjectId) -> Result<PathBuf> {
+        let record = self.record(id)?.clone();
+        let content = self.read_document(id)?;
+        let html = markdown_to_html(&record.display_name, &content);
+        let dir = self.root.join("Exports");
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let stem = sanitize_title(&record.display_name).unwrap_or_else(|_| "导出".to_owned());
+        let mut path = dir.join(format!("{stem}.html"));
+        let mut n = 2;
+        while path.exists() {
+            path = dir.join(format!("{stem} ({n}).html"));
+            n += 1;
+        }
+        eirvan_storage::atomic_write(&path, html.as_bytes())?;
+        Ok(path)
+    }
+
     /// 全空间统计：(文档数, 资源数, 全部文档去空白总字数)。
     /// 会逐篇读文档，大空间请按需调用，不要放在编辑热路径上。
     pub fn workspace_stats(&self) -> (usize, usize, usize) {
@@ -1723,6 +1741,316 @@ impl Workspace {
     }
 }
 
+/// HTML 转义（正文与属性共用）。
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// 行内 Markdown -> HTML：代码、图片、链接、双链、加粗、斜体、删除线。
+/// 先转义再替换标记，原文里的 HTML 不会被当成标签执行。
+fn inline_html(s: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let rest: String = chars[i..].iter().collect();
+        if rest.starts_with("![[") {
+            if let Some(end) = rest.find("]]") {
+                let inner = &rest[3..end];
+                let name = inner.split('|').next().unwrap_or(inner);
+                out.push_str(&format!(
+                    "<img alt=\"{}\" src=\"../{}\">",
+                    escape_html(name),
+                    escape_html(name)
+                ));
+                i += rest[..end + 2].chars().count();
+                continue;
+            }
+        }
+        if rest.starts_with("[[") {
+            if let Some(end) = rest.find("]]") {
+                let inner = &rest[2..end];
+                let label = inner.rsplit('|').next().unwrap_or(inner);
+                out.push_str(&format!(
+                    "<span class=\"wikilink\">{}</span>",
+                    escape_html(label)
+                ));
+                i += rest[..end + 2].chars().count();
+                continue;
+            }
+        }
+        if rest.starts_with("![") {
+            if let Some(mid) = rest.find("](") {
+                if let Some(end) = rest[mid..].find(')') {
+                    let alt = &rest[2..mid];
+                    let src = &rest[mid + 2..mid + end];
+                    let src = if src.starts_with("Assets/") {
+                        format!("../{src}")
+                    } else {
+                        src.to_owned()
+                    };
+                    out.push_str(&format!(
+                        "<img alt=\"{}\" src=\"{}\">",
+                        escape_html(alt),
+                        escape_html(&src)
+                    ));
+                    i += rest[..mid + end + 1].chars().count();
+                    continue;
+                }
+            }
+        }
+        if rest.starts_with('[') {
+            if let Some(mid) = rest.find("](") {
+                if let Some(end) = rest[mid..].find(')') {
+                    let label = &rest[1..mid];
+                    let href = &rest[mid + 2..mid + end];
+                    out.push_str(&format!(
+                        "<a href=\"{}\">{}</a>",
+                        escape_html(href),
+                        escape_html(label)
+                    ));
+                    i += rest[..mid + end + 1].chars().count();
+                    continue;
+                }
+            }
+        }
+        let mut handled = false;
+        for (mark, tag) in [("**", "strong"), ("~~", "del"), ("`", "code"), ("*", "em")] {
+            if rest.starts_with(mark) && rest.len() > mark.len() * 2 {
+                if let Some(end) = rest[mark.len()..].find(mark) {
+                    if end > 0 {
+                        let inner = &rest[mark.len()..mark.len() + end];
+                        out.push_str(&format!(
+                            "<{tag}>{}</{tag}>",
+                            if tag == "code" {
+                                escape_html(inner)
+                            } else {
+                                inline_html(inner)
+                            }
+                        ));
+                        i += rest[..mark.len() * 2 + end].chars().count();
+                        handled = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if handled {
+            continue;
+        }
+        let before = i;
+        out.push_str(&escape_html(&chars[i].to_string()));
+        i = before + 1;
+    }
+    out
+}
+
+/// Markdown -> 独立 HTML 文档（带基础样式，可离线打开）。
+/// 支持标题、段落、列表、引用、代码块、分隔线、表格与行内标记；
+/// 双链渲染为标注文本，Assets 图片路径按 Exports 目录位置上调一层。
+pub fn markdown_to_html(title: &str, content: &str) -> String {
+    let mut body = String::new();
+    let mut in_code = false;
+    let mut in_ul = false;
+    let mut in_ol = false;
+    let mut in_table = false;
+    let mut table_header_done = false;
+    let mut paragraph: Vec<String> = Vec::new();
+    let flush_paragraph = |body: &mut String, paragraph: &mut Vec<String>| {
+        if !paragraph.is_empty() {
+            body.push_str(&format!("<p>{}</p>\n", inline_html(&paragraph.join(" "))));
+            paragraph.clear();
+        }
+    };
+    let close_lists = |body: &mut String, in_ul: &mut bool, in_ol: &mut bool| {
+        if *in_ul {
+            body.push_str("</ul>\n");
+            *in_ul = false;
+        }
+        if *in_ol {
+            body.push_str("</ol>\n");
+            *in_ol = false;
+        }
+    };
+    let mut lines = content.lines().peekable();
+    // 跳过 frontmatter
+    if lines.peek().map(|l| l.trim()) == Some("---") {
+        lines.next();
+        for l in lines.by_ref() {
+            if l.trim() == "---" {
+                break;
+            }
+        }
+    }
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            flush_paragraph(&mut body, &mut paragraph);
+            close_lists(&mut body, &mut in_ul, &mut in_ol);
+            if in_code {
+                body.push_str("</code></pre>\n");
+                in_code = false;
+            } else {
+                body.push_str("<pre><code>");
+                in_code = true;
+            }
+            continue;
+        }
+        if in_code {
+            body.push_str(&escape_html(line));
+            body.push('\n');
+            continue;
+        }
+        if trimmed.is_empty() {
+            flush_paragraph(&mut body, &mut paragraph);
+            close_lists(&mut body, &mut in_ul, &mut in_ol);
+            if in_table {
+                body.push_str("</table>\n");
+                in_table = false;
+                table_header_done = false;
+            }
+            continue;
+        }
+        // 表格
+        if trimmed.starts_with('|') && trimmed.ends_with('|') {
+            flush_paragraph(&mut body, &mut paragraph);
+            close_lists(&mut body, &mut in_ul, &mut in_ol);
+            let cells: Vec<&str> = trimmed
+                .trim_matches('|')
+                .split('|')
+                .map(|c| c.trim())
+                .collect();
+            if cells
+                .iter()
+                .all(|c| !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':' || ch == ' '))
+            {
+                continue; // 分隔行
+            }
+            if !in_table {
+                body.push_str("<table>\n");
+                in_table = true;
+                table_header_done = false;
+            }
+            let tag = if table_header_done { "td" } else { "th" };
+            body.push_str("<tr>");
+            for cell in cells {
+                body.push_str(&format!("<{tag}>{}</{tag}>", inline_html(cell)));
+            }
+            body.push_str("</tr>\n");
+            table_header_done = true;
+            continue;
+        }
+        if in_table {
+            body.push_str("</table>\n");
+            in_table = false;
+            table_header_done = false;
+        }
+        // 标题
+        let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+        if (1..=6).contains(&hashes) && trimmed[hashes..].starts_with(' ') {
+            flush_paragraph(&mut body, &mut paragraph);
+            close_lists(&mut body, &mut in_ul, &mut in_ol);
+            body.push_str(&format!(
+                "<h{hashes}>{}</h{hashes}>\n",
+                inline_html(trimmed[hashes..].trim().trim_end_matches('#').trim())
+            ));
+            continue;
+        }
+        if trimmed == "---" || trimmed == "***" {
+            flush_paragraph(&mut body, &mut paragraph);
+            close_lists(&mut body, &mut in_ul, &mut in_ol);
+            body.push_str("<hr>\n");
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("> ") {
+            flush_paragraph(&mut body, &mut paragraph);
+            close_lists(&mut body, &mut in_ul, &mut in_ol);
+            body.push_str(&format!("<blockquote>{}</blockquote>\n", inline_html(rest)));
+            continue;
+        }
+        // 无序列表（含待办）
+        let ul_item = ["- ", "* ", "+ "]
+            .iter()
+            .find_map(|p| trimmed.strip_prefix(p));
+        if let Some(item) = ul_item {
+            flush_paragraph(&mut body, &mut paragraph);
+            if in_ol {
+                body.push_str("</ol>\n");
+                in_ol = false;
+            }
+            if !in_ul {
+                body.push_str("<ul>\n");
+                in_ul = true;
+            }
+            let (checkbox, text) = if let Some(t) = item.strip_prefix("[ ] ") {
+                ("<input type=\"checkbox\" disabled> ", t)
+            } else if let Some(t) = item
+                .strip_prefix("[x] ")
+                .or_else(|| item.strip_prefix("[X] "))
+            {
+                ("<input type=\"checkbox\" checked disabled> ", t)
+            } else {
+                ("", item)
+            };
+            body.push_str(&format!("<li>{checkbox}{}</li>\n", inline_html(text)));
+            continue;
+        }
+        // 有序列表
+        let ol_item = trimmed
+            .split_once(". ")
+            .filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            .map(|(_, rest)| rest);
+        if let Some(item) = ol_item {
+            flush_paragraph(&mut body, &mut paragraph);
+            if in_ul {
+                body.push_str("</ul>\n");
+                in_ul = false;
+            }
+            if !in_ol {
+                body.push_str("<ol>\n");
+                in_ol = true;
+            }
+            body.push_str(&format!("<li>{}</li>\n", inline_html(item)));
+            continue;
+        }
+        close_lists(&mut body, &mut in_ul, &mut in_ol);
+        paragraph.push(trimmed.to_owned());
+    }
+    flush_paragraph(&mut body, &mut paragraph);
+    close_lists(&mut body, &mut in_ul, &mut in_ol);
+    if in_table {
+        body.push_str("</table>\n");
+    }
+    if in_code {
+        body.push_str("</code></pre>\n");
+    }
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>{}</title>\n<style>\n\
+         body{{font-family:system-ui,\"Microsoft YaHei\",sans-serif;max-width:760px;\
+         margin:40px auto;padding:0 20px;line-height:1.7;color:#1f2328}}\n\
+         pre{{background:#f6f8fa;padding:12px;border-radius:8px;overflow-x:auto}}\n\
+         code{{background:#eff1f3;padding:1px 5px;border-radius:4px}}\n\
+         pre code{{background:none;padding:0}}\n\
+         blockquote{{border-left:4px solid #d0d7de;margin:0;padding:0 16px;color:#57606a}}\n\
+         table{{border-collapse:collapse}}th,td{{border:1px solid #d0d7de;padding:6px 12px}}\n\
+         img{{max-width:100%}}.wikilink{{color:#0969da}}\n\
+         </style>\n</head>\n<body>\n{body}</body>\n</html>\n",
+        escape_html(title)
+    )
+}
+
 /// 写作统计：字数口径为去空白字符数，阅读时长按 400 字/分钟估算。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextStats {
@@ -2164,6 +2492,21 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn markdown_to_html_basics() {
+        let html = markdown_to_html(
+            "标题",
+            "# 一级\n\n正文 **加粗** 与 [[双链|别名]] 和 <script>alert(1)</script>\n\n- [x] 完成\n- 待办\n\n| 甲 | 乙 |\n|---|---|\n| 1 | 2 |\n\n![图](Assets/Images/a.png)",
+        );
+        assert!(html.contains("<h1>一级</h1>"));
+        assert!(html.contains("<strong>加粗</strong>"));
+        assert!(html.contains("wikilink\">别名</span>"));
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("checked disabled"));
+        assert!(html.contains("<th>甲</th>") && html.contains("<td>2</td>"));
+        assert!(html.contains("src=\"../Assets/Images/a.png\""));
     }
 
     #[test]
