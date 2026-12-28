@@ -2031,6 +2031,23 @@ impl Workspace {
         out
     }
 
+    /// 插件权限清单（手册 3.26/20.4 权限声明）：只汇总已启用且验证通过的
+    /// 插件声明的权限。返回 (权限, 插件ID, 插件名)，按权限排序。
+    pub fn plugin_permissions(&self) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        for p in self.list_plugins() {
+            if !p.valid || !p.enabled {
+                continue;
+            }
+            for perm in &p.permissions {
+                out.push((perm.clone(), p.id.clone(), p.name.clone()));
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(
