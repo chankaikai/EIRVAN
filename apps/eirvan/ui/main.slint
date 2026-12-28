@@ -102,6 +102,8 @@ export component MainWindow inherits Window {
     callback copy-heading-link(int);
     callback copy-template-name(int);
     callback copy-task-text(int);
+    callback copy-link(int);
+    callback copy-backlink(int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -856,7 +858,12 @@ export component MainWindow inherits Window {
                         Text { text: "本文链接"; color: Theme.text-secondary; }
                         ListView {
                             vertical-stretch: 1;
-                            for link[i] in root.out-links: Rectangle {
+                            for link[i] in root.out-links: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "打开目标"; activated => { root.open-link(i); } }
+                                    MenuItem { title: "复制双链写法"; activated => { root.copy-link(i); } }
+                                }
+                                Rectangle {
                                 height: 34px;
                                 VerticalLayout {
                                     padding-left: Theme.space;
@@ -873,13 +880,19 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 TouchArea { clicked => { root.open-link(i); } }
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }
                         Text { text: "反向链接"; color: Theme.text-secondary; }
                         ListView {
                             vertical-stretch: 1;
-                            for link[i] in root.back-links: Rectangle {
+                            for link[i] in root.back-links: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "打开来源文档"; activated => { root.open-backlink(i); } }
+                                    MenuItem { title: "复制双链写法"; activated => { root.copy-backlink(i); } }
+                                }
+                                Rectangle {
                                 height: 34px;
                                 VerticalLayout {
                                     padding-left: Theme.space;
@@ -896,6 +909,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 TouchArea { clicked => { root.open-backlink(i); } }
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }

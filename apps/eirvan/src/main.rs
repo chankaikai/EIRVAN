@@ -87,6 +87,7 @@ struct App {
     link_names: Vec<String>,
     link_ambiguous: Vec<bool>,
     backlink_sources: Vec<ObjectId>,
+    backlink_names: Vec<String>,
     version_ts: Vec<u64>,
     trashed_ids: Vec<ObjectId>,
     asset_refs: Vec<String>,
@@ -490,6 +491,7 @@ fn refresh_links(ui: &MainWindow, app: &mut App, id: ObjectId) {
 
     let backlinks = app.ws.backlinks(id).unwrap_or_default();
     app.backlink_sources = backlinks.iter().map(|b| b.source_id).collect();
+    app.backlink_names = backlinks.iter().map(|b| b.source_name.clone()).collect();
     let back_items: Vec<LinkItem> = backlinks
         .iter()
         .map(|b| LinkItem {
@@ -748,6 +750,7 @@ fn main() -> Result<(), slint::PlatformError> {
         link_names: Vec::new(),
         link_ambiguous: Vec::new(),
         backlink_sources: Vec::new(),
+        backlink_names: Vec::new(),
         version_ts: Vec::new(),
         trashed_ids: Vec::new(),
         asset_refs: Vec::new(),
@@ -1005,6 +1008,36 @@ fn main() -> Result<(), slint::PlatformError> {
                     Err(e) => ui.set_status(format!("新建失败：{e}").into()),
                 }
             }
+        }
+    });
+    on!(on_copy_link, |ui, app, i| {
+        let Some(name) = app.link_names.get(i as usize).cloned() else {
+            return;
+        };
+        if name.is_empty() {
+            ui.set_status("这是本文内小节链接，没有可复制的双链".into());
+            return;
+        }
+        let link = format!("[[{name}]]");
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = app.clipboard.as_mut() {
+            let _ = c.set_text(link.clone());
+            ui.set_status(format!("已复制 {link}").into());
+        }
+    });
+    on!(on_copy_backlink, |ui, app, i| {
+        let Some(name) = app.backlink_names.get(i as usize).cloned() else {
+            return;
+        };
+        let link = format!("[[{name}]]");
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = app.clipboard.as_mut() {
+            let _ = c.set_text(link.clone());
+            ui.set_status(format!("已复制 {link}").into());
         }
     });
     on!(on_open_backlink, |ui, app, i| {
