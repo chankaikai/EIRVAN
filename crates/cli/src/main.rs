@@ -63,7 +63,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
         | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "export-tag"
         | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
-        | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" => {
+        | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
+        | "month" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -333,6 +334,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "clean-orphans" => {
                     let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;
                     println!("已清理 {n} 个未引用资源到回收站");
+                }
+                "merge" => {
+                    let a = find(&ws, params.first().ok_or("用法：merge <甲> <乙>")?)?;
+                    let b = find(&ws, params.get(1).ok_or("用法：merge <甲> <乙>")?)?;
+                    println!("{}", ws.merge_documents(a, b).map_err(|e| e.to_string())?);
+                }
+                "split" => {
+                    let id = find(&ws, params.first().ok_or("用法：split <标题或ID>")?)?;
+                    let parts = ws.split_by_headings(id).map_err(|e| e.to_string())?;
+                    println!("已拆出 {} 篇", parts.len());
+                }
+                "month" => {
+                    println!("最近 30 天净增 {} 字", ws.written_since_days(29));
+                    println!("连续写作 {} 天", ws.writing_streak_days());
                 }
                 "orphan-docs" => {
                     for name in ws.orphan_documents() {

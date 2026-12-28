@@ -1773,6 +1773,49 @@ impl Workspace {
         self.export_docs_html(docs, &sub, &format!("标签 #{clean}"))
     }
 
+    /// 合并两篇为新文档（原文档保留），返回新 ID。
+    pub fn merge_documents(&mut self, a: ObjectId, b: ObjectId) -> Result<ObjectId> {
+        let ra = self.record(a)?.clone();
+        let rb = self.record(b)?.clone();
+        let content = format!(
+            "# {} + {}\n\n{}\n\n---\n\n{}\n",
+            ra.display_name,
+            rb.display_name,
+            self.read_document(a)?.trim_end(),
+            self.read_document(b)?.trim_end()
+        );
+        self.create_document(
+            &format!("{} + {}", ra.display_name, rb.display_name),
+            &content,
+        )
+    }
+
+    /// 按二级标题拆分：每节建新文档（原文档保留），返回新 ID 列表。
+    pub fn split_by_headings(&mut self, id: ObjectId) -> Result<Vec<ObjectId>> {
+        let content = self.read_document(id)?;
+        let mut sections: Vec<(String, String)> = Vec::new();
+        let mut current: Option<(String, String)> = None;
+        for line in content.lines() {
+            if let Some(title) = line.strip_prefix("## ") {
+                if let Some(sec) = current.take() {
+                    sections.push(sec);
+                }
+                current = Some((title.trim().to_owned(), format!("# {}\n", title.trim())));
+            } else if let Some((_, body)) = &mut current {
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+        if let Some(sec) = current.take() {
+            sections.push(sec);
+        }
+        let mut ids = Vec::new();
+        for (title, body) in sections {
+            ids.push(self.create_document(&title, &body)?);
+        }
+        Ok(ids)
+    }
+
     /// 孤立文档：既没有出链也没有入链（已解析）的文档标题。
     pub fn orphan_documents(&self) -> Vec<String> {
         let (nodes, edges) = self.link_graph();
@@ -3157,6 +3200,19 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn merge_and_split() {
+        let (_t, mut ws) = fresh();
+        let a = ws
+            .create_document("甲", "## 一节\n内容一\n## 二节\n内容二\n")
+            .unwrap();
+        let b = ws.create_document("乙", "乙正文").unwrap();
+        let m = ws.merge_documents(a, b).unwrap();
+        assert!(ws.read_document(m).unwrap().contains("乙正文"));
+        let parts = ws.split_by_headings(a).unwrap();
+        assert_eq!(parts.len(), 2);
     }
 
     #[test]
