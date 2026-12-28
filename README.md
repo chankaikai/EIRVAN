@@ -32,6 +32,20 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 list
 
 **详细使用说明见 [docs/USAGE.md](docs/USAGE.md)**，每个功能的操作步骤都在里面，随功能更新。
 
+## 功能总览
+
+- 文档/双链/反向链接/层级标签/关系图谱、倒排索引全文搜索、时光机版本历史
+- 资源导入（粘贴图片、拖拽文件）、全量备份校验恢复、便携包 zip
+- 插件系统：WASM 沙箱执行、宿主 API（读/追加当前文档）、本地市场清单
+- 公告与更新：Ed25519 签名校验、灰度 rollout、远程配置开关
+- 代码块运行（Python/JS）、命令面板、30+ 快捷键、深/亮主题
+
+## 文档索引
+
+- [docs/USAGE.md](docs/USAGE.md) 使用说明 · [docs/API.md](docs/API.md) 官方 API
+- [docs/ADMIN.md](docs/ADMIN.md) 运维手册 · [docs/STAGE-SUMMARY.md](docs/STAGE-SUMMARY.md) 阶段小结
+- [docs/adr/](docs/adr/) 架构决策（UI 框架、插件 WASM）
+
 ## 界面导览
 
 - **顶栏**：新建文档（Ctrl+N）、今日笔记、保存（Ctrl+S，另有 3 秒
@@ -103,7 +117,7 @@ Ctrl+T 今日笔记、Ctrl+E 导出 HTML、Ctrl+L 切换主题。
 ## 开发
 
 ```bash
-cargo test --workspace                       # 核心测试（160）
+cargo test --workspace                       # 核心测试（161）
 cargo run --release -p eirvan-workspace --example large_file_bench  # 10 万行基准
 cd apps/eirvan && cargo run --release        # Slint 正式应用
 ```
