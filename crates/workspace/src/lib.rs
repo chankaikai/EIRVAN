@@ -1207,6 +1207,9 @@ pub fn line_diff(old: &str, new: &str) -> String {
     format!("新增 {added} 行，删除 {removed} 行\n\n{out}")
 }
 
+/// 关系图谱数据：节点 (ID, 标题, 度数) 与边 (起点下标, 终点下标)。
+pub type LinkGraph = (Vec<(ObjectId, String, usize)>, Vec<(usize, usize)>);
+
 pub fn parse_tags(content: &str) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     let push = |tag: &str, tags: &mut Vec<String>| {
@@ -1611,7 +1614,7 @@ impl Workspace {
 
     /// 关系图谱数据：节点（ID, 标题, 度数）与边（源下标, 目标下标）。
     /// 只含能唯一解析的双链；自环与重复边去掉。节点按度数降序。
-    pub fn link_graph(&self) -> (Vec<(ObjectId, String, usize)>, Vec<(usize, usize)>) {
+    pub fn link_graph(&self) -> LinkGraph {
         let docs = self.list_documents();
         let index: std::collections::HashMap<ObjectId, usize> = docs
             .iter()

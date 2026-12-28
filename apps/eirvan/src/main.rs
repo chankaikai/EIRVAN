@@ -1027,7 +1027,8 @@ fn main() -> Result<(), slint::PlatformError> {
         };
         ui.set_status(
             format!(
-                "全空间：{docs} 篇文档 · {assets} 个资源 · 共 {total} 字 · 今日净增 {today} 字"
+                "全空间：{docs} 篇文档 · {assets} 个资源 · 共 {total} 字 · 今日净增 {today} 字{goal_note} · 连续写作 {} 天",
+                app.ws.writing_streak_days()
             )
             .into(),
         );
