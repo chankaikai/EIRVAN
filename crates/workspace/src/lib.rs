@@ -1962,6 +1962,55 @@ impl Workspace {
         Ok(enabled)
     }
 
+    /// 生成示例插件（手册 20.4 格式）：Plugins/demo/eirvan.plugin.json + README.md。
+    /// 已存在则拒绝覆盖。返回插件目录。
+    pub fn create_sample_plugin(&self) -> Result<PathBuf> {
+        let dir = self.root.join("Plugins/demo");
+        if dir.join("eirvan.plugin.json").exists() {
+            return Err(WorkspaceError::Invalid(
+                "示例插件已存在（Plugins/demo），不覆盖".into(),
+            ));
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| WorkspaceError::Io {
+            path: dir.clone(),
+            source: e,
+        })?;
+        let manifest = r#"{
+    "schema_version": 1,
+    "plugin": {
+        "id": "com.example.demo",
+        "name": "Demo Plugin",
+        "version": "1.0.0",
+        "description": "Example extension",
+        "author": "Example Developer",
+        "license": "MIT"
+    },
+    "compatibility": {
+        "eirvan_min_version": "1.0.0",
+        "eirvan_max_version": null,
+        "api_versions": ["1"]
+    },
+    "runtime": {
+        "type": "wasm",
+        "entry": "plugin.wasm"
+    },
+    "permissions": ["documents.read"],
+    "contributions": {
+        "commands": [{"id": "demo.hello", "title": "打个招呼"}],
+        "panels": [],
+        "menus": [],
+        "providers": [],
+        "importers": [],
+        "exporters": []
+    }
+}
+"#;
+        eirvan_storage::atomic_write(&dir.join("eirvan.plugin.json"), manifest.as_bytes())?;
+        let readme = "# Demo Plugin\n\n这是 EIRVAN 示例插件，格式见手册 20.4。\n\n- 改 `eirvan.plugin.json` 里的 id/name/version/author/permissions/contributions。\n- 插件 ID 用反向域名，全局唯一，安装后不要随意改。\n- 版本用语义化版本 MAJOR.MINOR.PATCH。\n- 权限只声明真正需要的，不允许 * / all。\n- 当前 EIRVAN 只做发现与验证，插件代码（WASM）运行是后续步骤。\n";
+        eirvan_storage::atomic_write(&dir.join("README.md"), readme.as_bytes())?;
+        Ok(dir)
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(
