@@ -332,6 +332,64 @@ pub fn format_tables(content: &str) -> (String, usize) {
     (result, tables)
 }
 
+/// 列表自动续行：prev 到 new 只多了行尾一个换行、且该行是列表项时，
+/// 返回插入续行标记后的文本和光标应落的 UTF-8 字节偏移。
+pub fn list_continuation(prev: &str, new: &str) -> Option<(String, usize)> {
+    if new.len() != prev.len() + 1 {
+        return None;
+    }
+    let p = prev
+        .bytes()
+        .zip(new.bytes())
+        .position(|(a, b)| a != b)
+        .unwrap_or(prev.len());
+    if new.as_bytes().get(p) != Some(&b'\n') || &new[p + 1..] != &prev[p..] {
+        return None;
+    }
+    // 换行必须在行尾
+    if p < prev.len() && prev.as_bytes()[p] != b'\n' {
+        return None;
+    }
+    let line_start = prev[..p].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line = &prev[line_start..p];
+    let indent_len = line.len() - line.trim_start().len();
+    let indent = &line[..indent_len];
+    let rest = &line[indent_len..];
+    let marker = if let Some(after) = rest
+        .strip_prefix("- [ ] ")
+        .or_else(|| rest.strip_prefix("- [x] "))
+        .or_else(|| rest.strip_prefix("- [X] "))
+    {
+        if after.trim().is_empty() {
+            return None;
+        }
+        "- [ ] ".to_string()
+    } else if (rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ "))
+        && !rest[2..].trim().is_empty()
+    {
+        format!("{} ", &rest[..1])
+    } else {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        let after_num = &rest[digits.len()..];
+        if !(after_num.starts_with(". ") || after_num.starts_with(") "))
+            || after_num[2..].trim().is_empty()
+        {
+            return None;
+        }
+        let n: u64 = digits.parse().ok()?;
+        format!("{}{} ", n + 1, &after_num[..1])
+    };
+    let insert = format!("{indent}{marker}");
+    let mut out = String::with_capacity(new.len() + insert.len());
+    out.push_str(&new[..p + 1]);
+    out.push_str(&insert);
+    out.push_str(&new[p + 1..]);
+    Some((out, p + 1 + insert.len()))
+}
+
 pub const CURRENT_VERSION: &str = "0.1.0";
 
 #[derive(Debug, Clone)]

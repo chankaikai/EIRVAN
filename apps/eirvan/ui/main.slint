@@ -89,6 +89,8 @@ export component MainWindow inherits Window {
     in-out property <string> selection-label;
     in-out property <int> copy-counter;
     in-out property <int> paste-counter;
+    in-out property <int> sel-counter;
+    in-out property <int> sel-offset;
     callback format-selection(int);
     callback escape-views;
     callback nav-back;
@@ -610,6 +612,8 @@ export component MainWindow inherits Window {
                                 changed copy-counter => { self.copy(); }
                                 property <int> paste-counter <=> root.paste-counter;
                                 changed paste-counter => { self.paste(); }
+                                property <int> sel-counter <=> root.sel-counter;
+                                changed sel-counter => { self.set-selection-offsets(root.sel-offset, root.sel-offset); }
                                 edited => { root.edited(self.text); }
                                 cursor-position-changed(cpos) => {
                                     root.cursor-y = cpos.y;
