@@ -123,6 +123,8 @@ struct App {
     nav_fwd: Vec<ObjectId>,
     nav_jump: bool,
     pending_delete_trashed: Option<ObjectId>,
+    palette_mode: bool,
+    palette_idx: Vec<usize>,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -733,6 +735,68 @@ fn update_selection_label(ui: &MainWindow, app: &mut App) {
 }
 
 #[allow(unused_mut)] // on! 宏统一借 mut，个别回调只读
+
+/// 命令面板条目：(功能名, 执行)。执行走界面回调，与点按钮等价。
+fn palette_commands() -> Vec<(&'static str, fn(&MainWindow))> {
+    vec![
+        ("新建文档", |ui| ui.invoke_new_doc()),
+        ("今日笔记", |ui| ui.invoke_today()),
+        ("保存", |ui| ui.invoke_save()),
+        ("预览切换", |ui| ui.invoke_toggle_preview()),
+        ("关系图谱", |ui| ui.invoke_toggle_graph()),
+        ("待办汇总", |ui| ui.invoke_toggle_tasks()),
+        ("复制文档", |ui| ui.invoke_duplicate_doc()),
+        ("导出 HTML", |ui| ui.invoke_export_html()),
+        ("导出全部", |ui| ui.invoke_export_all()),
+        ("导出收藏", |ui| ui.invoke_export_favorites()),
+        ("导出 TXT", |ui| ui.invoke_export_txt()),
+        ("导出待办", |ui| ui.invoke_export_tasks()),
+        ("收藏列表", |ui| ui.invoke_show_favorites()),
+        ("搜索历史", |ui| ui.invoke_show_search_history()),
+        ("复制路径", |ui| ui.invoke_copy_path()),
+        ("本周汇总", |ui| ui.invoke_show_week()),
+        ("月度汇总", |ui| ui.invoke_show_month()),
+        ("按标题拆分", |ui| ui.invoke_split_current()),
+        ("链接最热榜", |ui| ui.invoke_show_hot()),
+        ("标签统计", |ui| ui.invoke_show_tag_stats()),
+        ("健康检查", |ui| ui.invoke_show_doctor()),
+        ("健康明细", |ui| ui.invoke_show_health_detail()),
+        ("孤立文档", |ui| ui.invoke_show_orphans()),
+        ("清理空文档", |ui| ui.invoke_clean_empty_docs()),
+        ("未解析清单", |ui| ui.invoke_toggle_unresolved()),
+        ("对比上一版", |ui| ui.invoke_diff_previous()),
+        ("随机一篇", |ui| ui.invoke_random_doc()),
+        ("周记", |ui| ui.invoke_new_weekly()),
+        ("插件列表", |ui| ui.invoke_show_plugins()),
+        ("生成示例插件", |ui| ui.invoke_plugin_sample()),
+        ("插件命令", |ui| ui.invoke_show_plugin_commands()),
+        ("插件权限", |ui| ui.invoke_show_plugin_permissions()),
+        ("公告", |ui| ui.invoke_show_announcements()),
+        ("生成示例公告", |ui| ui.invoke_announcement_sample()),
+        ("检查更新", |ui| ui.invoke_check_update()),
+        ("关于", |ui| ui.invoke_show_about()),
+        ("代码块清单", |ui| ui.invoke_show_code_blocks()),
+        ("代码统计", |ui| ui.invoke_show_code_stats()),
+        ("便携包清单", |ui| ui.invoke_portable_manifest()),
+        ("设置", |ui| ui.invoke_toggle_settings()),
+        ("帮助", |ui| ui.invoke_show_help()),
+        ("删除到回收站", |ui| ui.invoke_trash_current()),
+    ]
+}
+
+fn refresh_palette(ui: &MainWindow, app: &mut App, query: &str) {
+    let cmds = palette_commands();
+    app.palette_idx = cmds
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, _))| query.is_empty() || name.contains(query))
+        .map(|(i, _)| i)
+        .collect();
+    let rows: Vec<slint::SharedString> =
+        app.palette_idx.iter().map(|&i| cmds[i].0.into()).collect();
+    ui.set_palette_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let root: PathBuf = std::env::args()
         .nth(1)
@@ -786,6 +850,8 @@ fn main() -> Result<(), slint::PlatformError> {
         nav_fwd: Vec::new(),
         nav_jump: false,
         pending_delete_trashed: None,
+        palette_mode: false,
+        palette_idx: Vec::new(),
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -2057,7 +2123,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_show_help, |ui, app| {
-        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏第二行按组排列：编辑插入｜导出｜统计健康｜插件公告系统｜外观设置\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
+        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏第二行按组排列：编辑插入｜导出｜统计健康｜插件公告系统｜外观设置\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
         match slint::StyledText::from_markdown(help) {
             Ok(st) => ui.set_preview_text(st),
             Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(help)),
@@ -2845,12 +2911,36 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_toggle_palette, |ui, app| {
+        app.palette_mode = !app.palette_mode;
+        ui.set_palette_mode(app.palette_mode);
+        if app.palette_mode {
+            refresh_palette(&ui, &mut app, "");
+        }
+    });
+    on!(on_palette_filter, |ui, app, q| {
+        refresh_palette(&ui, &mut app, q.trim());
+    });
+    on!(on_run_command, |ui, app, idx| {
+        let Some(&ci) = app.palette_idx.get(idx as usize) else {
+            return;
+        };
+        app.palette_mode = false;
+        ui.set_palette_mode(false);
+        let cmds = palette_commands();
+        if let Some((_, run)) = cmds.get(ci) {
+            run(&ui);
+        }
+    });
+
     on!(on_escape_views, |ui, app| {
         app.preview_mode = false;
         app.graph_mode = false;
         app.tasks_mode = false;
         app.unresolved_mode = false;
         app.settings_mode = false;
+        app.palette_mode = false;
+        ui.set_palette_mode(false);
         ui.set_preview_mode(false);
         ui.set_graph_mode(false);
         ui.set_tasks_mode(false);

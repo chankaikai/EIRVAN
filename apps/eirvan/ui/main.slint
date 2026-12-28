@@ -78,6 +78,8 @@ export component MainWindow inherits Window {
     callback graph-pan(float, float);
     callback toggle-settings;
     in property <bool> settings-mode;
+    in-out property <bool> palette-mode;
+    in property <[string]> palette-rows;
     in property <string> settings-info;
     in property <string> line-numbers;
     in-out property <length> editor-scroll-y;
@@ -138,6 +140,9 @@ export component MainWindow inherits Window {
     callback empty-trash;
     callback restore-all-trash;
     callback toggle-unresolved;
+    callback toggle-palette;
+    callback palette-filter(string);
+    callback run-command(int);
     callback random-doc;
     callback export-tag(string);
     callback set-goal(string);
@@ -246,6 +251,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "q" { root.diff-previous(); return accept; }
             if e.modifiers.control && e.modifiers.shift && e.text == "E" { root.export-all(); return accept; }
             if e.modifiers.control && e.modifiers.shift && e.text == "C" { root.copy-path(); return accept; }
+                        if e.modifiers.control && e.modifiers.shift && e.text == "P" { root.toggle-palette(); return accept; }
             reject
         }
 
@@ -319,6 +325,7 @@ export component MainWindow inherits Window {
                         Btn { text: "关于"; clicked => { root.show-about(); } }
                         Btn { text: "代码块清单"; clicked => { root.show-code-blocks(); } }
                         Btn { text: "代码统计"; clicked => { root.show-code-stats(); } }
+                        Btn { text: "命令面板"; clicked => { root.toggle-palette(); } }
                         Rectangle { width: 1px; height: 20px; background: Theme.border; }
                         Btn { text: root.focus-mode ? "退出专注" : "专注模式"; clicked => { root.focus-mode = !root.focus-mode; } }
                         Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
@@ -546,7 +553,7 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { width: 1px; background: Theme.border; }
                 // 编辑区：普通文档可编辑；大文件走行虚拟化
-                if !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && !root.large-mode: HorizontalLayout {
+                if !root.palette-mode && !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && !root.large-mode: HorizontalLayout {
                     horizontal-stretch: 1;
                     Rectangle {
                         width: 52px;
@@ -616,7 +623,7 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && root.large-mode: VerticalLayout {
+                if !root.palette-mode && !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && root.large-mode: VerticalLayout {
                     horizontal-stretch: 1;
                     ListView {
                         vertical-stretch: 1;
@@ -727,6 +734,29 @@ export component MainWindow inherits Window {
                             }
                             Btn { text: "建档"; clicked => { root.create-unresolved(i); } }
                         }
+                        }
+                    }
+                }
+
+                if root.palette-mode: VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 10px;
+                    spacing: 8px;
+                    Text { text: "命令面板：输入功能名回车筛选，点一条执行（Esc 返回）"; color: Theme.text-primary; }
+                    LineEdit {
+                        placeholder-text: "比如：插件 / 公告 / 导出 / 健康";
+                        accepted(text) => { root.palette-filter(text); }
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for row[i] in root.palette-rows: Rectangle {
+                            height: 30px;
+                            background: touch.has-hover ? Theme.elevated : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                Text { text: row; color: Theme.text-primary; vertical-alignment: center; }
+                            }
+                            touch := TouchArea { clicked => { root.run-command(i); } }
                         }
                     }
                 }
