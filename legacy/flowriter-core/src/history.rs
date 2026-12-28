@@ -120,7 +120,11 @@ impl History {
         if all.len() >= keep && !o.overwrite && all.iter().any(|t| Self::tag_of(&dir, *t).is_none()) {
             return Ok(Err(()));
         }
-        let ts = now_ms();
+        // 同一毫秒内连续保存时顺延时间戳，避免新版本覆盖旧版本
+        let mut ts = now_ms();
+        while dir.join(format!("{ts}.md")).exists() {
+            ts += 1;
+        }
         eirvan_storage::atomic_write(&dir.join(format!("{ts}.md")), content.as_bytes()).map_err(std::io::Error::other)?;
         // 只保留最近 keep 份；有標籤的里程碑不會被清掉
         let mut i = 0;

@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 
 use eirvan_domain::ObjectId;
-use flowriter_core::{HistOpts, History, HistoryItem, SaveResult};
+use flowriter_core::{HistOpts, History};
+pub use flowriter_core::{HistoryItem, SaveResult};
 
 pub struct TimeMachine {
     inner: History,

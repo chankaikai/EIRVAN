@@ -155,6 +155,18 @@ pub struct Workspace {
     root: PathBuf,
     meta: WorkspaceMeta,
     objects: Vec<ObjectRecord>,
+    /// 时光机：快照存于 `.eirvan/history/`，以对象 ID 为键（手册第 40 章）。
+    history: eirvan_time_machine::TimeMachine,
+}
+
+/// 一个历史版本（时光机快照）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionInfo {
+    /// 版本时间戳（毫秒），恢复时用它指定版本。
+    pub ts: u64,
+    pub size: u64,
+    /// 里程碑标签；普通自动快照为 None。
+    pub tag: Option<String>,
 }
 
 impl Workspace {
@@ -178,10 +190,12 @@ impl Workspace {
         let meta_path = root.join(META_REL);
         let json = serde_json::to_vec_pretty(&meta).expect("meta serializes");
         eirvan_storage::atomic_write(&meta_path, &json)?;
+        let history = eirvan_time_machine::TimeMachine::new(root.join(".eirvan"));
         let mut ws = Self {
             root,
             meta,
             objects: Vec::new(),
+            history,
         };
         ws.rebuild_registry()?;
         if ws.list_documents().is_empty() {
@@ -210,10 +224,12 @@ impl Workspace {
         let objects = std::fs::read(&registry_path)
             .ok()
             .and_then(|raw| serde_json::from_slice::<Vec<ObjectRecord>>(&raw).ok());
+        let history = eirvan_time_machine::TimeMachine::new(root.join(".eirvan"));
         let mut ws = Self {
             root,
             meta,
             objects: objects.unwrap_or_default(),
+            history,
         };
         // 注册表不可用或有未登记文件时修复；已有记录的身份保持不变。
         ws.rebuild_registry()?;
@@ -296,6 +312,8 @@ impl Workspace {
             let _ = std::fs::remove_file(&abs);
             return Err(e);
         }
+        // 初始版本进时光机；快照失败不影响文档本身已保存的事实。
+        let _ = self.history.save(id, content);
         Ok(id)
     }
 
@@ -308,7 +326,51 @@ impl Workspace {
         let path = self.abs(&self.record(id)?.relative_path);
         eirvan_storage::atomic_write(&path, content.as_bytes())?;
         self.record_mut(id)?.modified_at = now_secs();
-        self.save_registry()
+        self.save_registry()?;
+        // 每次保存自动留一个历史版本（内容未变时内部去重，不产生新版本）。
+        let _ = self.history.save(id, content);
+        Ok(())
+    }
+
+    /// 某篇文档的全部历史版本，由旧到新。
+    pub fn history(&self, id: ObjectId) -> Result<Vec<VersionInfo>> {
+        let _ = self.record(id)?;
+        Ok(self
+            .history
+            .list(id)
+            .into_iter()
+            .map(|h| VersionInfo {
+                ts: h.ts,
+                size: h.size,
+                tag: h.tag,
+            })
+            .collect())
+    }
+
+    pub fn read_version(&self, id: ObjectId, ts: u64) -> Result<String> {
+        let _ = self.record(id)?;
+        self.history
+            .read(id, ts)
+            .ok_or(WorkspaceError::ObjectNotFound(id))
+    }
+
+    /// 恢复到某个历史版本。恢复前先把当前内容留一份版本，
+    /// 所以恢复本身也可撤销，不会丢掉恢复前的状态。
+    pub fn restore_version(&mut self, id: ObjectId, ts: u64) -> Result<()> {
+        let old = self.read_version(id, ts)?;
+        let current = self.read_document(id)?;
+        let _ = self.history.save(id, &current);
+        self.save_document(id, &old)
+    }
+
+    /// 把当前内容标记为里程碑版本（带名字，清理时保留）。
+    pub fn milestone(&mut self, id: ObjectId, tag: &str) -> Result<()> {
+        let current = self.read_document(id)?;
+        if self.history.milestone(id, &current, tag) {
+            Ok(())
+        } else {
+            Err(WorkspaceError::ObjectNotFound(id))
+        }
     }
 
     /// 重命名只改文件名与显示名，对象 ID 不变（5.3.3）。
@@ -777,6 +839,30 @@ mod tests {
         let unresolved = ws.unresolved_links();
         assert_eq!(unresolved.len(), 1);
         assert_eq!(unresolved[0].2.link.target, "不存在的文档");
+    }
+
+    #[test]
+    fn save_snapshots_and_restore_keeps_current() {
+        let (_d, mut ws) = fresh();
+        let id = ws.create_document("日记", "第一版").unwrap();
+        assert_eq!(ws.history(id).unwrap().len(), 1);
+        ws.save_document(id, "第二版").unwrap();
+        ws.save_document(id, "第二版").unwrap(); // 内容未变，不产生新版本
+        let versions = ws.history(id).unwrap();
+        assert_eq!(versions.len(), 2);
+        assert_eq!(ws.read_version(id, versions[0].ts).unwrap(), "第一版");
+        ws.restore_version(id, versions[0].ts).unwrap();
+        assert_eq!(ws.read_document(id).unwrap(), "第一版");
+        // 恢复前的「第二版」仍在历史里，可再恢复回去
+        let versions = ws.history(id).unwrap();
+        assert!(versions.len() >= 3);
+        assert_eq!(ws.read_version(id, versions[1].ts).unwrap(), "第二版");
+        ws.milestone(id, "定稿").unwrap();
+        assert!(ws
+            .history(id)
+            .unwrap()
+            .iter()
+            .any(|v| v.tag.as_deref() == Some("定稿")));
     }
 
     #[test]

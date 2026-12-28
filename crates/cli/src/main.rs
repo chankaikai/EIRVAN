@@ -59,7 +59,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             );
             Ok(())
         }
-        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" => {
+        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -140,6 +140,43 @@ fn run(args: Vec<String>) -> Result<(), String> {
                             if r.candidates.len() > 1 { "同名歧义" } else { "目标不存在" });
                     }
                 }
+                "edit" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan edit <标题或ID> <新正文...>")?)?;
+                    if params.len() < 2 {
+                        return Err("用法：eirvan edit <标题或ID> <新正文...>".into());
+                    }
+                    ws.save_document(id, &params[1..].join(" "))
+                        .map_err(|e| e.to_string())?;
+                    println!("已保存，旧版已进时光机（history 可查看）");
+                }
+                "history" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan history <标题或ID>")?)?;
+                    for v in ws.history(id).map_err(|e| e.to_string())? {
+                        match &v.tag {
+                            Some(tag) => println!("{}  {} 字节  里程碑：{tag}", v.ts, v.size),
+                            None => println!("{}  {} 字节", v.ts, v.size),
+                        }
+                    }
+                }
+                "show-version" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan show-version <标题或ID> <版本时间戳>")?)?;
+                    let ts: u64 = params.get(1).and_then(|t| t.parse().ok())
+                        .ok_or("版本时间戳要是 history 里列出的数字")?;
+                    print!("{}", ws.read_version(id, ts).map_err(|e| e.to_string())?);
+                }
+                "restore-version" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan restore-version <标题或ID> <版本时间戳>")?)?;
+                    let ts: u64 = params.get(1).and_then(|t| t.parse().ok())
+                        .ok_or("版本时间戳要是 history 里列出的数字")?;
+                    ws.restore_version(id, ts).map_err(|e| e.to_string())?;
+                    println!("已恢复到版本 {ts}（恢复前的内容也留了版本，可再恢复回去）");
+                }
+                "milestone" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan milestone <标题或ID> <标签>")?)?;
+                    let tag = params.get(1).ok_or("用法：eirvan milestone <标题或ID> <标签>")?;
+                    ws.milestone(id, tag).map_err(|e| e.to_string())?;
+                    println!("已标记里程碑「{tag}」");
+                }
                 _ => unreachable!(),
             }
             Ok(())
@@ -165,5 +202,5 @@ fn find(ws: &Workspace, key: &str) -> Result<ObjectId, String> {
 }
 
 fn usage() -> &'static str {
-    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved"
+    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>"
 }
