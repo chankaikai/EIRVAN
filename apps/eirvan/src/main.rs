@@ -1494,6 +1494,30 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         ui.set_status(format!("已跳到第 {n} 行").into());
     });
+    on!(on_copy_path, |ui, app| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档".into());
+            return;
+        };
+        let rel = app
+            .ws
+            .list_documents()
+            .iter()
+            .find(|d| d.object_id == id)
+            .map(|d| d.relative_path.clone());
+        let Some(rel) = rel else { return };
+        let path = app.ws.root().join(rel).display().to_string();
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        match app.clipboard.as_mut() {
+            Some(c) => {
+                let _ = c.set_text(path.clone());
+                ui.set_status(format!("已复制路径：{path}").into());
+            }
+            None => ui.set_status("剪贴板不可用".into()),
+        }
+    });
     on!(on_font_delta, |ui, app, d| {
         app.font_size = if d == 0 {
             15.0

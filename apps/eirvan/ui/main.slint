@@ -93,6 +93,7 @@ export component MainWindow inherits Window {
     callback nav-forward;
     callback find-step(int);
     callback goto-line(string);
+    callback copy-path;
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -254,6 +255,7 @@ export component MainWindow inherits Window {
                         Btn { text: "收藏列表"; clicked => { root.show-favorites(); } }
                         Btn { text: "搜索历史"; clicked => { root.show-search-history(); } }
                         Btn { text: "导出 TXT"; clicked => { root.export-txt(); } }
+                        Btn { text: "复制路径"; clicked => { root.copy-path(); } }
                         Btn { text: "导出待办"; clicked => { root.export-tasks(); } }
                         Btn { text: "本周汇总"; clicked => { root.show-week(); } }
                         Btn { text: "按标题拆分"; clicked => { root.split-current(); } }
