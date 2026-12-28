@@ -3,7 +3,7 @@
 这份文档随功能更新：每完成一个新功能，这里就补一节，写清
 **在哪操作、怎么操作、会发生什么、要注意什么**。
 
-最后更新：2026-12-28（公告签名校验）
+最后更新：2026-12-28（更新清单签名校验）
 
 ---
 
@@ -599,3 +599,8 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 orphans
 ## 公告签名校验（Ed25519）
 
 把发布方公钥（32 字节 hex）写进 `.eirvan/settings/announcement-pubkey.txt` 后，公告必须带有效 `signature`（对 `id|revision|title|summary|body|published_at` 的 Ed25519 签名 hex）才展示，未签名或被篡改的直接拒绝；未配置公钥时照常展示，带签名但无法验证的标「签名未验证」，验证通过标「签名已验证」。
+
+
+## 更新清单签名校验
+
+把发布方公钥写进 `.eirvan/settings/update-pubkey.txt` 后，`Updates/latest.json` 必须带有效 `signature`（对 `version|notes|download_url|sha256` 的 Ed25519 签名 hex）才提示更新，伪造/未签名清单被拒绝并说明原因；验证通过时界面标「签名已验证」。

@@ -2420,8 +2420,16 @@ fn main() -> Result<(), slint::PlatformError> {
             format!("# 检查更新\n\n当前版本 {}\n\n{}", u.current, u.error)
         } else if u.has_update {
             format!(
-                "# 检查更新\n\n当前版本 {}，有新版本 {}\n\n{}\n\n下载：{}\n\n（只提示，不自动下载安装）",
-                u.current, u.latest, u.notes, u.download_url
+                "# 检查更新\n\n当前版本 {}，有新版本 {}{}\n\n{}\n\n下载：{}\n\n（只提示，不自动下载安装）",
+                u.current,
+                u.latest,
+                if u.signed == Some(true) {
+                    "（签名已验证）"
+                } else {
+                    ""
+                },
+                u.notes,
+                u.download_url
             )
         } else {
             format!(

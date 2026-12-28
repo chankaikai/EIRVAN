@@ -470,6 +470,13 @@ pub struct UpdateInfo {
     pub notes: String,
     pub download_url: String,
     pub error: String,
+    /// None=未签名，Some(true)=签名有效，Some(false)=签名无效/缺失（已配置可信公钥时）
+    pub signed: Option<bool>,
+}
+
+/// 更新清单签名载荷。
+pub fn update_payload(version: &str, notes: &str, download_url: &str, sha256: &str) -> String {
+    format!("{version}|{notes}|{download_url}|{sha256}")
 }
 
 pub struct Workspace {
@@ -2590,6 +2597,7 @@ impl Workspace {
             notes: String::new(),
             download_url: String::new(),
             error: String::new(),
+            signed: None,
         };
         let path = self.root.join("Updates/latest.json");
         let raw = match std::fs::read_to_string(&path) {
@@ -2623,6 +2631,34 @@ impl Workspace {
         match (parse(&info.latest), parse(CURRENT_VERSION)) {
             (Some(latest), Some(current)) => info.has_update = latest > current,
             _ => info.error = "清单版本号不是 MAJOR.MINOR.PATCH".into(),
+        }
+        let signature = v["signature"].as_str().unwrap_or_default();
+        let trusted_key =
+            std::fs::read_to_string(self.root.join(".eirvan/settings/update-pubkey.txt"))
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
+        info.signed = match (&trusted_key, signature.is_empty()) {
+            (None, true) => None,
+            (None, false) => Some(false),
+            (Some(_), true) => Some(false),
+            (Some(key), false) => Some(verify_announcement(
+                key,
+                &update_payload(
+                    &info.latest,
+                    &info.notes,
+                    &info.download_url,
+                    v["sha256"].as_str().unwrap_or_default(),
+                ),
+                signature,
+            )),
+        };
+        // 已配置可信公钥时，签名无效的清单不提示更新（防伪造）
+        if trusted_key.is_some() && info.signed != Some(true) {
+            info.has_update = false;
+            if info.error.is_empty() {
+                info.error = "更新清单签名无效或未签名，已拒绝（防伪造更新）".into();
+            }
         }
         info
     }
