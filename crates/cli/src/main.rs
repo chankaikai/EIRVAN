@@ -59,7 +59,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             );
             Ok(())
         }
-        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone" | "import" | "assets" | "orphans" => {
+        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone" | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -203,6 +203,33 @@ fn run(args: Vec<String>) -> Result<(), String> {
                         println!("{}  {}  {}", a.object_id, a.display_name, a.relative_path);
                     }
                 }
+                "tags" => {
+                    let list = ws.all_tags();
+                    if list.is_empty() {
+                        println!("还没有标签（正文里写 #标签 即可）");
+                    }
+                    for (tag, count) in list {
+                        println!("#{tag}  {count} 篇");
+                    }
+                }
+                "tag" => {
+                    let tag = params.first().ok_or("用法：eirvan tag <标签>")?;
+                    let ids = ws.documents_with_tag(tag, true);
+                    if ids.is_empty() {
+                        println!("没有带 #{tag} 的文档");
+                    }
+                    for doc in ws.list_documents() {
+                        if ids.contains(&doc.object_id) {
+                            println!("{}  {}", doc.object_id, doc.display_name);
+                        }
+                    }
+                }
+                "rename-tag" => {
+                    let old = params.first().ok_or("用法：eirvan rename-tag <旧标签> <新标签>")?;
+                    let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>")?;
+                    let changed = ws.rename_tag(old, new).map_err(|e| e.to_string())?;
+                    println!("已把 #{old} 改为 #{new}，改动 {changed} 篇（旧版在时光机里）");
+                }
                 _ => unreachable!(),
             }
             Ok(())
@@ -228,5 +255,5 @@ fn find(ws: &Workspace, key: &str) -> Result<ObjectId, String> {
 }
 
 fn usage() -> &'static str {
-    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans"
+    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans\n  eirvan -w <目录> tags\n  eirvan -w <目录> tag <标签>\n  eirvan -w <目录> rename-tag <旧标签> <新标签>"
 }

@@ -785,6 +785,231 @@ impl Workspace {
     }
 }
 
+
+/// 解析正文标签（手册 38.15/38.16）：`#工作`、`#工作/项目/EIRVAN` 层级标签，
+/// 以及 YAML frontmatter 里的 `tags:`。标题行（`# 标题`）、网址片段
+/// （`http://x#frag`）、代码块/行内代码里的 `#include` 都不算标签。
+pub fn parse_tags(content: &str) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    let push = |tag: &str, tags: &mut Vec<String>| {
+        let tag = tag.trim().trim_start_matches('#').trim();
+        if !tag.is_empty() && !tags.iter().any(|t| t == tag) {
+            tags.push(tag.to_owned());
+        }
+    };
+    let mut lines = content.lines().peekable();
+    // frontmatter
+    if content.starts_with("---
+") || content.starts_with("---
+") {
+        lines.next();
+        let mut in_tags_list = false;
+        for line in lines.by_ref() {
+            if line.trim() == "---" {
+                break;
+            }
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("tags:") {
+                let rest = rest.trim();
+                if rest.starts_with('[') {
+                    for item in rest.trim_matches(['[', ']']).split(',') {
+                        push(item.trim().trim_matches(['"', '\'']), &mut tags);
+                    }
+                    in_tags_list = false;
+                } else if rest.is_empty() {
+                    in_tags_list = true;
+                } else {
+                    push(rest.trim_matches(['"', '\'']), &mut tags);
+                    in_tags_list = false;
+                }
+            } else if in_tags_list {
+                if let Some(item) = t.strip_prefix("- ") {
+                    push(item.trim().trim_matches(['"', '\'']), &mut tags);
+                } else {
+                    in_tags_list = false;
+                }
+            }
+        }
+    }
+    let mut in_fence = false;
+    for line in lines {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        // 行内代码段不解析
+        for (i, segment) in line.split('`').enumerate() {
+            if i % 2 == 1 {
+                continue;
+            }
+            let chars: Vec<char> = segment.chars().collect();
+            let mut idx = 0;
+            while idx < chars.len() {
+                if chars[idx] != '#' {
+                    idx += 1;
+                    continue;
+                }
+                let prev_ok = idx == 0
+                    || !(chars[idx - 1].is_alphanumeric() || chars[idx - 1] == '/' || chars[idx - 1] == '#');
+                let next_ok = chars
+                    .get(idx + 1)
+                    .is_some_and(|c| c.is_alphanumeric() || *c == '_');
+                if !prev_ok || !next_ok {
+                    idx += 1;
+                    continue;
+                }
+                let mut end = idx + 1;
+                while end < chars.len()
+                    && (chars[end].is_alphanumeric()
+                        || matches!(chars[end], '_' | '-' | '/'))
+                {
+                    end += 1;
+                }
+                let raw: String = chars[idx + 1..end].iter().collect();
+                let tag = raw.trim_end_matches(['/', '-']);
+                // 纯数字（如 #123 期号）不算标签；层级每段不能为空
+                if tag.chars().any(|c| !c.is_ascii_digit())
+                    && tag.split('/').all(|seg| !seg.is_empty())
+                {
+                    push(tag, &mut tags);
+                }
+                idx = end;
+            }
+        }
+    }
+    tags
+}
+
+impl Workspace {
+    pub fn document_tags(&self, id: ObjectId) -> Result<Vec<String>> {
+        Ok(parse_tags(&self.read_document(id)?))
+    }
+
+    /// 全空间标签及使用文档数，按文档数降序。
+    pub fn all_tags(&self) -> Vec<(String, usize)> {
+        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for doc in self.list_documents() {
+            if let Ok(tags) = self.document_tags(doc.object_id) {
+                for tag in tags {
+                    *counts.entry(tag).or_default() += 1;
+                }
+            }
+        }
+        let mut out: Vec<_> = counts.into_iter().collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out
+    }
+
+    /// 带某标签的文档。`include_children` 为真时父标签包含子标签
+    /// （查 `工作` 能找到 `#工作/项目`），这是默认推荐语义（38.16）。
+    pub fn documents_with_tag(&self, tag: &str, include_children: bool) -> Vec<ObjectId> {
+        let tag = tag.trim().trim_start_matches('#');
+        self.list_documents()
+            .iter()
+            .filter(|doc| {
+                self.document_tags(doc.object_id).is_ok_and(|tags| {
+                    tags.iter().any(|t| {
+                        t == tag
+                            || (include_children
+                                && t.strip_prefix(tag).is_some_and(|r| r.starts_with('/')))
+                    })
+                })
+            })
+            .map(|doc| doc.object_id)
+            .collect()
+    }
+
+    /// 全空间重命名标签（含子标签前缀），逐篇保存并留历史版本，
+    /// 返回改动的文档数。代码块里的同名文本不动。
+    pub fn rename_tag(&mut self, old: &str, new: &str) -> Result<usize> {
+        let old = old.trim().trim_start_matches('#').to_owned();
+        let new = new.trim().trim_start_matches('#').to_owned();
+        if old.is_empty() || new.is_empty() || old == new {
+            return Ok(0);
+        }
+        let ids: Vec<ObjectId> = self
+            .list_documents()
+            .iter()
+            .map(|d| d.object_id)
+            .collect();
+        let mut changed = 0;
+        for id in ids {
+            let content = self.read_document(id)?;
+            let rewritten = rewrite_tag(&content, &old, &new);
+            if rewritten != content {
+                self.save_document(id, &rewritten)?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+}
+
+fn rewrite_tag(content: &str, old: &str, new: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut in_fence = false;
+    for line in content.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            out.push_str(line);
+            continue;
+        }
+        if in_fence {
+            out.push_str(line);
+            continue;
+        }
+        for (i, segment) in line.split('`').enumerate() {
+            if i > 0 {
+                out.push('`');
+            }
+            if i % 2 == 1 {
+                out.push_str(segment);
+                continue;
+            }
+            // 只替换完整的标签 token：#old 或 #old/子级
+            let mut rest = segment;
+            loop {
+                let Some(pos) = rest.find('#') else {
+                    out.push_str(rest);
+                    break;
+                };
+                let after = &rest[pos + 1..];
+                let token_len = after
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
+                    .map(|c| c.len_utf8())
+                    .sum::<usize>();
+                let token = &after[..token_len];
+                let prev_ok = pos == 0
+                    || !rest[..pos]
+                        .chars()
+                        .last()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '/' || c == '#');
+                if prev_ok
+                    && (token == old
+                        || token
+                            .strip_prefix(old)
+                            .is_some_and(|r| r.starts_with('/')))
+                {
+                    out.push_str(&rest[..pos]);
+                    out.push('#');
+                    out.push_str(new);
+                    out.push_str(&token[old.len()..]);
+                } else {
+                    out.push_str(&rest[..pos + 1 + token_len]);
+                }
+                rest = &after[token_len..];
+            }
+        }
+    }
+    out
+}
+
 /// 双链（手册 38.7）：`[[目标]]`、`[[目标|别名]]`、`[[目标#标题]]`、
 /// `[[目标#标题|别名]]`、`[[目标^块ID]]`。`[[#标题]]` 表示本文内跳转。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1147,6 +1372,31 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn tags_parse_hierarchy_and_exclusions() {
+        let content = "---\ntags: [元数据标签, 工作]\n---\n# 标题不是标签\n\
+            正文 #工作/项目/EIRVAN 和 #学习/Rust，网址 http://example.com#frag 不算，\
+            期号 #123 不算，`#代码里` 不算\n```\n#include <stdio.h>\n```\n重复 #工作";
+        let tags = parse_tags(content);
+        assert_eq!(tags, vec!["元数据标签", "工作", "工作/项目/EIRVAN", "学习/Rust"]);
+    }
+
+    #[test]
+    fn tag_query_includes_children_and_rename_updates_docs() {
+        let (_d, mut ws) = fresh();
+        let a = ws.create_document("甲", "#工作/项目 进度").unwrap();
+        let b = ws.create_document("乙", "#学习/Rust 笔记").unwrap();
+        ws.create_document("丙", "没有标签").unwrap();
+        assert_eq!(ws.documents_with_tag("工作", true), vec![a]);
+        assert!(ws.documents_with_tag("工作", false).is_empty());
+        assert_eq!(ws.documents_with_tag("学习", true), vec![b]);
+        assert_eq!(ws.all_tags().len(), 2);
+        let changed = ws.rename_tag("工作", "事业").unwrap();
+        assert_eq!(changed, 1);
+        assert_eq!(ws.document_tags(a).unwrap(), vec!["事业/项目"]);
+        assert!(ws.read_document(a).unwrap().contains("#事业/项目"));
     }
 
     #[test]
