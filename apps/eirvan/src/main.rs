@@ -1643,6 +1643,49 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_show_doctor, |ui, app| {
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        let text = format!("# 健康检查\n\n{}", app.ws.doctor_report());
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+    on!(on_new_weekly, |ui, app| {
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.create_weekly_review() {
+            Ok(id) => {
+                app.preview_mode = false;
+                ui.set_preview_mode(false);
+                jump_to(&ui, &mut app, id);
+                ui.set_status("已生成本周周记".into());
+            }
+            Err(e) => ui.set_status(format!("周记生成失败：{e}").into()),
+        }
+    });
+    on!(on_show_orphans, |ui, app| {
+        let orphans = app.ws.orphan_documents();
+        let text = if orphans.is_empty() {
+            "# 孤立文档\n\n没有孤立文档，全部文档都有链接。".to_owned()
+        } else {
+            format!(
+                "# 孤立文档（{} 篇）\n\n{}",
+                orphans.len(),
+                orphans
+                    .iter()
+                    .map(|n| format!("- {n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
