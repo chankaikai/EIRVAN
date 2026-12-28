@@ -38,7 +38,7 @@ border #FFFFFF24；圆角 control 10 / panel 16 / dialog 22 / pill 999；
 Button 分 Primary/Secondary/Tertiary/Destructive/Icon；危险操作不能只靠颜色；
 Toolbar 支持分组/分隔线/溢出菜单、不得无限横向扩展；Tab 连续液态、选中自然融合、
 动画可中断、文字不跳动；Sidebar 可折叠/调宽/隐藏/浮动；Popover 锚点定位、Esc 关闭。
-◐ 按钮选中态（强调色底）已落地；图标体系（7.6 统一线条风格、禁 Emoji 代替系统图标）待做。
+◐ 按钮选中态（强调色底）已落地；图标体系（7.6）◐ 主要按钮已图标化（统一线条 SVG），其余按钮后续补。
 
 ## 字体与无障碍（7.5 / 7.15）
 UI 字体与编辑器字体分离；中文 IME 一级测试；键盘完整操作、清晰焦点、
