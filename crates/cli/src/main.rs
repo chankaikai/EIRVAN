@@ -59,7 +59,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             );
             Ok(())
         }
-        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone" => {
+        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone" | "import" | "assets" | "orphans" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -177,6 +177,32 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     ws.milestone(id, tag).map_err(|e| e.to_string())?;
                     println!("已标记里程碑「{tag}」");
                 }
+                "import" => {
+                    let path = params.first().ok_or("用法：eirvan import <文件路径>")?;
+                    let r = ws
+                        .import_asset(std::path::Path::new(path))
+                        .map_err(|e| e.to_string())?;
+                    if r.deduplicated {
+                        println!("内容已存在，复用已有资源 {}（{}）", r.object_id, r.relative_path);
+                    } else {
+                        println!("已导入 {} -> {}", r.object_id, r.relative_path);
+                    }
+                }
+                "assets" => {
+                    for a in ws.list_assets() {
+                        println!("{}  {}  {}（{} 字节）", a.object_id, a.display_name,
+                            a.relative_path, a.file_size.unwrap_or(0));
+                    }
+                }
+                "orphans" => {
+                    let list = ws.orphan_assets();
+                    if list.is_empty() {
+                        println!("没有孤立资源");
+                    }
+                    for a in list {
+                        println!("{}  {}  {}", a.object_id, a.display_name, a.relative_path);
+                    }
+                }
                 _ => unreachable!(),
             }
             Ok(())
@@ -202,5 +228,5 @@ fn find(ws: &Workspace, key: &str) -> Result<ObjectId, String> {
 }
 
 fn usage() -> &'static str {
-    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>"
+    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans"
 }

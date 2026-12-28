@@ -74,6 +74,14 @@ pub struct ObjectRecord {
     pub relative_path: String,
     pub workspace_id: String,
     pub lifecycle_state: LifecycleState,
+    /// 资源内容哈希（SHA-256 十六进制）；文档为 None。手册 5.7.3：
+    /// 资源 ID 与内容哈希是两回事，哈希只用于判重与完整性校验。
+    #[serde(default)]
+    pub content_hash: Option<String>,
+    #[serde(default)]
+    pub file_size: Option<u64>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,6 +311,9 @@ impl Workspace {
             relative_path,
             workspace_id: self.meta.workspace_id.clone(),
             lifecycle_state: LifecycleState::Active,
+            content_hash: None,
+            file_size: None,
+            mime_type: None,
         };
         let id = record.object_id;
         self.objects.push(record);
@@ -510,6 +521,56 @@ impl Workspace {
                 relative_path: rel,
                 workspace_id: self.meta.workspace_id.clone(),
                 lifecycle_state: LifecycleState::Active,
+                content_hash: None,
+                file_size: None,
+                mime_type: None,
+            });
+            added += 1;
+        }
+        // Assets 下已有但未登记的资源文件一并登记（注册表丢失修复，5.4.2）
+        let assets_dir = self.root.join("Assets");
+        let mut asset_files = Vec::new();
+        collect_files(&assets_dir, &mut asset_files);
+        let known: std::collections::HashSet<String> = self
+            .objects
+            .iter()
+            .filter(|o| o.lifecycle_state == LifecycleState::Active)
+            .map(|o| o.relative_path.clone())
+            .collect();
+        for abs in asset_files {
+            let rel = abs
+                .strip_prefix(&self.root)
+                .unwrap_or(&abs)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if known.contains(&rel) {
+                continue;
+            }
+            let Ok(data) = std::fs::read(&abs) else { continue };
+            let ext = abs
+                .extension()
+                .map(|e| e.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let (object_type, _dir, mime) = classify_asset(&ext);
+            let now = now_secs();
+            self.objects.push(ObjectRecord {
+                object_id: ObjectId::new(),
+                object_type,
+                schema_version: SCHEMA_VERSION,
+                created_at: now,
+                modified_at: now,
+                display_name: abs
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                relative_path: rel,
+                workspace_id: self.meta.workspace_id.clone(),
+                lifecycle_state: LifecycleState::Active,
+                content_hash: Some(sha256_hex(&data)),
+                file_size: Some(data.len() as u64),
+                mime_type: Some(mime.to_owned()),
             });
             added += 1;
         }
@@ -517,6 +578,20 @@ impl Workspace {
             self.save_registry()?;
         }
         Ok(added)
+    }
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, out);
+        } else {
+            out.push(path);
+        }
     }
 }
 
@@ -534,6 +609,179 @@ fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) {
         {
             out.push(path);
         }
+    }
+}
+
+
+/// 资源导入结果。`deduplicated` 为 true 表示内容已存在、复用了已有资源
+/// （手册 5.7.4 默认策略），没有再复制一份文件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetImport {
+    pub object_id: ObjectId,
+    pub relative_path: String,
+    pub deduplicated: bool,
+}
+
+/// 按扩展名分类：(对象类型, 存放目录, MIME)。手册 5.4.1 / 5.7.3。
+fn classify_asset(ext: &str) -> (ObjectType, &'static str, &'static str) {
+    match ext.to_ascii_lowercase().as_str() {
+        "png" => (ObjectType::AssetImage, "Assets/Images", "image/png"),
+        "jpg" | "jpeg" => (ObjectType::AssetImage, "Assets/Images", "image/jpeg"),
+        "gif" => (ObjectType::AssetImage, "Assets/Images", "image/gif"),
+        "webp" => (ObjectType::AssetImage, "Assets/Images", "image/webp"),
+        "svg" => (ObjectType::AssetImage, "Assets/Images", "image/svg+xml"),
+        "bmp" => (ObjectType::AssetImage, "Assets/Images", "image/bmp"),
+        "mp3" => (ObjectType::AssetAudio, "Assets/Audio", "audio/mpeg"),
+        "wav" => (ObjectType::AssetAudio, "Assets/Audio", "audio/wav"),
+        "flac" => (ObjectType::AssetAudio, "Assets/Audio", "audio/flac"),
+        "ogg" => (ObjectType::AssetAudio, "Assets/Audio", "audio/ogg"),
+        "m4a" => (ObjectType::AssetAudio, "Assets/Audio", "audio/mp4"),
+        "mp4" => (ObjectType::AssetVideo, "Assets/Video", "video/mp4"),
+        "mov" => (ObjectType::AssetVideo, "Assets/Video", "video/quicktime"),
+        "mkv" => (ObjectType::AssetVideo, "Assets/Video", "video/x-matroska"),
+        "webm" => (ObjectType::AssetVideo, "Assets/Video", "video/webm"),
+        "musicxml" | "mxl" => (ObjectType::MusicScore, "Assets/Scores", "application/vnd.recordare.musicxml+xml"),
+        "mid" | "midi" => (ObjectType::MusicScore, "Assets/Scores", "audio/midi"),
+        "pdf" => (ObjectType::AssetAttachment, "Assets/Attachments", "application/pdf"),
+        _ => (ObjectType::AssetAttachment, "Assets/Attachments", "application/octet-stream"),
+    }
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl Workspace {
+    /// 导入一个资源文件（图片/音频/视频/乐谱/附件）。
+    /// 按类型归档到 `Assets/` 对应目录，登记身份与内容哈希；
+    /// 内容完全相同的文件默认复用已有资源，不重复占空间（5.7.4）；
+    /// 同名但内容不同则自动加序号，绝不覆盖。
+    pub fn import_asset(&mut self, source: &Path) -> Result<AssetImport> {
+        let data = std::fs::read(source).map_err(io(source))?;
+        let hash = sha256_hex(&data);
+        if let Some(existing) = self.objects.iter().find(|o| {
+            o.lifecycle_state == LifecycleState::Active
+                && o.content_hash.as_deref() == Some(hash.as_str())
+        }) {
+            return Ok(AssetImport {
+                object_id: existing.object_id,
+                relative_path: existing.relative_path.clone(),
+                deduplicated: true,
+            });
+        }
+        let file_name = source
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| WorkspaceError::InvalidTitle(source.display().to_string()))?;
+        let ext = source
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let stem_raw = source
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "asset".to_owned());
+        let stem = sanitize_title(&stem_raw).unwrap_or_else(|_| "asset".to_owned());
+        let (object_type, dir_rel, mime) = classify_asset(&ext);
+        let dir = self.root.join(dir_rel);
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let mut candidate = if ext.is_empty() {
+            stem.clone()
+        } else {
+            format!("{stem}.{}", ext.to_ascii_lowercase())
+        };
+        let mut n = 2;
+        while dir.join(&candidate).exists() {
+            candidate = if ext.is_empty() {
+                format!("{stem} ({n})")
+            } else {
+                format!("{stem} ({n}).{}", ext.to_ascii_lowercase())
+            };
+            n += 1;
+        }
+        let relative_path = format!("{dir_rel}/{candidate}");
+        let abs = self.abs(&relative_path);
+        eirvan_storage::atomic_write(&abs, &data)?;
+        let now = now_secs();
+        let record = ObjectRecord {
+            object_id: ObjectId::new(),
+            object_type,
+            schema_version: SCHEMA_VERSION,
+            created_at: now,
+            modified_at: now,
+            display_name: file_name,
+            relative_path: relative_path.clone(),
+            workspace_id: self.meta.workspace_id.clone(),
+            lifecycle_state: LifecycleState::Active,
+            content_hash: Some(hash),
+            file_size: Some(data.len() as u64),
+            mime_type: Some(mime.to_owned()),
+        };
+        let id = record.object_id;
+        self.objects.push(record);
+        if let Err(e) = self.save_registry() {
+            self.objects.retain(|o| o.object_id != id);
+            let _ = std::fs::remove_file(&abs);
+            return Err(e);
+        }
+        Ok(AssetImport {
+            object_id: id,
+            relative_path,
+            deduplicated: false,
+        })
+    }
+
+    pub fn list_assets(&self) -> Vec<&ObjectRecord> {
+        let mut assets: Vec<_> = self
+            .objects
+            .iter()
+            .filter(|o| {
+                o.lifecycle_state == LifecycleState::Active
+                    && o.object_type != ObjectType::DocumentMarkdown
+            })
+            .collect();
+        assets.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        assets
+    }
+
+    /// 哪些文档引用了这个资源（正文里出现其相对路径或文件名）。
+    /// 删除资源前必须先查引用（手册 5.7.5），不能只看引用计数。
+    pub fn asset_references(&self, id: ObjectId) -> Result<Vec<ObjectId>> {
+        let record = self.record(id)?;
+        let (rel, name) = (record.relative_path.clone(), record.display_name.clone());
+        // 只写文件名的引用（如 ![[照片.png]]）仅在同名资源唯一时才算数，
+        // 同名多个时无法确定指的是哪个，不冒认（与双链消歧同一原则）。
+        let name_unique = self
+            .list_assets()
+            .iter()
+            .filter(|a| a.display_name == name)
+            .count()
+            == 1;
+        let mut out = Vec::new();
+        for doc in self.list_documents() {
+            if let Ok(content) = self.read_document(doc.object_id) {
+                if content.contains(&rel) || (name_unique && content.contains(&name)) {
+                    out.push(doc.object_id);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 没有任何文档引用的资源（手册 5.7.6 孤立资源）。只列出，不自动删。
+    pub fn orphan_assets(&self) -> Vec<&ObjectRecord> {
+        self.list_assets()
+            .into_iter()
+            .filter(|a| {
+                self.asset_references(a.object_id)
+                    .map(|refs| refs.is_empty())
+                    .unwrap_or(false)
+            })
+            .collect()
     }
 }
 
@@ -863,6 +1111,42 @@ mod tests {
             .unwrap()
             .iter()
             .any(|v| v.tag.as_deref() == Some("定稿")));
+    }
+
+    #[test]
+    fn import_asset_classifies_dedupes_and_tracks_references() {
+        let (d, mut ws) = fresh();
+        let src = d.path().join("照片.png");
+        std::fs::write(&src, b"fake-png-bytes").unwrap();
+        let first = ws.import_asset(&src).unwrap();
+        assert!(!first.deduplicated);
+        assert_eq!(first.relative_path, "Assets/Images/照片.png");
+        // 同内容换个名字再导入：复用已有资源，不复制
+        let src2 = d.path().join("副本.png");
+        std::fs::write(&src2, b"fake-png-bytes").unwrap();
+        let again = ws.import_asset(&src2).unwrap();
+        assert!(again.deduplicated);
+        assert_eq!(again.object_id, first.object_id);
+        assert_eq!(ws.list_assets().len(), 1);
+        // 同名不同内容：加序号，不覆盖
+        let src3 = d.path().join("sub").join("照片.png");
+        std::fs::create_dir_all(src3.parent().unwrap()).unwrap();
+        std::fs::write(&src3, b"different-bytes").unwrap();
+        let third = ws.import_asset(&src3).unwrap();
+        assert_eq!(third.relative_path, "Assets/Images/照片 (2).png");
+        // 音频归档
+        let mp3 = d.path().join("录音.mp3");
+        std::fs::write(&mp3, b"fake-mp3").unwrap();
+        assert_eq!(
+            ws.import_asset(&mp3).unwrap().relative_path,
+            "Assets/Audio/录音.mp3"
+        );
+        // 引用与孤立
+        assert_eq!(ws.orphan_assets().len(), 3);
+        ws.create_document("游记", "![照片](Assets/Images/照片.png)")
+            .unwrap();
+        assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
+        assert_eq!(ws.orphan_assets().len(), 2);
     }
 
     #[test]

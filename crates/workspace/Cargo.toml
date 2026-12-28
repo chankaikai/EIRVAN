@@ -9,6 +9,7 @@ eirvan-domain = { path = "../domain" }
 eirvan-storage = { path = "../storage" }
 eirvan-time-machine = { path = "../../modules/time-machine" }
 serde.workspace = true
+sha2.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
