@@ -67,9 +67,19 @@ impl Model for LineModel {
     }
 }
 
+#[derive(Clone, PartialEq)]
+enum Filter {
+    All,
+    Search(String),
+    Tag(String),
+}
+
 struct App {
     ws: Workspace,
+    /// 当前列表里显示的文档（受搜索/标签筛选影响）
     doc_ids: Vec<ObjectId>,
+    tag_names: Vec<String>,
+    filter: Filter,
     active: Option<usize>,
     dirty: bool,
     large: bool,
@@ -94,16 +104,45 @@ fn apply_theme(ui: &MainWindow, t: &Tokens) {
 }
 
 fn refresh_docs(ui: &MainWindow, app: &mut App) {
-    let docs = app.ws.list_documents();
-    app.doc_ids = docs.iter().map(|d| d.object_id).collect();
-    let items: Vec<DocItem> = docs
+    let all = app.ws.list_documents();
+    let title_of = |id: ObjectId| {
+        all.iter()
+            .find(|d| d.object_id == id)
+            .map(|d| d.display_name.clone())
+            .unwrap_or_default()
+    };
+    app.doc_ids = match &app.filter {
+        Filter::All => all.iter().map(|d| d.object_id).collect(),
+        Filter::Search(q) => app.ws.search(q).iter().map(|h| h.object_id).collect(),
+        Filter::Tag(tag) => app.ws.documents_with_tag(tag, true),
+    };
+    let items: Vec<DocItem> = app
+        .doc_ids
         .iter()
-        .map(|d| DocItem {
-            title: d.display_name.as_str().into(),
+        .map(|&id| DocItem {
+            title: title_of(id).as_str().into(),
         })
         .collect();
+    let label = match &app.filter {
+        Filter::All => String::new(),
+        Filter::Search(q) => format!("搜索「{q}」· {} 篇", items.len()),
+        Filter::Tag(tag) => format!("#{tag} · {} 篇", items.len()),
+    };
+    ui.set_filter_label(label.into());
     ui.set_docs(ModelRc::new(VecModel::from(items)));
     ui.set_active(app.active.map(|i| i as i32).unwrap_or(-1));
+}
+
+fn refresh_tags(ui: &MainWindow, app: &mut App) {
+    let tags = app.ws.all_tags();
+    app.tag_names = tags.iter().map(|(t, _)| t.clone()).collect();
+    let items: Vec<TagItem> = tags
+        .iter()
+        .map(|(t, n)| TagItem {
+            label: format!("#{t}  {n}").as_str().into(),
+        })
+        .collect();
+    ui.set_tags(ModelRc::new(VecModel::from(items)));
 }
 
 fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
@@ -153,6 +192,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = Rc::new(RefCell::new(App {
         ws,
         doc_ids: Vec::new(),
+        tag_names: Vec::new(),
+        filter: Filter::All,
         active: None,
         dirty: false,
         large: false,
@@ -163,6 +204,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let mut app = app.borrow_mut();
         refresh_docs(&ui, &mut app);
+        refresh_tags(&ui, &mut app);
         if !app.doc_ids.is_empty() {
             open_doc(&ui, &mut app, 0);
         }
@@ -186,7 +228,9 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_new_doc, |ui, app| {
         match app.ws.create_document("未命名文档", "# 未命名文档\n") {
             Ok(_) => {
+                app.filter = Filter::All;
                 refresh_docs(&ui, &mut app);
+                refresh_tags(&ui, &mut app);
                 let last = app.doc_ids.len() - 1;
                 open_doc(&ui, &mut app, last);
             }
@@ -204,6 +248,7 @@ fn main() -> Result<(), slint::PlatformError> {
         match app.ws.save_document(id, &text) {
             Ok(()) => {
                 app.dirty = false;
+                refresh_tags(&ui, &mut app);
                 let lines = text.matches('\n').count() + 1;
                 ui.set_status(
                     format!("已保存（旧版在时光机）· {lines} 行 · {} 字", text.chars().count())
@@ -218,6 +263,29 @@ fn main() -> Result<(), slint::PlatformError> {
             app.dirty = true;
             ui.set_status("未保存（Ctrl+S 保存）".into());
         }
+    });
+
+    on!(on_search, |ui, app, q| {
+        let q = q.trim().to_owned();
+        app.filter = if q.is_empty() {
+            Filter::All
+        } else {
+            Filter::Search(q)
+        };
+        app.active = None;
+        refresh_docs(&ui, &mut app);
+    });
+    on!(on_pick_tag, |ui, app, i| {
+        if let Some(tag) = app.tag_names.get(i as usize).cloned() {
+            app.filter = Filter::Tag(tag);
+            app.active = None;
+            refresh_docs(&ui, &mut app);
+        }
+    });
+    on!(on_clear_filter, |ui, app| {
+        app.filter = Filter::All;
+        app.active = None;
+        refresh_docs(&ui, &mut app);
     });
 
     ui.run()

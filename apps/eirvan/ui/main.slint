@@ -1,4 +1,4 @@
-import { TextEdit, ListView, Palette } from "std-widgets.slint";
+import { TextEdit, ListView, LineEdit, Palette } from "std-widgets.slint";
 
 export global Theme {
     in property <color> base;
@@ -14,6 +14,7 @@ export global Theme {
 }
 
 export struct DocItem { title: string }
+export struct TagItem { label: string }
 
 component Btn inherits Rectangle {
     in property <string> text;
@@ -40,6 +41,8 @@ export component MainWindow inherits Window {
     background: Theme.base;
 
     in property <[DocItem]> docs;
+    in property <[TagItem]> tags;
+    in property <string> filter-label;
     in property <int> active: -1;
     in property <string> status;
     in property <string> current-title;
@@ -52,6 +55,9 @@ export component MainWindow inherits Window {
     callback new-doc;
     callback save;
     callback edited(string);
+    callback search(string);
+    callback pick-tag(int);
+    callback clear-filter;
 
     init => { Palette.color-scheme = ColorScheme.dark; }
     forward-focus: keys;
@@ -82,24 +88,62 @@ export component MainWindow inherits Window {
             }
             HorizontalLayout {
                 vertical-stretch: 1;
-                // 文档列表（虚拟化，长列表不卡）
+                // 左侧栏：搜索 + 文档列表 + 标签面板（列表均虚拟化）
                 Rectangle {
-                    width: 230px;
+                    width: 240px;
                     background: Theme.surface;
-                    ListView {
-                        for doc[i] in root.docs: Rectangle {
-                            height: 34px;
-                            background: i == root.active ? Theme.elevated : transparent;
-                            HorizontalLayout {
-                                padding-left: Theme.space;
-                                Text {
-                                    text: doc.title;
-                                    color: i == root.active ? Theme.text-primary : Theme.text-secondary;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 6px;
+                        LineEdit {
+                            placeholder-text: "搜索标题或正文，回车确认";
+                            accepted(t) => { root.search(t); }
+                        }
+                        if root.filter-label != "": HorizontalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: root.filter-label;
+                                color: Theme.accent;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
                             }
-                            TouchArea { clicked => { root.open-doc(i); } }
+                            Btn { text: "清除"; clicked => { root.clear-filter(); } }
+                        }
+                        ListView {
+                            vertical-stretch: 1;
+                            for doc[i] in root.docs: Rectangle {
+                                height: 34px;
+                                background: i == root.active ? Theme.elevated : transparent;
+                                HorizontalLayout {
+                                    padding-left: Theme.space;
+                                    Text {
+                                        text: doc.title;
+                                        color: i == root.active ? Theme.text-primary : Theme.text-secondary;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                TouchArea { clicked => { root.open-doc(i); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        Text { text: "标签"; color: Theme.text-secondary; }
+                        ListView {
+                            height: 150px;
+                            for tag[i] in root.tags: Rectangle {
+                                height: 28px;
+                                HorizontalLayout {
+                                    padding-left: Theme.space;
+                                    Text {
+                                        text: tag.label;
+                                        color: Theme.text-primary;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                TouchArea { clicked => { root.pick-tag(i); } }
+                            }
                         }
                     }
                 }
