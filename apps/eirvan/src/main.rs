@@ -1901,6 +1901,18 @@ fn main() -> Result<(), slint::PlatformError> {
             refresh_unresolved(&ui, &mut app);
         }
     });
+    on!(on_copy_unresolved_name, |ui, app, idx| {
+        let Some(name) = app.unresolved_names.get(idx as usize).cloned() else {
+            return;
+        };
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = app.clipboard.as_mut() {
+            let _ = c.set_text(name.clone());
+            ui.set_status(format!("已复制：{name}").into());
+        }
+    });
     on!(on_create_unresolved, |ui, app, idx| {
         if let Some(name) = app.unresolved_names.get(idx as usize).cloned() {
             match app.ws.create_document(&name, &format!("# {name}\n\n")) {

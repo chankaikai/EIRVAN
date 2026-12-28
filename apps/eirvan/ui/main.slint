@@ -105,6 +105,7 @@ export component MainWindow inherits Window {
     callback copy-link(int);
     callback copy-backlink(int);
     callback copy-find-line(int);
+    callback copy-unresolved-name(int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -661,7 +662,12 @@ export component MainWindow inherits Window {
                 }
                 if root.unresolved-mode && !root.settings-mode && !root.graph-mode && !root.preview-mode: ListView {
                     horizontal-stretch: 1;
-                    for row[i] in root.unresolved-rows: Rectangle {
+                    for row[i] in root.unresolved-rows: ContextMenuArea {
+                        Menu {
+                            MenuItem { title: "建档"; activated => { root.create-unresolved(i); } }
+                            MenuItem { title: "复制目标名字"; activated => { root.copy-unresolved-name(i); } }
+                        }
+                        Rectangle {
                         height: 30px;
                         HorizontalLayout {
                             padding-left: 10px;
@@ -674,6 +680,7 @@ export component MainWindow inherits Window {
                                 horizontal-stretch: 1;
                             }
                             Btn { text: "建档"; clicked => { root.create-unresolved(i); } }
+                        }
                         }
                     }
                 }
