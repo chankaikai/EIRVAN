@@ -63,7 +63,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
         | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "export-tag"
         | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
-        | "tag-stats" | "restore-all" => {
+        | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -333,6 +333,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "clean-orphans" => {
                     let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;
                     println!("已清理 {n} 个未引用资源到回收站");
+                }
+                "orphan-docs" => {
+                    for name in ws.orphan_documents() {
+                        println!("{name}");
+                    }
+                }
+                "hot" => {
+                    for (name, n) in ws.hot_documents(20) {
+                        println!("{name}\t入链 {n}");
+                    }
+                }
+                "weekly" => {
+                    let id = ws.create_weekly_review().map_err(|e| e.to_string())?;
+                    println!("{id}");
                 }
                 "export-favorites" => {
                     let (n, dir) = ws.export_favorites_html().map_err(|e| e.to_string())?;

@@ -1773,6 +1773,62 @@ impl Workspace {
         self.export_docs_html(docs, &sub, &format!("标签 #{clean}"))
     }
 
+    /// 孤立文档：既没有出链也没有入链（已解析）的文档标题。
+    pub fn orphan_documents(&self) -> Vec<String> {
+        let (nodes, edges) = self.link_graph();
+        let mut linked = std::collections::HashSet::new();
+        for (a, b) in &edges {
+            linked.insert(*a);
+            linked.insert(*b);
+        }
+        nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !linked.contains(i))
+            .map(|(_, (_, name, _))| name.clone())
+            .collect()
+    }
+
+    /// 链接最热榜：按入链数从多到少（标题, 入链数）。
+    pub fn hot_documents(&self, limit: usize) -> Vec<(String, usize)> {
+        let (nodes, edges) = self.link_graph();
+        let mut inbound = vec![0usize; nodes.len()];
+        for (_, b) in &edges {
+            inbound[*b] += 1;
+        }
+        let mut out: Vec<(String, usize)> = nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| inbound[*i] > 0)
+            .map(|(i, (_, name, _))| (name.clone(), inbound[i]))
+            .collect();
+        out.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        out.truncate(limit);
+        out
+    }
+
+    /// 生成本周周记文档（同名自动加序号），返回新文档 ID。
+    pub fn create_weekly_review(&mut self) -> Result<ObjectId> {
+        let today = today_beijing();
+        let week_ago = now_secs() - 6 * 86400;
+        let mut changed: Vec<String> = self
+            .list_documents()
+            .iter()
+            .filter(|d| d.modified_at >= week_ago)
+            .map(|d| format!("- [[{}]]", d.display_name))
+            .collect();
+        changed.sort();
+        let open_tasks = self.all_tasks().iter().filter(|t| !t.4).count();
+        let content = format!(
+            "# 周记 {today}\n\n## 本周数据\n\n- 最近 7 天净增 {} 字\n- 连续写作 {} 天\n- 未完成待办 {} 项\n\n## 本周改动\n\n{}\n\n## 复盘\n\n\n#周记\n",
+            self.written_since_days(6),
+            self.writing_streak_days(),
+            open_tasks,
+            if changed.is_empty() { "- （无）".to_owned() } else { changed.join("\n") }
+        );
+        self.create_document(&format!("周记 {today}"), &content)
+    }
+
     /// 导出收藏文档为 HTML 包到 `Exports/favorites/`（读设置里的收藏列表）。
     pub fn export_favorites_html(&self) -> Result<(usize, PathBuf)> {
         let fav_file = self.root.join(".eirvan/settings/favorites.txt");
@@ -3101,6 +3157,18 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn orphans_hot_and_weekly() {
+        let (_t, mut ws) = fresh();
+        ws.create_document("甲", "链接 [[乙]]").unwrap();
+        ws.create_document("乙", "正文").unwrap();
+        ws.create_document("丙", "孤立").unwrap();
+        assert!(ws.orphan_documents().contains(&"丙".to_owned()));
+        assert_eq!(ws.hot_documents(5)[0], ("乙".to_owned(), 1));
+        let id = ws.create_weekly_review().unwrap();
+        assert!(ws.read_document(id).unwrap().contains("本周数据"));
     }
 
     #[test]
