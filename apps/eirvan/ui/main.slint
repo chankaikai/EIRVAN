@@ -1,4 +1,4 @@
-import { TextEdit, ListView, LineEdit, Palette } from "std-widgets.slint";
+import { TextEdit, ListView, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 
 export global Theme {
     in property <color> base;
@@ -102,6 +102,7 @@ export component MainWindow inherits Window {
     callback export-tag(string);
     callback set-goal(string);
     callback insert-snippet(int);
+    callback toggle-preview;
     callback create-unresolved(int);
     in property <string> favorite-label;
     in property <string> sort-label;
@@ -110,6 +111,8 @@ export component MainWindow inherits Window {
     in property <bool> tasks-mode;
     in property <bool> unresolved-mode;
     in-out property <bool> focus-mode;
+    in property <bool> preview-mode;
+    in property <styled-text> preview-text;
     in property <[string]> unresolved-rows;
     in property <[string]> task-rows;
     in property <[string]> find-rows;
@@ -169,6 +172,7 @@ export component MainWindow inherits Window {
                     Btn { text: "插入代码块"; clicked => { root.insert-snippet(1); } }
                     Btn { text: "插入待办"; clicked => { root.insert-snippet(2); } }
                     Btn { text: "插入时间"; clicked => { root.insert-snippet(3); } }
+                    Btn { text: root.preview-mode ? "返回编辑" : "预览"; clicked => { root.toggle-preview(); } }
                     Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
                     Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
                     Btn { text: "A-"; clicked => { root.font-delta(-1); } }
@@ -343,14 +347,14 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { width: 1px; background: Theme.border; }
                 // 编辑区：普通文档可编辑；大文件走行虚拟化
-                if !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.large-mode: editor := TextEdit {
+                if !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && !root.large-mode: editor := TextEdit {
                     horizontal-stretch: 1;
                     text <=> root.document;
                     wrap: word-wrap;
                     font-size: root.editor-font-size;
                     edited(t) => { root.edited(t); }
                 }
-                if !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && root.large-mode: VerticalLayout {
+                if !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && root.large-mode: VerticalLayout {
                     horizontal-stretch: 1;
                     ListView {
                         vertical-stretch: 1;
@@ -417,7 +421,18 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if root.unresolved-mode && !root.graph-mode: ListView {
+                if root.preview-mode && !root.graph-mode: ScrollView {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 16px;
+                        StyledText {
+                            text: root.preview-text;
+                            default-font-size: root.editor-font-size;
+                            default-color: Theme.text-primary;
+                        }
+                    }
+                }
+                if root.unresolved-mode && !root.graph-mode && !root.preview-mode: ListView {
                     horizontal-stretch: 1;
                     for row[i] in root.unresolved-rows: Rectangle {
                         height: 30px;

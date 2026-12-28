@@ -102,6 +102,7 @@ struct App {
     unresolved_mode: bool,
     unresolved_names: Vec<String>,
     daily_goal: i64,
+    preview_mode: bool,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -647,6 +648,7 @@ fn main() -> Result<(), slint::PlatformError> {
         unresolved_mode: false,
         unresolved_names: Vec::new(),
         daily_goal: 0,
+        preview_mode: false,
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -1557,6 +1559,27 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_document(text.into());
         app.dirty = true;
         ui.set_status("已插入到文末（3 秒后自动保存）".into());
+    });
+
+    on!(on_toggle_preview, |ui, app| {
+        app.preview_mode = !app.preview_mode;
+        if app.preview_mode {
+            if app.dirty && !app.large {
+                save_current(&ui, &mut app, true);
+            }
+            let text = if app.large {
+                app.large_text.to_string()
+            } else {
+                ui.get_document().to_string()
+            };
+            // 双链转普通文本，避免预览解析报错
+            let cleaned = text.replace("[[", "").replace("]]", "");
+            match slint::StyledText::from_markdown(&cleaned) {
+                Ok(st) => ui.set_preview_text(st),
+                Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(&text)),
+            }
+        }
+        ui.set_preview_mode(app.preview_mode);
     });
 
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
