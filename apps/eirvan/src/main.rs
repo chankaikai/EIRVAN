@@ -96,6 +96,7 @@ struct App {
     tasks_mode: bool,
     task_refs: Vec<(ObjectId, usize)>,
     find_lines: Vec<usize>,
+    font_size: f32,
     graph_mode: bool,
     sort_recent: bool,
     recent: Vec<ObjectId>,
@@ -572,6 +573,7 @@ fn main() -> Result<(), slint::PlatformError> {
         tasks_mode: false,
         task_refs: Vec::new(),
         find_lines: Vec::new(),
+        font_size: 15.0,
         graph_mode: false,
         sort_recent: false,
         recent: Vec::new(),
@@ -1175,6 +1177,15 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_font_delta, |ui, app, d| {
+        app.font_size = (app.font_size + d as f32).clamp(11.0, 28.0);
+        ui.set_editor_font_size(app.font_size);
+        let dir = app.ws.root().join(".eirvan/settings");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("font.txt"), app.font_size.to_string());
+        ui.set_status(format!("字号 {}", app.font_size as i32).into());
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
@@ -1193,6 +1204,15 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     }
 
+    {
+        let mut a = app.borrow_mut();
+        if let Ok(t) = std::fs::read_to_string(a.ws.root().join(".eirvan/settings/font.txt")) {
+            if let Ok(v) = t.trim().parse::<f32>() {
+                a.font_size = v.clamp(11.0, 28.0);
+                ui.set_editor_font_size(a.font_size);
+            }
+        }
+    }
     ui.run()
 }
 

@@ -90,6 +90,7 @@ export component MainWindow inherits Window {
     callback open-task-doc(int);
     callback find-in-doc(string);
     callback open-find-hit(int);
+    callback font-delta(int);
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
@@ -97,6 +98,7 @@ export component MainWindow inherits Window {
     in property <bool> tasks-mode;
     in property <[string]> task-rows;
     in property <[string]> find-rows;
+    in property <length> editor-font-size: 15px;
     in property <[GraphNode]> graph-nodes;
     in property <[GraphEdge]> graph-edges;
     in-out property <string> replace-from;
@@ -146,6 +148,8 @@ export component MainWindow inherits Window {
                     Btn { text: root.tasks-mode ? "返回编辑" : "待办汇总"; clicked => { root.toggle-tasks(); } }
                     Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
                     Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
+                    Btn { text: "A-"; clicked => { root.font-delta(-1); } }
+                    Btn { text: "A+"; clicked => { root.font-delta(1); } }
                     LineEdit {
                         width: 220px;
                         text <=> root.current-title;
@@ -283,6 +287,7 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 1;
                     text <=> root.document;
                     wrap: word-wrap;
+                    font-size: root.editor-font-size;
                     edited(t) => { root.edited(t); }
                 }
                 if !root.graph-mode && !root.tasks-mode && root.large-mode: VerticalLayout {
@@ -296,6 +301,7 @@ export component MainWindow inherits Window {
                                 padding-left: Theme.space;
                                 Text {
                                     text: line;
+                                    font-size: root.editor-font-size;
                                     color: Theme.text-primary;
                                     vertical-alignment: center;
                                     overflow: elide;
