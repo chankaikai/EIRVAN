@@ -72,6 +72,8 @@ export component MainWindow inherits Window {
     callback insert-asset(int);
     callback pick-line(int);
     callback apply-line(string);
+    callback toggle-theme;
+    in property <string> theme-label;
     callback clear-filter;
     callback open-heading(int);
     callback open-link(int);
@@ -102,6 +104,7 @@ export component MainWindow inherits Window {
                     Btn { text: "今日笔记"; clicked => { root.today(); } }
                     Btn { text: "保存  Ctrl+S"; clicked => { root.save(); } }
                     Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
+                    Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
                     Text {
                         text: root.current-title;
                         color: Theme.text-primary;

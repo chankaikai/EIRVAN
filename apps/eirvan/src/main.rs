@@ -89,6 +89,7 @@ struct App {
     asset_refs: Vec<String>,
     large_text: Rc<str>,
     edit_line: Option<usize>,
+    dark: bool,
     current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
@@ -369,6 +370,7 @@ fn main() -> Result<(), slint::PlatformError> {
         asset_refs: Vec::new(),
         large_text: Rc::from(""),
         edit_line: None,
+        dark: true,
         current_id: None,
         filter: Filter::All,
         active: None,
@@ -377,7 +379,27 @@ fn main() -> Result<(), slint::PlatformError> {
     }));
 
     let ui = MainWindow::new()?;
-    apply_theme(&ui, &Tokens::dark());
+    // 主题选择记在工作空间设置里，下次打开沿用
+    let theme_file = app.borrow().ws.root().join(".eirvan/settings/theme.txt");
+    app.borrow_mut().dark = std::fs::read_to_string(&theme_file)
+        .map(|v| v.trim() != "light")
+        .unwrap_or(true);
+    apply_theme(
+        &ui,
+        if app.borrow().dark {
+            &Tokens::dark()
+        } else {
+            &Tokens::light()
+        },
+    );
+    ui.set_theme_label(
+        if app.borrow().dark {
+            "亮色主题"
+        } else {
+            "深色主题"
+        }
+        .into(),
+    );
     {
         let mut app = app.borrow_mut();
         refresh_docs(&ui, &mut app);
@@ -628,6 +650,36 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             Err(e) => ui.set_status(format!("保存失败：{e}").into()),
         }
+    });
+
+    on!(on_toggle_theme, |ui, app| {
+        app.dark = !app.dark;
+        apply_theme(
+            &ui,
+            if app.dark {
+                &Tokens::dark()
+            } else {
+                &Tokens::light()
+            },
+        );
+        ui.set_theme_label(
+            if app.dark {
+                "亮色主题"
+            } else {
+                "深色主题"
+            }
+            .into(),
+        );
+        let theme_file = app.borrow().ws.root().join(".eirvan/settings/theme.txt");
+        let _ = std::fs::write(&theme_file, if app.dark { "dark" } else { "light" });
+        ui.set_status(
+            if app.dark {
+                "已切换深色主题"
+            } else {
+                "已切换亮色主题"
+            }
+            .into(),
+        );
     });
 
     ui.run()
