@@ -2605,6 +2605,17 @@ impl Workspace {
             if trusted_key.is_some() && signed != Some(true) {
                 continue;
             }
+            // 灰度发布：rollout 百分比，按 工作空间ID+公告ID 哈希分桶
+            let rollout = v["rollout"].as_u64().unwrap_or(100).min(100);
+            if rollout < 100 {
+                let bucket = {
+                    let h = sha256_hex(format!("{}:{}", self.meta.workspace_id, ann.id).as_bytes());
+                    u64::from_str_radix(&h[..8], 16).unwrap_or(0) % 100
+                };
+                if bucket >= rollout {
+                    continue;
+                }
+            }
             out.push(Announcement { signed, ..ann });
         }
         let rank = |sev: &str| match sev {
