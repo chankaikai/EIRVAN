@@ -13,7 +13,7 @@ export global Theme {
     in property <duration> motion;
 }
 
-export struct DocItem { title: string, date: string }
+export struct DocItem { title: string, date: string, snippet: string }
 export struct TagItem { label: string }
 export struct LinkItem { label: string, note: string }
 export struct GraphNode { label: string, x: length, y: length, d: length }
@@ -225,16 +225,24 @@ export component MainWindow inherits Window {
                         ListView {
                             vertical-stretch: 1;
                             for doc[i] in root.docs: Rectangle {
-                                height: 34px;
+                                height: doc.snippet == "" ? 34px : 54px;
                                 background: i == root.active ? Theme.elevated : transparent;
                                 HorizontalLayout {
                                     padding-left: Theme.space;
-                                    Text {
-                                        text: doc.title;
-                                        color: i == root.active ? Theme.text-primary : Theme.text-secondary;
-                                        vertical-alignment: center;
-                                        overflow: elide;
+                                    VerticalLayout {
                                         horizontal-stretch: 1;
+                                        alignment: center;
+                                        Text {
+                                            text: doc.title;
+                                            color: i == root.active ? Theme.text-primary : Theme.text-secondary;
+                                            overflow: elide;
+                                        }
+                                        if doc.snippet != "": Text {
+                                            text: doc.snippet;
+                                            color: Theme.text-secondary;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
                                     }
                                     Text {
                                         text: doc.date;

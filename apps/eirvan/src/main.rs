@@ -301,6 +301,27 @@ fn refresh_docs(ui: &MainWindow, app: &mut App) {
                     * 1000,
             )[5..10]
                 .into(),
+            snippet: match &app.filter {
+                Filter::Search(q) => app
+                    .ws
+                    .read_document(id)
+                    .ok()
+                    .and_then(|c| {
+                        let ql = q.to_lowercase();
+                        c.lines().find(|l| l.to_lowercase().contains(&ql)).map(|l| {
+                            let t = l.trim();
+                            let mut out: String = t.chars().take(60).collect();
+                            if t.chars().count() > 60 {
+                                out.push('…');
+                            }
+                            out
+                        })
+                    })
+                    .unwrap_or_default()
+                    .as_str()
+                    .into(),
+                _ => "".into(),
+            },
         })
         .collect();
     let label = match &app.filter {
