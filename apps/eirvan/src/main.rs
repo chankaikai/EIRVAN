@@ -1283,6 +1283,30 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_rename_tag, |ui, app, text| {
+        let text = text.to_string();
+        let mut parts = text.split_whitespace();
+        let (Some(old), Some(new)) = (parts.next(), parts.next()) else {
+            ui.set_status("格式：旧标签 新标签（空格分隔）".into());
+            return;
+        };
+        if app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.rename_tag(old, new) {
+            Ok(n) => {
+                refresh_tags(&ui, &mut app);
+                if let Some(id) = app.current_id {
+                    if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
+                        open_doc(&ui, &mut app, pos);
+                    }
+                }
+                ui.set_status(format!("标签 #{old} → #{new}，改了 {n} 篇").into());
+            }
+            Err(e) => ui.set_status(format!("标签改名失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
