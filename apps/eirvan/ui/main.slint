@@ -98,6 +98,7 @@ export component MainWindow inherits Window {
     callback clean-orphans;
     callback empty-trash;
     callback toggle-unresolved;
+    callback random-doc;
     callback create-unresolved(int);
     in property <string> favorite-label;
     in property <string> sort-label;
@@ -157,6 +158,7 @@ export component MainWindow inherits Window {
                     Btn { text: root.graph-mode ? "返回编辑" : "关系图谱"; clicked => { root.toggle-graph(); } }
                     Btn { text: root.tasks-mode ? "返回编辑" : "待办汇总"; clicked => { root.toggle-tasks(); } }
                     Btn { text: root.unresolved-mode ? "返回编辑" : "未解析清单"; clicked => { root.toggle-unresolved(); } }
+                    Btn { text: "随机一篇"; clicked => { root.random-doc(); } }
                     Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
                     Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
                     Btn { text: "A-"; clicked => { root.font-delta(-1); } }

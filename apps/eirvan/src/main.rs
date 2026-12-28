@@ -1437,6 +1437,25 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_random_doc, |ui, app| {
+        let docs = app.ws.list_documents();
+        if docs.is_empty() {
+            ui.set_status("还没有文档".into());
+            return;
+        }
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as usize)
+            .unwrap_or(0);
+        let mut idx = seed % docs.len();
+        if docs.len() > 1 && Some(docs[idx].object_id) == app.current_id {
+            idx = (idx + 1) % docs.len();
+        }
+        let id = docs[idx].object_id;
+        jump_to(&ui, &mut app, id);
+        ui.set_status("随机打开一篇".into());
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
