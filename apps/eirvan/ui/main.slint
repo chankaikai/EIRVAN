@@ -141,6 +141,7 @@ export component MainWindow inherits Window {
     callback restore-all-trash;
     callback toggle-unresolved;
     callback toggle-palette;
+    callback paste-image() -> bool;
     callback palette-filter(string);
     callback run-command(int);
     callback random-doc;
@@ -252,6 +253,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.modifiers.shift && e.text == "E" { root.export-all(); return accept; }
             if e.modifiers.control && e.modifiers.shift && e.text == "C" { root.copy-path(); return accept; }
                         if e.modifiers.control && e.modifiers.shift && e.text == "P" { root.toggle-palette(); return accept; }
+                        if e.modifiers.control && e.text == "v" && root.paste-image() { return accept; }
             reject
         }
 

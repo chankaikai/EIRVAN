@@ -936,6 +936,16 @@ impl Workspace {
     /// 同名但内容不同则自动加序号，绝不覆盖。
     pub fn import_asset(&mut self, source: &Path) -> Result<AssetImport> {
         let data = std::fs::read(source).map_err(io(source))?;
+        let file_name = source
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| WorkspaceError::InvalidTitle(source.display().to_string()))?;
+        self.import_asset_bytes(&file_name, &data)
+    }
+
+    /// 从内存字节导入资源（粘贴图片等）：同内容去重、同名加后缀。
+    pub fn import_asset_bytes(&mut self, file_name: &str, data: &[u8]) -> Result<AssetImport> {
+        let source = Path::new(file_name);
         let hash = sha256_hex(&data);
         if let Some(existing) = self.objects.iter().find(|o| {
             o.lifecycle_state == LifecycleState::Active
@@ -947,10 +957,7 @@ impl Workspace {
                 deduplicated: true,
             });
         }
-        let file_name = source
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .ok_or_else(|| WorkspaceError::InvalidTitle(source.display().to_string()))?;
+        let file_name = file_name.to_string();
         let ext = source
             .extension()
             .map(|e| e.to_string_lossy().into_owned())
@@ -979,7 +986,7 @@ impl Workspace {
         }
         let relative_path = format!("{dir_rel}/{candidate}");
         let abs = self.abs(&relative_path);
-        eirvan_storage::atomic_write(&abs, &data)?;
+        eirvan_storage::atomic_write(&abs, data)?;
         let now = now_secs();
         let record = ObjectRecord {
             object_id: ObjectId::new(),

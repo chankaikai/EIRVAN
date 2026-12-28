@@ -2141,7 +2141,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_show_help, |ui, app| {
-        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行，含插件命令）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏第二行按组排列：编辑插入｜导出｜统计健康｜插件公告系统｜外观设置\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
+        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行，含插件命令）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 粘贴图片：Ctrl+V 粘贴图片自动存入 Assets 并插入文末（文字粘贴不受影响）\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏第二行按组排列：编辑插入｜导出｜统计健康｜插件公告系统｜外观设置\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
         match slint::StyledText::from_markdown(help) {
             Ok(st) => ui.set_preview_text(st),
             Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(help)),
@@ -2925,6 +2925,76 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_paste_counter(ui.get_paste_counter() + 1);
             if let Some(old) = old {
                 let _ = clipboard.set_text(old);
+            }
+        }
+    });
+
+    // Ctrl+V：剪贴板是图片时存入 Assets 并在文末插入引用，返回 true 拦截；
+    // 不是图片返回 false，放行编辑器正常粘贴文字。
+    ui.on_paste_image({
+        let weak = ui.as_weak();
+        let app = app.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            let mut app = app.borrow_mut();
+            if app.large || app.current_id.is_none() || app.preview_mode {
+                return false;
+            }
+            if app.clipboard.is_none() {
+                app.clipboard = arboard::Clipboard::new().ok();
+            }
+            let Some(cb) = app.clipboard.as_mut() else {
+                return false;
+            };
+            let Ok(img) = cb.get_image() else {
+                return false;
+            };
+            // RGBA 编码为 PNG
+            let mut png_bytes: Vec<u8> = Vec::new();
+            {
+                let mut encoder =
+                    png::Encoder::new(&mut png_bytes, img.width as u32, img.height as u32);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let Ok(mut writer) = encoder.write_header() else {
+                    return false;
+                };
+                if writer.write_image_data(&img.bytes).is_err() {
+                    return false;
+                }
+            }
+            let name = format!("paste-{}.png", eirvan_workspace::today_beijing());
+            match app.ws.import_asset_bytes(&name, &png_bytes) {
+                Ok(imported) => {
+                    let reference = format!(
+                        "![{}]({})",
+                        imported
+                            .relative_path
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("image.png"),
+                        imported.relative_path
+                    );
+                    let mut text = ui.get_document().to_string();
+                    if !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    text.push_str(&reference);
+                    text.push('\n');
+                    ui.set_document(text.into());
+                    app.dirty = true;
+                    refresh_assets(&ui, &mut app);
+                    ui.set_status(
+                        format!("图片已存入 {} 并插入文末", imported.relative_path).into(),
+                    );
+                    true
+                }
+                Err(e) => {
+                    ui.set_status(format!("图片导入失败：{e}").into());
+                    true
+                }
             }
         }
     });
