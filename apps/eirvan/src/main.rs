@@ -119,6 +119,7 @@ struct App {
     nav_back: Vec<ObjectId>,
     nav_fwd: Vec<ObjectId>,
     nav_jump: bool,
+    pending_delete_trashed: Option<ObjectId>,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -776,6 +777,7 @@ fn main() -> Result<(), slint::PlatformError> {
         nav_back: Vec::new(),
         nav_fwd: Vec::new(),
         nav_jump: false,
+        pending_delete_trashed: None,
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -1121,6 +1123,33 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_trash_action, |ui, app, i, kind| {
+        let Some(&id) = app.trashed_ids.get(i as usize) else {
+            return;
+        };
+        if kind == 0 {
+            app.pending_delete_trashed = None;
+            if app.ws.restore_document(id).is_ok() {
+                refresh_history_trash(&ui, &mut app);
+                jump_to(&ui, &mut app, id);
+                ui.set_status("已从回收站恢复".into());
+            }
+            return;
+        }
+        if app.pending_delete_trashed != Some(id) {
+            app.pending_delete_trashed = Some(id);
+            ui.set_status("再右键选一次「永久删除这一篇」确认，不可恢复".into());
+            return;
+        }
+        app.pending_delete_trashed = None;
+        match app.ws.delete_trashed(id) {
+            Ok(()) => {
+                refresh_history_trash(&ui, &mut app);
+                ui.set_status("已永久删除".into());
+            }
+            Err(e) => ui.set_status(format!("删除失败：{e}").into()),
+        }
+    });
     on!(on_today, |ui, app| {
         let date = eirvan_workspace::today_beijing();
         match app.ws.open_or_create_daily(&date) {

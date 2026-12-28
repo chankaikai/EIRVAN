@@ -1128,6 +1128,23 @@ impl Workspace {
         Ok(n)
     }
 
+    /// 永久删除回收站中的一篇（文件与注册记录一并移除，不可恢复）。
+    pub fn delete_trashed(&mut self, id: ObjectId) -> Result<()> {
+        let is_trashed = self
+            .objects
+            .iter()
+            .any(|o| o.object_id == id && o.lifecycle_state == LifecycleState::Trashed);
+        if !is_trashed {
+            return Err(WorkspaceError::Invalid("该文档不在回收站".into()));
+        }
+        let f = self.root.join(TRASH_REL).join(format!("{id}.md"));
+        if f.exists() {
+            std::fs::remove_file(&f).map_err(io(&f))?;
+        }
+        self.objects.retain(|o| o.object_id != id);
+        self.save_registry()
+    }
+
     /// 清理孤立资源：文件移到 `.eirvan/trash/assets/`（不真删，可手动找回），
     /// 注册表标记为回收站状态。返回清理个数。被引用的资源绝不动。
     pub fn trash_orphan_assets(&mut self) -> Result<usize> {
@@ -3437,6 +3454,18 @@ mod tests {
         assert_eq!(ws.empty_trash().unwrap(), 1);
         assert_eq!(ws.trash_count(), 0);
         assert!(ws.list_trashed().is_empty());
+    }
+
+    #[test]
+    fn delete_trashed_single() {
+        let (_d, mut ws) = fresh();
+        let a = ws.create_document("甲", "x").unwrap();
+        let b = ws.create_document("乙", "y").unwrap();
+        ws.trash_document(a).unwrap();
+        ws.trash_document(b).unwrap();
+        assert!(ws.delete_trashed(a).is_ok());
+        assert_eq!(ws.trash_count(), 1);
+        assert!(ws.delete_trashed(a).is_err());
     }
 
     #[test]
