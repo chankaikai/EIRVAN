@@ -985,6 +985,61 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_doc_action, |ui, app, idx, kind| {
+        let Some(&id) = app.doc_ids.get(idx as usize) else {
+            return;
+        };
+        match kind {
+            0 => open_doc(&ui, &mut app, idx as usize),
+            1 => match app.ws.duplicate_document(id) {
+                Ok(new_id) => {
+                    app.filter = Filter::All;
+                    refresh_docs(&ui, &mut app);
+                    jump_to(&ui, &mut app, new_id);
+                    ui.set_status("已复制文档并打开副本".into());
+                }
+                Err(e) => ui.set_status(format!("复制失败：{e}").into()),
+            },
+            2 => {
+                if app.favorites.contains(&id) {
+                    app.favorites.retain(|f| *f != id);
+                    ui.set_status("已取消收藏".into());
+                } else {
+                    app.favorites.push(id);
+                    ui.set_status("已收藏并置顶".into());
+                }
+                let file = app.ws.root().join(".eirvan/settings/favorites.txt");
+                let _ = std::fs::write(
+                    &file,
+                    app.favorites
+                        .iter()
+                        .map(|f| f.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+                refresh_docs(&ui, &mut app);
+            }
+            _ => match app.ws.trash_document(id) {
+                Ok(()) => {
+                    let was_current = app.current_id == Some(id);
+                    if was_current {
+                        app.current_id = None;
+                        app.active = None;
+                        ui.set_document(SharedString::default());
+                        ui.set_current_title(SharedString::default());
+                    }
+                    refresh_docs(&ui, &mut app);
+                    refresh_tags(&ui, &mut app);
+                    refresh_history_trash(&ui, &mut app);
+                    ui.set_status("已移到回收站（右侧栏可恢复）".into());
+                    if was_current && !app.doc_ids.is_empty() {
+                        open_doc(&ui, &mut app, 0);
+                    }
+                }
+                Err(e) => ui.set_status(format!("删除失败：{e}").into()),
+            },
+        }
+    });
     on!(on_trash_current, |ui, app| {
         let Some(id) = app.current_id else { return };
         match app.ws.trash_document(id) {

@@ -94,6 +94,7 @@ export component MainWindow inherits Window {
     callback find-step(int);
     callback goto-line(string);
     callback copy-path;
+    callback doc-action(int, int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -366,7 +367,14 @@ export component MainWindow inherits Window {
                         }
                         ListView {
                             vertical-stretch: 1;
-                            for doc[i] in root.docs: Rectangle {
+                            for doc[i] in root.docs: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "打开"; activated => { root.doc-action(i, 0); } }
+                                    MenuItem { title: "复制文档"; activated => { root.doc-action(i, 1); } }
+                                    MenuItem { title: "收藏/取消收藏"; activated => { root.doc-action(i, 2); } }
+                                    MenuItem { title: "删除到回收站"; activated => { root.doc-action(i, 3); } }
+                                }
+                                Rectangle {
                                 height: doc.snippet == "" ? 34px : 54px;
                                 background: i == root.active ? Theme.elevated : transparent;
                                 HorizontalLayout {
@@ -394,6 +402,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 TouchArea { clicked => { root.open-doc(i); } }
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }
