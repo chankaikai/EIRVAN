@@ -73,6 +73,7 @@ export component MainWindow inherits Window {
     callback import-asset(string);
     callback insert-asset(int);
     callback preview-asset(int);
+    callback switch-workspace(string);
     callback pick-line(int);
     callback apply-line(string);
     callback toggle-theme;
@@ -284,6 +285,10 @@ export component MainWindow inherits Window {
                         LineEdit {
                             placeholder-text: "按标签导出 HTML：标签名回车";
                             accepted(t) => { root.export-tag(t); self.text = ""; }
+                        }
+                        LineEdit {
+                            placeholder-text: "切换工作空间：粘贴目录回车";
+                            accepted(t) => { root.switch-workspace(t); self.text = ""; }
                         }
                         LineEdit {
                             placeholder-text: "校验备份：粘贴备份目录回车";

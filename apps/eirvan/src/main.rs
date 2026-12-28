@@ -693,6 +693,7 @@ fn main() -> Result<(), slint::PlatformError> {
         {
             "recent" => 1,
             "modified" => 2,
+            "size" => 3,
             _ => 0,
         };
         if let Ok(text) = std::fs::read_to_string(settings.join("favorites.txt")) {
@@ -1980,6 +1981,62 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status(format!("预览图片 {rel}").into());
             }
             Err(e) => ui.set_status(format!("图片加载失败：{e}").into()),
+        }
+    });
+
+    on!(on_switch_workspace, |ui, app, path| {
+        let path = path.trim().trim_matches('"').to_owned();
+        if path.is_empty() {
+            return;
+        }
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        match Workspace::create(std::path::Path::new(&path), "我的工作空间") {
+            Ok(ws) => {
+                app.ws = ws;
+                app.current_id = None;
+                app.filter = Filter::All;
+                app.dirty = false;
+                app.large = false;
+                app.preview_mode = false;
+                app.graph_mode = false;
+                app.tasks_mode = false;
+                app.unresolved_mode = false;
+                let settings = app.ws.root().join(".eirvan/settings");
+                app.daily_goal = std::fs::read_to_string(settings.join("goal.txt"))
+                    .ok()
+                    .and_then(|t| t.trim().parse().ok())
+                    .unwrap_or(0);
+                app.favorites = std::fs::read_to_string(settings.join("favorites.txt"))
+                    .map(|t| {
+                        t.lines()
+                            .filter_map(|l| l.trim().parse::<ObjectId>().ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                app.recent = std::fs::read_to_string(settings.join("recent.txt"))
+                    .map(|t| {
+                        t.lines()
+                            .filter_map(|l| l.trim().parse::<ObjectId>().ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                ui.set_preview_mode(false);
+                ui.set_graph_mode(false);
+                ui.set_tasks_mode(false);
+                ui.set_unresolved_mode(false);
+                ui.set_has_preview_image(false);
+                refresh_docs(&ui, &mut app);
+                refresh_tags(&ui, &mut app);
+                refresh_assets(&ui, &mut app);
+                refresh_templates(&ui, &mut app);
+                if !app.doc_ids.is_empty() {
+                    open_doc(&ui, &mut app, 0);
+                }
+                ui.set_status(format!("已切换工作空间：{path}").into());
+            }
+            Err(e) => ui.set_status(format!("切换失败：{e}").into()),
         }
     });
 
