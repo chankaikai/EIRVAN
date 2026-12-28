@@ -92,6 +92,7 @@ export component MainWindow inherits Window {
     callback open-find-hit(int);
     callback font-delta(int);
     callback export-all;
+    callback backup-to(string);
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
@@ -193,6 +194,10 @@ export component MainWindow inherits Window {
                         LineEdit {
                             placeholder-text: "粘贴笔记文件夹路径回车导入";
                             accepted(t) => { root.import-dir(t); }
+                        }
+                        LineEdit {
+                            placeholder-text: "粘贴备份目标目录回车备份";
+                            accepted(t) => { root.backup-to(t); }
                         }
                         HorizontalLayout {
                             spacing: 4px;

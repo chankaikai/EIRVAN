@@ -1214,6 +1214,28 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_backup_to, |ui, app, path| {
+        let path = path.trim().trim_matches('"').to_owned();
+        if path.is_empty() {
+            return;
+        }
+        if app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.backup_to(std::path::Path::new(&path)) {
+            Ok(r) => ui.set_status(
+                format!(
+                    "备份完成：{} 个文件，{} KB → {}",
+                    r.files,
+                    r.bytes / 1024,
+                    r.path.display()
+                )
+                .into(),
+            ),
+            Err(e) => ui.set_status(format!("备份失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
