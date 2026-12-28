@@ -101,6 +101,7 @@ struct App {
     pending_empty_trash: bool,
     unresolved_mode: bool,
     unresolved_names: Vec<String>,
+    daily_goal: i64,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -632,6 +633,7 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_empty_trash: false,
         unresolved_mode: false,
         unresolved_names: Vec::new(),
+        daily_goal: 0,
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -659,6 +661,10 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let mut app = app.borrow_mut();
         let settings = app.ws.root().join(".eirvan/settings");
+        app.daily_goal = std::fs::read_to_string(settings.join("goal.txt"))
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0);
         app.sort_mode = match std::fs::read_to_string(settings.join("sort.txt"))
             .map(|v| v.trim().to_owned())
             .unwrap_or_default()
@@ -968,6 +974,15 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_show_stats, |ui, app| {
         let (docs, assets, total) = app.ws.workspace_stats();
         let today = app.ws.written_today_chars();
+        let goal_note = if app.daily_goal > 0 {
+            format!(
+                " · 目标 {} 字（{}%）",
+                app.daily_goal,
+                (today.max(0) * 100 / app.daily_goal).min(999)
+            )
+        } else {
+            String::new()
+        };
         ui.set_status(
             format!(
                 "全空间：{docs} 篇文档 · {assets} 个资源 · 共 {total} 字 · 今日净增 {today} 字"
@@ -1468,6 +1483,25 @@ fn main() -> Result<(), slint::PlatformError> {
             Ok((0, _)) => ui.set_status(format!("标签 #{tag} 下没有文档").into()),
             Ok((n, path)) => ui.set_status(format!("已导出 {n} 篇到 {}", path.display()).into()),
             Err(e) => ui.set_status(format!("导出失败：{e}").into()),
+        }
+    });
+
+    on!(on_set_goal, |ui, app, text| {
+        match text.trim().parse::<i64>() {
+            Ok(n) if n >= 0 => {
+                app.daily_goal = n;
+                let dir = app.ws.root().join(".eirvan/settings");
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(dir.join("goal.txt"), n.to_string());
+                if n == 0 {
+                    ui.set_status("每日字数目标已取消".into());
+                } else {
+                    ui.set_status(
+                        format!("每日字数目标设为 {n} 字，点「全空间统计」看进度").into(),
+                    );
+                }
+            }
+            _ => ui.set_status("目标要填非负整数，如 1000".into()),
         }
     });
 

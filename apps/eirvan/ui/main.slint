@@ -100,6 +100,7 @@ export component MainWindow inherits Window {
     callback toggle-unresolved;
     callback random-doc;
     callback export-tag(string);
+    callback set-goal(string);
     callback create-unresolved(int);
     in property <string> favorite-label;
     in property <string> sort-label;
@@ -214,6 +215,10 @@ export component MainWindow inherits Window {
                         LineEdit {
                             placeholder-text: "标签改名：旧 新，回车";
                             accepted(t) => { root.rename-tag(t); self.text = ""; }
+                        }
+                        LineEdit {
+                            placeholder-text: "每日字数目标：数字回车（0 取消）";
+                            accepted(t) => { root.set-goal(t); self.text = ""; }
                         }
                         LineEdit {
                             placeholder-text: "按标签导出 HTML：标签名回车";
