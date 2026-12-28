@@ -96,6 +96,10 @@ struct App {
     template_names: Vec<String>,
     pending_replace: Option<(String, String)>,
     graph_ids: Vec<ObjectId>,
+    graph_base: Vec<(f32, f32, f32, String)>,
+    graph_edge_pairs: Vec<(usize, usize)>,
+    graph_scale: f32,
+    graph_off: (f32, f32),
     tasks_mode: bool,
     task_refs: Vec<(ObjectId, usize)>,
     find_lines: Vec<usize>,
@@ -203,26 +207,22 @@ fn layout_graph(count: usize, edges: &[(usize, usize)]) -> Vec<(f32, f32)> {
     pos
 }
 
-fn refresh_graph(ui: &MainWindow, app: &mut App) {
-    let (nodes, edges) = app.ws.link_graph();
-    let cap = nodes.len().min(120);
-    let edges: Vec<(usize, usize)> = edges
-        .into_iter()
-        .filter(|(a, b)| *a < cap && *b < cap)
-        .collect();
-    let pos = layout_graph(cap, &edges);
-    app.graph_ids = nodes[..cap].iter().map(|n| n.0).collect();
-    let items: Vec<GraphNode> = nodes[..cap]
+fn apply_graph(ui: &MainWindow, app: &App) {
+    let (ox, oy) = app.graph_off;
+    let sc = app.graph_scale;
+    let items: Vec<GraphNode> = app
+        .graph_base
         .iter()
-        .enumerate()
-        .map(|(i, n)| GraphNode {
-            label: n.1.as_str().into(),
-            x: pos[i].0,
-            y: pos[i].1,
-            d: 12.0 + (n.2.min(10) as f32) * 2.4,
+        .map(|(x, y, d, label)| GraphNode {
+            label: label.as_str().into(),
+            x: 320.0 + (x - 320.0) * sc + ox,
+            y: 260.0 + (y - 260.0) * sc + oy,
+            d: d * sc.sqrt(),
         })
         .collect();
-    let edge_items: Vec<GraphEdge> = edges
+    let pos: Vec<(f32, f32)> = items.iter().map(|n| (n.x, n.y)).collect();
+    let edge_items: Vec<GraphEdge> = app
+        .graph_edge_pairs
         .iter()
         .map(|(a, b)| GraphEdge {
             commands: format!(
@@ -235,16 +235,42 @@ fn refresh_graph(ui: &MainWindow, app: &mut App) {
         .collect();
     ui.set_graph_nodes(ModelRc::new(VecModel::from(items)));
     ui.set_graph_edges(ModelRc::new(VecModel::from(edge_items)));
+}
+
+fn refresh_graph(ui: &MainWindow, app: &mut App) {
+    let (nodes, edges) = app.ws.link_graph();
+    let cap = nodes.len().min(120);
+    let edges: Vec<(usize, usize)> = edges
+        .into_iter()
+        .filter(|(a, b)| *a < cap && *b < cap)
+        .collect();
+    let pos = layout_graph(cap, &edges);
+    app.graph_ids = nodes[..cap].iter().map(|n| n.0).collect();
+    app.graph_base = nodes[..cap]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            (
+                pos[i].0,
+                pos[i].1,
+                12.0 + (n.2.min(10) as f32) * 2.4,
+                n.1.clone(),
+            )
+        })
+        .collect();
+    app.graph_edge_pairs = edges;
+    app.graph_scale = 1.0;
+    app.graph_off = (0.0, 0.0);
+    apply_graph(ui, app);
     ui.set_status(
         format!(
-            "关系图谱：{} 个节点 · {} 条链接（点节点打开）",
+            "关系图谱：{} 个节点 · {} 条链接（滚轮缩放、拖动平移、点节点打开）",
             cap,
-            edges.len()
+            app.graph_edge_pairs.len()
         )
         .into(),
     );
 }
-
 fn sort_label(mode: u8) -> &'static str {
     match mode {
         1 => "排序：最近打开",
@@ -646,6 +672,10 @@ fn main() -> Result<(), slint::PlatformError> {
         template_names: Vec::new(),
         pending_replace: None,
         graph_ids: Vec::new(),
+        graph_base: Vec::new(),
+        graph_edge_pairs: Vec::new(),
+        graph_scale: 1.0,
+        graph_off: (0.0, 0.0),
         tasks_mode: false,
         task_refs: Vec::new(),
         find_lines: Vec::new(),
@@ -2038,6 +2068,23 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             Err(e) => ui.set_status(format!("切换失败：{e}").into()),
         }
+    });
+
+    on!(on_graph_zoom, |ui, app, dir| {
+        if dir == 0 {
+            app.graph_scale = 1.0;
+            app.graph_off = (0.0, 0.0);
+        } else if dir > 0 {
+            app.graph_scale = (app.graph_scale * 1.2).min(4.0);
+        } else {
+            app.graph_scale = (app.graph_scale / 1.2).max(0.3);
+        }
+        apply_graph(&ui, &app);
+    });
+    on!(on_graph_pan, |ui, app, dx, dy| {
+        app.graph_off.0 += dx;
+        app.graph_off.1 += dy;
+        apply_graph(&ui, &app);
     });
 
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机

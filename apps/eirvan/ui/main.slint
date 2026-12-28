@@ -74,6 +74,10 @@ export component MainWindow inherits Window {
     callback insert-asset(int);
     callback preview-asset(int);
     callback switch-workspace(string);
+    callback graph-zoom(int);
+    callback graph-pan(float, float);
+    in-out property <float> drag-last-x;
+    in-out property <float> drag-last-y;
     callback pick-line(int);
     callback apply-line(string);
     callback toggle-theme;
@@ -526,6 +530,26 @@ export component MainWindow inherits Window {
                 if root.graph-mode: Rectangle {
                     horizontal-stretch: 1;
                     background: Theme.base;
+                    clip: true;
+                    TouchArea {
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                root.drag-last-x = self.mouse-x / 1px;
+                                root.drag-last-y = self.mouse-y / 1px;
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.graph-pan(self.mouse-x / 1px - root.drag-last-x, self.mouse-y / 1px - root.drag-last-y);
+                                root.drag-last-x = self.mouse-x / 1px;
+                                root.drag-last-y = self.mouse-y / 1px;
+                            }
+                        }
+                        scroll-event(e) => {
+                            root.graph-zoom(e.delta-y > 0 ? 1 : -1);
+                            return accept;
+                        }
+                    }
                     for edge in root.graph-edges: Path {
                         width: 640px;
                         height: 520px;
@@ -550,6 +574,14 @@ export component MainWindow inherits Window {
                             overflow: elide;
                         }
                         TouchArea { clicked => { root.pick-node(i); } }
+                    }
+                    HorizontalLayout {
+                        x: 8px;
+                        y: 8px;
+                        spacing: 4px;
+                        Btn { text: "放大"; clicked => { root.graph-zoom(1); } }
+                        Btn { text: "缩小"; clicked => { root.graph-zoom(-1); } }
+                        Btn { text: "复位"; clicked => { root.graph-zoom(0); } }
                     }
                 }
                 Rectangle { width: 1px; background: Theme.border; }
