@@ -119,6 +119,7 @@ export component MainWindow inherits Window {
     callback merge-with(string);
     callback show-hot;
     callback show-health-detail;
+    callback clean-empty-docs;
     callback replace-in-doc(string, string);
     callback create-unresolved(int);
     in property <string> favorite-label;
@@ -209,6 +210,7 @@ export component MainWindow inherits Window {
                         Btn { text: "按标题拆分"; clicked => { root.split-current(); } }
                         Btn { text: "链接最热榜"; clicked => { root.show-hot(); } }
                         Btn { text: "健康明细"; clicked => { root.show-health-detail(); } }
+                        Btn { text: "清理空文档"; clicked => { root.clean-empty-docs(); } }
                         Btn { text: root.unresolved-mode ? "返回编辑" : "未解析清单"; clicked => { root.toggle-unresolved(); } }
                         Btn { text: "对比上一版"; clicked => { root.diff-previous(); } }
                         Btn { text: "随机一篇"; clicked => { root.random-doc(); } }

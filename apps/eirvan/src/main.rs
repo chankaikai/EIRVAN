@@ -99,6 +99,7 @@ struct App {
     task_refs: Vec<(ObjectId, usize)>,
     find_lines: Vec<usize>,
     pending_empty_trash: bool,
+    pending_clean_empty: bool,
     unresolved_mode: bool,
     unresolved_names: Vec<String>,
     daily_goal: i64,
@@ -646,6 +647,7 @@ fn main() -> Result<(), slint::PlatformError> {
         task_refs: Vec::new(),
         find_lines: Vec::new(),
         pending_empty_trash: false,
+        pending_clean_empty: false,
         unresolved_mode: false,
         unresolved_names: Vec::new(),
         daily_goal: 0,
@@ -1872,6 +1874,34 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_preview_text(slint::StyledText::from_plain_text(&text));
         app.preview_mode = true;
         ui.set_preview_mode(true);
+    });
+
+    on!(on_clean_empty_docs, |ui, app| {
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        let n = app.ws.empty_documents().len();
+        if n == 0 {
+            app.pending_clean_empty = false;
+            ui.set_status("没有空文档".into());
+            return;
+        }
+        if !app.pending_clean_empty {
+            app.pending_clean_empty = true;
+            ui.set_status(
+                format!("将把 {n} 篇空文档移入回收站，再点一次「清理空文档」确认").into(),
+            );
+            return;
+        }
+        app.pending_clean_empty = false;
+        match app.ws.trash_empty_documents() {
+            Ok(m) => {
+                refresh_docs(&ui, &mut app);
+                refresh_history_trash(&ui, &mut app);
+                ui.set_status(format!("已把 {m} 篇空文档移入回收站").into());
+            }
+            Err(e) => ui.set_status(format!("清理失败：{e}").into()),
+        }
     });
 
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
