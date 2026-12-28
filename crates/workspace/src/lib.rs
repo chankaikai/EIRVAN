@@ -2011,6 +2011,26 @@ impl Workspace {
         Ok(dir)
     }
 
+    /// 插件命令注册表（手册 20.4 contributions.commands）：只汇总已启用且
+    /// 验证通过的插件声明的命令。返回 (命令ID, 插件ID, 插件名)，按命令ID排序；
+    /// 同名命令冲突时保留先到者，后到者不注册。
+    pub fn plugin_commands(&self) -> Vec<(String, String, String)> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for p in self.list_plugins() {
+            if !p.valid || !p.enabled {
+                continue;
+            }
+            for cmd in &p.commands {
+                if seen.insert(cmd.clone()) {
+                    out.push((cmd.clone(), p.id.clone(), p.name.clone()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(

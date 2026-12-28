@@ -69,7 +69,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
         | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
         | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks"
-        | "plugins" | "plugin-toggle" | "plugin-sample" => {
+        | "plugins" | "plugin-toggle" | "plugin-sample" | "plugin-commands" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -373,6 +373,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "plugin-commands" => {
+                    let cmds = ws.plugin_commands();
+                    if cmds.is_empty() {
+                        println!("没有已注册的插件命令（需要已启用且验证通过的插件）");
+                    }
+                    for (cmd, pid, pname) in cmds {
+                        println!("{cmd}  ← {pname}（{pid}）");
+                    }
+                }
                 "plugin-sample" => match ws.create_sample_plugin() {
                     Ok(dir) => println!("示例插件已生成：{}", dir.display()),
                     Err(e) => println!("{e}"),
