@@ -195,6 +195,74 @@ pub struct Announcement {
     pub severity: String,
     pub published_at: i64,
     pub read: bool,
+    /// None=未签名，Some(true)=签名有效，Some(false)=签名无效/缺失（已配置可信公钥时）
+    pub signed: Option<bool>,
+}
+
+/// 公告签名载荷（规范化拼接，签名与验签共用）。
+pub fn announcement_payload(
+    id: &str,
+    revision: u64,
+    title: &str,
+    summary: &str,
+    body: &str,
+    published_at: i64,
+) -> String {
+    format!("{id}|{revision}|{title}|{summary}|{body}|{published_at}")
+}
+
+fn hex_bytes(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim();
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
+/// 用 Ed25519 私钥种子（32 字节 hex）签公告，返回签名 hex。发布方工具。
+pub fn sign_announcement(seed_hex: &str, payload: &str) -> Option<String> {
+    use ed25519_dalek::{Signer, SigningKey};
+    let seed: [u8; 32] = hex_bytes(seed_hex)?.try_into().ok()?;
+    let key = SigningKey::from_bytes(&seed);
+    Some(
+        key.sign(payload.as_bytes())
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+/// 由私钥种子导出公钥 hex。
+pub fn announcement_pubkey(seed_hex: &str) -> Option<String> {
+    use ed25519_dalek::SigningKey;
+    let seed: [u8; 32] = hex_bytes(seed_hex)?.try_into().ok()?;
+    Some(
+        SigningKey::from_bytes(&seed)
+            .verifying_key()
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+fn verify_announcement(pubkey_hex: &str, payload: &str, signature_hex: &str) -> bool {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let Some(pk) = hex_bytes(pubkey_hex).and_then(|b| <[u8; 32]>::try_from(b).ok()) else {
+        return false;
+    };
+    let Some(sig) = hex_bytes(signature_hex).and_then(|b| <[u8; 64]>::try_from(b).ok()) else {
+        return false;
+    };
+    let Ok(key) = VerifyingKey::from_bytes(&pk) else {
+        return false;
+    };
+    key.verify(payload.as_bytes(), &Signature::from_bytes(&sig))
+        .is_ok()
 }
 
 /// 解析 Markdown 围栏代码块：(语言, 起始行 1-based, 行数, 首行预览)。
@@ -2343,6 +2411,11 @@ impl Workspace {
                         .collect()
                 })
                 .unwrap_or_default();
+        let trusted_key =
+            std::fs::read_to_string(self.root.join(".eirvan/settings/announcement-pubkey.txt"))
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
         let dir = self.root.join("Announcements");
         let Ok(entries) = std::fs::read_dir(&dir) else {
             return Vec::new();
@@ -2371,7 +2444,7 @@ impl Workspace {
                     continue;
                 }
             }
-            out.push(Announcement {
+            let ann = Announcement {
                 id,
                 revision: v["revision"].as_u64().unwrap_or(1),
                 title,
@@ -2399,7 +2472,31 @@ impl Workspace {
                     v["id"].as_str().unwrap_or_default(),
                     v["revision"].as_u64().unwrap_or(1)
                 )),
-            });
+                signed: None,
+            };
+            let signature = get("signature");
+            let signed = match (&trusted_key, signature.is_empty()) {
+                (None, true) => None,
+                (None, false) => Some(false),
+                (Some(_), true) => Some(false),
+                (Some(key), false) => Some(verify_announcement(
+                    key,
+                    &announcement_payload(
+                        &ann.id,
+                        ann.revision,
+                        &ann.title,
+                        &ann.summary,
+                        &ann.body,
+                        ann.published_at,
+                    ),
+                    &signature,
+                )),
+            };
+            // 已配置可信公钥时，未签名/签名无效的公告直接拒绝展示（防篡改）
+            if trusted_key.is_some() && signed != Some(true) {
+                continue;
+            }
+            out.push(Announcement { signed, ..ann });
         }
         let rank = |sev: &str| match sev {
             "Critical" => 3,

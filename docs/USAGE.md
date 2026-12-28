@@ -3,7 +3,7 @@
 这份文档随功能更新：每完成一个新功能，这里就补一节，写清
 **在哪操作、怎么操作、会发生什么、要注意什么**。
 
-最后更新：2026-12-28（插件宿主API读文档）
+最后更新：2026-12-28（公告签名校验）
 
 ---
 
@@ -594,3 +594,8 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 orphans
 ## 插件宿主 API（读当前文档）
 
 插件声明 `documents.read` 权限后，沙箱内可用 `env.doc_len() -> i32`（当前文档字节数）和 `env.doc_read(ptr) -> i32`（把当前文档 UTF-8 写进插件内存）；没声明权限或没打开文档时返回 -1。示例插件 demo.hello 的返回码即当前文档字节数。
+
+
+## 公告签名校验（Ed25519）
+
+把发布方公钥（32 字节 hex）写进 `.eirvan/settings/announcement-pubkey.txt` 后，公告必须带有效 `signature`（对 `id|revision|title|summary|body|published_at` 的 Ed25519 签名 hex）才展示，未签名或被篡改的直接拒绝；未配置公钥时照常展示，带签名但无法验证的标「签名未验证」，验证通过标「签名已验证」。

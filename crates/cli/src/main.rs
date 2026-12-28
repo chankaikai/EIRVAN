@@ -496,7 +496,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     for a in anns {
                         println!(
                             "{}[{}][{}] {}（{} rev{}）{}",
-                            if a.read { "" } else { "[未读]" },
+                            format!(
+                                "{}{}",
+                                if a.read { "" } else { "[未读]" },
+                                match a.signed {
+                                    Some(true) => "[签名已验证]",
+                                    Some(false) => "[签名未验证]",
+                                    None => "",
+                                }
+                            ),
                             a.severity,
                             a.category,
                             a.title,

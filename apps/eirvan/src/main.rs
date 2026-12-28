@@ -2451,8 +2451,13 @@ fn main() -> Result<(), slint::PlatformError> {
             let lines: Vec<String> = anns
                 .iter()
                 .map(|a| {
+                    let sig = match a.signed {
+                        Some(true) => " · 签名已验证",
+                        Some(false) => " · 签名未验证",
+                        None => "",
+                    };
                     let mut t = format!(
-                        "## [{}] {}\n\n{} · {} rev{}",
+                        "## [{}] {}\n\n{} · {} rev{}{sig}",
                         a.severity, a.title, a.category, a.id, a.revision
                     );
                     if !a.summary.is_empty() {
