@@ -976,6 +976,34 @@ impl Workspace {
         Ok(out)
     }
 
+    /// 今日（北京时间）全空间净增字数（非空白字符）。
+    /// 基线 = 每篇文档今日零点前的最后一个版本；今日新建的基线为 0。
+    /// 删字会让它变小甚至为负，如实显示。
+    pub fn written_today_chars(&self) -> i64 {
+        let day_start_ms = {
+            let secs = now_secs() + 8 * 3600;
+            (secs.div_euclid(86400) * 86400 - 8 * 3600) * 1000
+        } as u64;
+        let mut total: i64 = 0;
+        for doc in self.list_documents() {
+            let current = self
+                .read_document(doc.object_id)
+                .map(|c| text_stats(&c).non_space_chars as i64)
+                .unwrap_or(0);
+            let baseline = self
+                .history(doc.object_id)
+                .unwrap_or_default()
+                .iter()
+                .filter(|v| v.ts < day_start_ms)
+                .max_by_key(|v| v.ts)
+                .and_then(|v| self.read_version(doc.object_id, v.ts).ok())
+                .map(|c| text_stats(&c).non_space_chars as i64)
+                .unwrap_or(0);
+            total += current - baseline;
+        }
+        total
+    }
+
     /// 回收站里有多少项（文档 + 已清理资源）。
     pub fn trash_count(&self) -> usize {
         self.objects
@@ -2900,6 +2928,14 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn written_today_counts_new_docs() {
+        let (_d, mut ws) = fresh();
+        let before = ws.written_today_chars();
+        ws.create_document("今日新篇", "一二三四五").unwrap();
+        assert_eq!(ws.written_today_chars() - before, 5);
     }
 
     #[test]

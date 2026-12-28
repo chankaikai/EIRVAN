@@ -967,7 +967,13 @@ fn main() -> Result<(), slint::PlatformError> {
 
     on!(on_show_stats, |ui, app| {
         let (docs, assets, total) = app.ws.workspace_stats();
-        ui.set_status(format!("全空间：{docs} 篇文档 · {assets} 个资源 · 共 {total} 字").into());
+        let today = app.ws.written_today_chars();
+        ui.set_status(
+            format!(
+                "全空间：{docs} 篇文档 · {assets} 个资源 · 共 {total} 字 · 今日净增 {today} 字"
+            )
+            .into(),
+        );
     });
 
     on!(on_export_html, |ui, app| {
