@@ -164,6 +164,7 @@ export component MainWindow inherits Window {
     callback show-plugin-commands;
     callback show-plugin-permissions;
     callback show-announcements;
+    callback announcement-sample;
     callback show-health-detail;
     callback clean-empty-docs;
     callback show-tag-stats;
@@ -294,6 +295,7 @@ export component MainWindow inherits Window {
                         Btn { text: "插件命令"; clicked => { root.show-plugin-commands(); } }
                         Btn { text: "插件权限"; clicked => { root.show-plugin-permissions(); } }
                         Btn { text: "公告"; clicked => { root.show-announcements(); } }
+                        Btn { text: "生成示例公告"; clicked => { root.announcement-sample(); } }
                         Btn { text: "健康明细"; clicked => { root.show-health-detail(); } }
                         Btn { text: "清理空文档"; clicked => { root.clean-empty-docs(); } }
                         Btn { text: "标签统计"; clicked => { root.show-tag-stats(); } }

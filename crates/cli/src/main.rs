@@ -61,16 +61,69 @@ fn run(args: Vec<String>) -> Result<(), String> {
             );
             Ok(())
         }
-        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks"
-        | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone"
-        | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
-        | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
-        | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "export-tag"
-        | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
-        | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
-        | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks"
-        | "plugins" | "plugin-toggle" | "plugin-sample" | "plugin-commands"
-        | "plugin-permissions" | "plugin-uninstall" | "announcements" | "announcements-read" => {
+        "new"
+        | "list"
+        | "show"
+        | "search"
+        | "trash"
+        | "restore"
+        | "links"
+        | "backlinks"
+        | "unresolved"
+        | "edit"
+        | "history"
+        | "show-version"
+        | "restore-version"
+        | "milestone"
+        | "import"
+        | "assets"
+        | "orphans"
+        | "tags"
+        | "tag"
+        | "rename-tag"
+        | "backup"
+        | "outline"
+        | "today"
+        | "stats"
+        | "export"
+        | "rename"
+        | "templates"
+        | "new-from"
+        | "replace"
+        | "graph"
+        | "import-dir"
+        | "dup"
+        | "tasks"
+        | "export-all"
+        | "export-tag"
+        | "clean-orphans"
+        | "empty-trash"
+        | "diff"
+        | "week"
+        | "export-txt"
+        | "export-favorites"
+        | "tag-stats"
+        | "restore-all"
+        | "orphan-docs"
+        | "hot"
+        | "weekly"
+        | "merge"
+        | "split"
+        | "month"
+        | "duplicates"
+        | "broken-refs"
+        | "empty-docs"
+        | "doctor"
+        | "export-tasks"
+        | "plugins"
+        | "plugin-toggle"
+        | "plugin-sample"
+        | "plugin-commands"
+        | "plugin-permissions"
+        | "plugin-uninstall"
+        | "announcements"
+        | "announcements-read"
+        | "announcement-sample" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -374,6 +427,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "announcement-sample" => match ws.create_sample_announcement() {
+                    Ok(path) => println!("示例公告已生成：{}", path.display()),
+                    Err(e) => println!("{e}"),
+                },
                 "announcements-read" => {
                     let n = ws.mark_announcements_read().map_err(|e| e.to_string())?;
                     println!("已标记 {n} 条公告为已读");

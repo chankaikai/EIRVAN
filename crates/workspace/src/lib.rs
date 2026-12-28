@@ -2210,6 +2210,38 @@ impl Workspace {
         self.list_announcements().iter().filter(|a| !a.read).count()
     }
 
+    /// 生成示例公告（手册 22.3 格式）：Announcements/welcome.json，已存在不覆盖。
+    pub fn create_sample_announcement(&self) -> Result<PathBuf> {
+        let dir = self.root.join("Announcements");
+        let path = dir.join("welcome.json");
+        if path.exists() {
+            return Err(WorkspaceError::Invalid(
+                "示例公告已存在（Announcements/welcome.json），不覆盖".into(),
+            ));
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| WorkspaceError::Io {
+            path: dir.clone(),
+            source: e,
+        })?;
+        let body = format!(
+            r#"{{
+    "id": "welcome",
+    "revision": 1,
+    "title": "欢迎使用 EIRVAN",
+    "summary": "这是一条示例公告，照着改即可",
+    "body": "公告文件放在工作空间 Announcements/ 文件夹，每文件一条。severity 可选 Info/Notice/Important/Critical，category 可选产品公告/版本公告/功能公告/维护公告/安全公告/活动公告/教程公告/服务公告。expires_at 过期后自动隐藏。公告只展示文本，不执行其中任何脚本。",
+    "category": "产品公告",
+    "severity": "Notice",
+    "published_at": {},
+    "expires_at": null
+}}
+"#,
+            now_secs()
+        );
+        eirvan_storage::atomic_write(&path, body.as_bytes())?;
+        Ok(path)
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(
