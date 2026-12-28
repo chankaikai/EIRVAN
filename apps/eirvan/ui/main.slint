@@ -36,7 +36,7 @@ component Btn inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "EIRVAN";
+    title: root.current-title == "" ? "EIRVAN" : root.current-title + " - EIRVAN";
     preferred-width: 1150px;
     preferred-height: 740px;
     min-width: 700px;
