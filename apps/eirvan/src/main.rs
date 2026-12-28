@@ -1043,6 +1043,21 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_import_dir, |ui, app, path| {
+        let path = path.trim().trim_matches('"').to_owned();
+        if path.is_empty() {
+            return;
+        }
+        match app.ws.import_markdown_dir(std::path::Path::new(&path)) {
+            Ok((imported, skipped)) => {
+                refresh_docs(&ui, &mut app);
+                refresh_tags(&ui, &mut app);
+                ui.set_status(format!("导入完成：新增 {imported} 篇，跳过 {skipped} 篇").into());
+            }
+            Err(e) => ui.set_status(format!("导入失败：{e}").into()),
+        }
+    });
+
     ui.run()
 }
 

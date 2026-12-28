@@ -1267,6 +1267,49 @@ impl Workspace {
     /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
     /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    /// 导入 Markdown 文件夹：递归收集 .md/.markdown，标题取文件名，
+    /// 同名同内容跳过（重复导入不产生副本），同名不同内容加序号。
+    /// 跳过隐藏目录与 .eirvan。返回 (导入数, 跳过数)。
+    pub fn import_markdown_dir(&mut self, dir: &Path) -> Result<(usize, usize)> {
+        if !dir.is_dir() {
+            return Err(WorkspaceError::Invalid(format!(
+                "不是文件夹：{}",
+                dir.display()
+            )));
+        }
+        let mut files = Vec::new();
+        collect_markdown_files(dir, &mut files);
+        files.sort();
+        let mut imported = 0;
+        let mut skipped = 0;
+        for path in files {
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                skipped += 1;
+                continue;
+            };
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                skipped += 1;
+                continue;
+            };
+            let duplicate = self.list_documents().iter().any(|d| {
+                d.display_name == stem
+                    && self
+                        .read_document(d.object_id)
+                        .map(|c| c == content)
+                        .unwrap_or(false)
+            });
+            if duplicate {
+                skipped += 1;
+                continue;
+            }
+            match self.create_document(stem, &content) {
+                Ok(_) => imported += 1,
+                Err(_) => skipped += 1,
+            }
+        }
+        Ok((imported, skipped))
+    }
+
     /// 关系图谱数据：节点（ID, 标题, 度数）与边（源下标, 目标下标）。
     /// 只含能唯一解析的双链；自环与重复边去掉。节点按度数降序。
     pub fn link_graph(&self) -> (Vec<(ObjectId, String, usize)>, Vec<(usize, usize)>) {
@@ -1864,6 +1907,26 @@ impl Workspace {
         let content =
             format!("# {date} {weekday}\n\n## 今日计划\n\n- [ ] \n\n## 记录\n\n\n#日记\n");
         self.create_document(date, &content)
+    }
+}
+
+fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !name.starts_with('.') {
+                collect_markdown_files(&path, out);
+            }
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("md") | Some("markdown")
+        ) {
+            out.push(path);
+        }
     }
 }
 
@@ -2650,6 +2713,23 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn import_markdown_dir_dedupes() {
+        let (d, mut ws) = fresh();
+        let src = d.path().join("notes");
+        std::fs::create_dir_all(src.join("子目录")).unwrap();
+        std::fs::create_dir_all(src.join(".hidden")).unwrap();
+        std::fs::write(src.join("甲.md"), "# 甲\n链 [[乙]]").unwrap();
+        std::fs::write(src.join("子目录/乙.markdown"), "# 乙").unwrap();
+        std::fs::write(src.join(".hidden/丙.md"), "# 丙").unwrap();
+        std::fs::write(src.join("图片.png"), "x").unwrap();
+        assert_eq!(ws.import_markdown_dir(&src).unwrap(), (2, 0));
+        // 重复导入全部跳过
+        assert_eq!(ws.import_markdown_dir(&src).unwrap(), (0, 2));
+        let (_, edges) = ws.link_graph();
+        assert_eq!(edges.len(), 1);
     }
 
     #[test]

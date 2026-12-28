@@ -61,7 +61,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone"
         | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
         | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
-        | "replace" | "graph" => {
+        | "replace" | "graph" | "import-dir" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -316,6 +316,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     let id = ws.open_or_create_daily(&date).map_err(|e| e.to_string())?;
                     println!("{id}  {date} 每日笔记已就绪");
                     println!("{}", ws.read_document(id).map_err(|e| e.to_string())?);
+                }
+                "import-dir" => {
+                    let dir = params.first().ok_or("用法：eirvan import-dir <文件夹>")?;
+                    let (imported, skipped) = ws
+                        .import_markdown_dir(std::path::Path::new(dir))
+                        .map_err(|e| e.to_string())?;
+                    println!("导入完成：新增 {imported} 篇，跳过 {skipped} 篇");
                 }
                 "graph" => {
                     let (nodes, edges) = ws.link_graph();

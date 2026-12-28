@@ -83,6 +83,7 @@ export component MainWindow inherits Window {
     callback toggle-graph;
     callback toggle-sort;
     callback toggle-favorite;
+    callback import-dir(string);
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
@@ -165,6 +166,10 @@ export component MainWindow inherits Window {
                                 text: "替换";
                                 clicked => { root.replace-all(root.replace-from, root.replace-to); }
                             }
+                        }
+                        LineEdit {
+                            placeholder-text: "粘贴笔记文件夹路径回车导入";
+                            accepted(t) => { root.import-dir(t); }
                         }
                         HorizontalLayout {
                             spacing: 4px;
