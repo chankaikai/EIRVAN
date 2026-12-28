@@ -43,6 +43,7 @@ export component MainWindow inherits Window {
 
     in property <[DocItem]> docs;
     in property <[TagItem]> tags;
+    in property <[LinkItem]> assets;
     in property <[LinkItem]> outline;
     in property <[LinkItem]> out-links;
     in property <[LinkItem]> back-links;
@@ -65,6 +66,8 @@ export component MainWindow inherits Window {
     callback edited(string);
     callback search(string);
     callback pick-tag(int);
+    callback import-asset(string);
+    callback insert-asset(int);
     callback clear-filter;
     callback open-heading(int);
     callback open-link(int);
@@ -146,7 +149,7 @@ export component MainWindow inherits Window {
                         Rectangle { height: 1px; background: Theme.border; }
                         Text { text: "标签"; color: Theme.text-secondary; }
                         ListView {
-                            height: 150px;
+                            height: 110px;
                             for tag[i] in root.tags: Rectangle {
                                 height: 28px;
                                 HorizontalLayout {
@@ -159,6 +162,24 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 TouchArea { clicked => { root.pick-tag(i); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        Text { text: "资源（点击插入引用）"; color: Theme.text-secondary; }
+                        LineEdit {
+                            placeholder-text: "粘贴文件路径回车导入";
+                            accepted(t) => { root.import-asset(t); }
+                        }
+                        ListView {
+                            height: 110px;
+                            for asset[i] in root.assets: Rectangle {
+                                height: 30px;
+                                VerticalLayout {
+                                    padding-left: Theme.space;
+                                    Text { text: asset.label; color: Theme.text-primary; overflow: elide; }
+                                    Text { text: asset.note; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
+                                }
+                                TouchArea { clicked => { root.insert-asset(i); } }
                             }
                         }
                     }

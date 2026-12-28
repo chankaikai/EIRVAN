@@ -86,6 +86,7 @@ struct App {
     backlink_sources: Vec<ObjectId>,
     version_ts: Vec<u64>,
     trashed_ids: Vec<ObjectId>,
+    asset_refs: Vec<String>,
     current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
@@ -151,6 +152,35 @@ fn refresh_tags(ui: &MainWindow, app: &mut App) {
         })
         .collect();
     ui.set_tags(ModelRc::new(VecModel::from(items)));
+}
+
+fn refresh_assets(ui: &MainWindow, app: &mut App) {
+    let orphans: std::collections::HashSet<ObjectId> =
+        app.ws.orphan_assets().iter().map(|a| a.object_id).collect();
+    let assets = app.ws.list_assets();
+    app.asset_refs = assets
+        .iter()
+        .map(|a| format!("![{}]({})", a.display_name, a.relative_path))
+        .collect();
+    let items: Vec<LinkItem> = assets
+        .iter()
+        .map(|a| LinkItem {
+            label: a.display_name.as_str().into(),
+            note: format!(
+                "{} · {} 字节{}",
+                a.relative_path,
+                a.file_size.unwrap_or(0),
+                if orphans.contains(&a.object_id) {
+                    " · 未引用"
+                } else {
+                    ""
+                }
+            )
+            .as_str()
+            .into(),
+        })
+        .collect();
+    ui.set_assets(ModelRc::new(VecModel::from(items)));
 }
 
 fn refresh_outline(ui: &MainWindow, app: &mut App, id: ObjectId) {
@@ -328,6 +358,7 @@ fn main() -> Result<(), slint::PlatformError> {
         backlink_sources: Vec::new(),
         version_ts: Vec::new(),
         trashed_ids: Vec::new(),
+        asset_refs: Vec::new(),
         current_id: None,
         filter: Filter::All,
         active: None,
@@ -341,6 +372,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut app = app.borrow_mut();
         refresh_docs(&ui, &mut app);
         refresh_tags(&ui, &mut app);
+        refresh_assets(&ui, &mut app);
         if !app.doc_ids.is_empty() {
             open_doc(&ui, &mut app, 0);
         }
@@ -390,6 +422,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 refresh_links(&ui, &mut app, id);
                 refresh_outline(&ui, &mut app, id);
                 refresh_history_trash(&ui, &mut app);
+                refresh_assets(&ui, &mut app);
                 let lines = text.matches('\n').count() + 1;
                 ui.set_status(
                     format!(
@@ -512,6 +545,45 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             Err(e) => ui.set_status(format!("今日笔记打开失败：{e}").into()),
         }
+    });
+
+    on!(on_import_asset, |ui, app, path| {
+        let path = path.trim().trim_matches('"').to_owned();
+        if path.is_empty() {
+            return;
+        }
+        match app.ws.import_asset(std::path::Path::new(&path)) {
+            Ok(result) => {
+                refresh_assets(&ui, &mut app);
+                ui.set_status(
+                    if result.deduplicated {
+                        format!("已存在相同内容，复用资源：{}", result.relative_path)
+                    } else {
+                        format!("资源已导入：{}", result.relative_path)
+                    }
+                    .into(),
+                );
+            }
+            Err(e) => ui.set_status(format!("导入失败：{e}").into()),
+        }
+    });
+    on!(on_insert_asset, |ui, app, i| {
+        let Some(reference) = app.asset_refs.get(i as usize).cloned() else {
+            return;
+        };
+        if app.large || app.current_id.is_none() {
+            ui.set_status("先打开一篇可编辑文档再插入资源".into());
+            return;
+        }
+        let mut text = ui.get_document().to_string();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&reference);
+        text.push('\n');
+        ui.set_document(text.into());
+        app.dirty = true;
+        ui.set_status("已插入资源引用（Ctrl+S 保存）".into());
     });
 
     ui.run()
