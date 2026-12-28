@@ -1525,6 +1525,26 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_insert_snippet, |ui, app, kind| {
+        if app.large || app.current_id.is_none() {
+            ui.set_status("先打开一篇可编辑文档再插入".into());
+            return;
+        }
+        let snippet = match kind {
+            0 => "| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n",
+            1 => "```\n\n```\n",
+            _ => "- [] 待办事项\n",
+        };
+        let mut text = ui.get_document().to_string();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(snippet);
+        ui.set_document(text.into());
+        app.dirty = true;
+        ui.set_status("已插入到文末（3 秒后自动保存）".into());
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {

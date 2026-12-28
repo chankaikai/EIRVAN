@@ -101,6 +101,7 @@ export component MainWindow inherits Window {
     callback random-doc;
     callback export-tag(string);
     callback set-goal(string);
+    callback insert-snippet(int);
     callback create-unresolved(int);
     in property <string> favorite-label;
     in property <string> sort-label;
@@ -163,6 +164,9 @@ export component MainWindow inherits Window {
                     Btn { text: root.unresolved-mode ? "返回编辑" : "未解析清单"; clicked => { root.toggle-unresolved(); } }
                     Btn { text: "随机一篇"; clicked => { root.random-doc(); } }
                     Btn { text: root.focus-mode ? "退出专注" : "专注模式"; clicked => { root.focus-mode = !root.focus-mode; } }
+                    Btn { text: "插入表格"; clicked => { root.insert-snippet(0); } }
+                    Btn { text: "插入代码块"; clicked => { root.insert-snippet(1); } }
+                    Btn { text: "插入待办"; clicked => { root.insert-snippet(2); } }
                     Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
                     Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
                     Btn { text: "A-"; clicked => { root.font-delta(-1); } }
