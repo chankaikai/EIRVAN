@@ -83,6 +83,8 @@ export component MainWindow inherits Window {
     in-out property <length> editor-scroll-y;
     callback toggle-wrap;
     callback count-selection;
+    callback selection-probe;
+    in-out property <string> selection-label;
     in-out property <int> copy-counter;
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
@@ -482,7 +484,12 @@ export component MainWindow inherits Window {
                                 edited => { root.edited(self.text); }
                                 cursor-position-changed(cpos) => {
                                     root.cursor-y = cpos.y;
-                                    root.cursor-label = "第 " + (floor(cpos.y / (root.editor-font-size * 1.25)) + 1) + " 行 第 " + (floor(cpos.x / (root.editor-font-size * 0.6)) + 1) + " 列" + (self.has-selection ? " · 已选中文字" : "");
+                                    root.cursor-label = "第 " + (floor(cpos.y / (root.editor-font-size * 1.25)) + 1) + " 行 第 " + (floor(cpos.x / (root.editor-font-size * 0.6)) + 1) + " 列";
+                                    if self.has-selection {
+                                        root.selection-probe();
+                                    } else {
+                                        root.selection-label = "";
+                                    }
                                     if cpos.y + root.editor-scroll-y < 0px {
                                         root.editor-scroll-y = -cpos.y;
                                     } else if cpos.y + root.editor-scroll-y > editor-scroll.visible-height - root.editor-font-size * 1.5 {
@@ -875,6 +882,11 @@ export component MainWindow inherits Window {
                             background: Theme.accent;
                             border-radius: 4px;
                         }
+                    }
+                    Text {
+                        text: root.selection-label;
+                        color: Theme.accent;
+                        vertical-alignment: center;
                     }
                     Text {
                         text: root.cursor-label;
