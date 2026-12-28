@@ -353,7 +353,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
   eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
   eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
   eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
-  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about")?;
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about / code-stats / portable-manifest\n  eirvan -w <目录> code-blocks <文档>")?;
                     let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
   eirvan -w <目录> stats / week / month / doctor
   eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
@@ -363,7 +363,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
   eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
   eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
   eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
-  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about")?;
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about / code-stats / portable-manifest\n  eirvan -w <目录> code-blocks <文档>")?;
                     if params.iter().any(|p| p == "--preview") {
                         let n = ws.documents_with_tag(old, true).len();
                         println!("预览：将改动 {n} 篇（未执行）");
@@ -395,7 +395,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
   eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
   eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
   eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
-  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about",
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about / code-stats / portable-manifest\n  eirvan -w <目录> code-blocks <文档>",
                     )?;
                     let id = find(&ws, key)?;
                     for h in ws.document_outline(id).map_err(|e| e.to_string())? {
@@ -800,7 +800,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
   eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
   eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
   eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
-  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about")?;
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about / code-stats / portable-manifest\n  eirvan -w <目录> code-blocks <文档>")?;
             let target = params.get(1).ok_or("用法：eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
   eirvan -w <目录> stats / week / month / doctor
   eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
@@ -810,7 +810,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
   eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
   eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
   eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
-  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about")?;
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about / code-stats / portable-manifest\n  eirvan -w <目录> code-blocks <文档>")?;
             let report = eirvan_workspace::restore_backup(
                 std::path::Path::new(dir),
                 std::path::Path::new(target),
@@ -854,5 +854,5 @@ fn usage() -> &'static str {
   eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
   eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
   eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
-  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about"
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about / code-stats / portable-manifest\n  eirvan -w <目录> code-blocks <文档>"
 }

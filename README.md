@@ -96,6 +96,8 @@ Ctrl+T 今日笔记、Ctrl+E 导出 HTML、Ctrl+L 切换主题。
 | `plugin-commands` / `plugin-permissions` / `plugin-uninstall <ID>` | 插件命令注册表 / 权限清单 / 卸载到回收站 |
 | `announcements` / `announcements-read` / `announcement-sample` | 公告列表 / 全部标记已读 / 生成示例公告 |
 | `check-update` / `about` | 本地更新清单检查 / 关于信息 |
+| `code-blocks <文档>` / `code-stats` | 文档代码块清单 / 全空间代码统计 |
+| `portable-manifest` | 生成便携包清单（文件路径/大小/哈希） |
 | `clean-orphans` / `empty-trash` / `restore-all` | 清理未引用 / 清空回收站 / 全部恢复 |
 
 ## 开发
