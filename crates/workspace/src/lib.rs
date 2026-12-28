@@ -228,6 +228,110 @@ pub fn parse_code_blocks(content: &str) -> Vec<(String, usize, usize, String)> {
     out
 }
 
+/// 格式化 Markdown 表格：对齐列宽（中文按双宽），分隔行统一为 ---。
+/// 返回 (新内容, 表格数)。代码块内的竖线行不动。
+pub fn format_tables(content: &str) -> (String, usize) {
+    fn display_width(s: &str) -> usize {
+        s.chars()
+            .map(|c| {
+                if ('\u{3400}'..='\u{9fff}').contains(&c)
+                    || ('\u{f900}'..='\u{faff}').contains(&c)
+                    || ('\u{ff00}'..='\u{ffef}').contains(&c)
+                {
+                    2
+                } else {
+                    1
+                }
+            })
+            .sum()
+    }
+    fn parse_row(line: &str) -> Option<Vec<String>> {
+        let t = line.trim();
+        if !t.starts_with('|') || !t.ends_with('|') || t.len() < 2 {
+            return None;
+        }
+        Some(
+            t[1..t.len() - 1]
+                .split('|')
+                .map(|c| c.trim().to_string())
+                .collect(),
+        )
+    }
+    fn is_separator(cells: &[String]) -> bool {
+        !cells.is_empty()
+            && cells.iter().all(|c| {
+                !c.is_empty()
+                    && c.chars().all(|ch| ch == '-' || ch == ':' || ch == ' ')
+                    && c.contains('-')
+            })
+    }
+    let lines: Vec<&str> = content.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut tables = 0usize;
+    let mut i = 0usize;
+    let mut in_code = false;
+    while i < lines.len() {
+        if lines[i].trim_start().starts_with("```") {
+            in_code = !in_code;
+            out.push(lines[i].to_string());
+            i += 1;
+            continue;
+        }
+        if !in_code && parse_row(lines[i]).is_some() {
+            let start = i;
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            while i < lines.len() {
+                match parse_row(lines[i]) {
+                    Some(cells) => {
+                        rows.push(cells);
+                        i += 1;
+                    }
+                    None => break,
+                }
+            }
+            // 至少两行且第二行是分隔行才算表格
+            if rows.len() >= 2 && is_separator(&rows[1]) {
+                tables += 1;
+                let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+                let mut widths = vec![3usize; cols];
+                for (ri, row) in rows.iter().enumerate() {
+                    if ri == 1 {
+                        continue;
+                    }
+                    for (ci, cell) in row.iter().enumerate() {
+                        widths[ci] = widths[ci].max(display_width(cell));
+                    }
+                }
+                for (ri, row) in rows.iter().enumerate() {
+                    let mut line = String::from("|");
+                    for ci in 0..cols {
+                        if ri == 1 {
+                            line.push_str(&format!(" {} |", "-".repeat(widths[ci])));
+                        } else {
+                            let cell = row.get(ci).cloned().unwrap_or_default();
+                            let pad = widths[ci] - display_width(&cell);
+                            line.push_str(&format!(" {}{} |", cell, " ".repeat(pad)));
+                        }
+                    }
+                    out.push(line);
+                }
+            } else {
+                for line in &lines[start..i] {
+                    out.push(line.to_string());
+                }
+            }
+            continue;
+        }
+        out.push(lines[i].to_string());
+        i += 1;
+    }
+    let mut result = out.join("\n");
+    if content.ends_with('\n') {
+        result.push('\n');
+    }
+    (result, tables)
+}
+
 pub const CURRENT_VERSION: &str = "0.1.0";
 
 #[derive(Debug, Clone)]

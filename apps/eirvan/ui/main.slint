@@ -144,6 +144,7 @@ export component MainWindow inherits Window {
     callback paste-image() -> bool;
     callback files-dropped(data-transfer);
     callback switch-recent;
+    callback format-tables;
     callback palette-filter(string);
     callback run-command(int);
     callback random-doc;
@@ -294,6 +295,7 @@ export component MainWindow inherits Window {
                         Btn { text: "插入代码块"; clicked => { root.insert-snippet(1); } }
                         Btn { text: "插入待办"; clicked => { root.insert-snippet(2); } }
                         Btn { text: "插入时间"; clicked => { root.insert-snippet(3); } }
+                        Btn { text: "表格对齐"; clicked => { root.format-tables(); } }
                         Btn { text: "复制文档"; clicked => { root.duplicate-doc(); } }
                         Btn { text: "按标题拆分"; clicked => { root.split-current(); } }
                         Btn { text: "对比上一版"; clicked => { root.diff-previous(); } }
