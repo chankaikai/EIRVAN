@@ -123,6 +123,10 @@ export component MainWindow inherits Window {
     in property <int> tab-active: -1;
     callback pick-tab(int);
     callback close-tab(int);
+    // 手册 7.10.6 底部面板
+    in-out property <bool> show-bottom: false;
+    in property <string> bottom-text;
+    callback toggle-bottom();
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
     in-out property <int> cursor-line;
@@ -331,7 +335,8 @@ export component MainWindow inherits Window {
                         if root.toolbar-cat == 0 : Btn { text: "按标题拆分"; clicked => { root.split-current(); } }
                         if root.toolbar-cat == 0 : Btn { text: "对比上一版"; clicked => { root.diff-previous(); } }
                         if root.toolbar-cat == 0 : Btn { text: "随机一篇"; clicked => { root.random-doc(); } }
-                        if root.toolbar-cat == 0 : Btn { text: "周记"; clicked => { root.new-weekly(); } }
+                        if root.toolbar-cat == 0 : Btn { text: "选区字数"; clicked => { root.count-selection(); } }
+                        Btn { text: "周记"; clicked => { root.new-weekly(); } }
                         if root.toolbar-cat == 1 : Btn { text: "导出 HTML"; clicked => { root.export-html(); } }
                         if root.toolbar-cat == 1 : Btn { text: "导出全部"; clicked => { root.export-all(); } }
                         if root.toolbar-cat == 1 : Btn { text: "导出收藏"; clicked => { root.export-favorites(); } }
@@ -343,6 +348,7 @@ export component MainWindow inherits Window {
                         if root.toolbar-cat == 1 : Btn { text: "便携包清单"; clicked => { root.portable-manifest(); } }
                         if root.toolbar-cat == 1 : Btn { text: "便携包打包"; clicked => { root.portable-zip(); } }
                         if root.toolbar-cat == 2 : Btn { text: "本周汇总"; clicked => { root.show-week(); } }
+                        if root.toolbar-cat == 2 : Btn { text: "全空间统计"; clicked => { root.show-stats(); } }
                         if root.toolbar-cat == 2 : Btn { text: "月度汇总"; clicked => { root.show-month(); } }
                         if root.toolbar-cat == 2 : Btn { text: "链接最热榜"; clicked => { root.show-hot(); } }
                         if root.toolbar-cat == 2 : Btn { text: "标签统计"; clicked => { root.show-tag-stats(); } }
@@ -1114,10 +1120,25 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            // 状态栏
+            // 底部面板（手册 7.10.6）：输出/任务/诊断，默认收起不占空间
+            if root.show-bottom : Rectangle {
+                height: 140px;
+                background: Theme.glass-sidebar;
+                Rectangle { height: 1px; background: Theme.border; }
+                VerticalLayout {
+                    padding: 8px;
+                    Text { text: "底部面板 · 输出"; color: Theme.text-secondary; font-size: 12px; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        Text { text: root.bottom-text; color: Theme.text-primary; wrap: word-wrap; }
+                    }
+                }
+            }
+            // 状态栏（手册 4.3.8/7.10.7）：只显示当前上下文
             Rectangle {
                 height: 28px;
-                background: Theme.surface;
+                background: Theme.glass-sidebar;
+                Rectangle { height: 1px; background: Theme.border; }
                 HorizontalLayout {
                     padding-left: Theme.space;
                     padding-right: Theme.space;
@@ -1158,8 +1179,6 @@ export component MainWindow inherits Window {
                         color: Theme.text-secondary;
                         vertical-alignment: center;
                     }
-                    Btn { text: "选区字数"; clicked => { root.count-selection(); } }
-                    Btn { text: "全空间统计"; clicked => { root.show-stats(); } }
                 }
             }
         }
