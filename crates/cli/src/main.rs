@@ -64,7 +64,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "export-tag"
         | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
         | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
-        | "month" | "duplicates" | "broken-refs" | "empty-docs" => {
+        | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -282,8 +282,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "rename-tag" => {
                     let old = params.first().ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]")?;
                     let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]")?;
-                    let changed = ws.rename_tag(old, new).map_err(|e| e.to_string())?;
-                    println!("已把 #{old} 改为 #{new}，改动 {changed} 篇（旧版在时光机里）");
+                    if params.iter().any(|p| p == "--preview") {
+                        let n = ws.documents_with_tag(old, true).len();
+                        println!("预览：将改动 {n} 篇（未执行）");
+                    } else {
+                        let changed = ws.rename_tag(old, new).map_err(|e| e.to_string())?;
+                        println!("已把 #{old} 改为 #{new}，改动 {changed} 篇（旧版在时光机里）");
+                    }
                 }
                 "backup" => {
                     let dest = params.first().ok_or("用法：eirvan backup <备份目录>")?;
@@ -334,6 +339,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "clean-orphans" => {
                     let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;
                     println!("已清理 {n} 个未引用资源到回收站");
+                }
+                "doctor" => print!("{}", ws.doctor_report()),
+                "export-tasks" => {
+                    let (n, path) = ws.export_open_tasks().map_err(|e| e.to_string())?;
+                    println!("已导出未完成待办 {n} 项到 {}", path.display());
                 }
                 "duplicates" => {
                     for group in ws.duplicate_documents() {

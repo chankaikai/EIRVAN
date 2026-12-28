@@ -1502,6 +1502,8 @@ impl Workspace {
                 }
                 for (mark, done) in [
                     ("- [ ] ", false),
+                    ("- [] ", false),
+                    ("* [] ", false),
                     ("- [x] ", true),
                     ("- [X] ", true),
                     ("* [ ] ", false),
@@ -1771,6 +1773,45 @@ impl Workspace {
             sanitize_title(&clean.replace('/', "-")).unwrap_or_else(|_| "tag".to_owned())
         );
         self.export_docs_html(docs, &sub, &format!("标签 #{clean}"))
+    }
+
+    /// 健康检查汇总文本。
+    pub fn doctor_report(&self) -> String {
+        let (docs, assets, chars) = self.workspace_stats();
+        format!(
+            "文档 {docs} 篇 · 资源 {assets} 个 · 共 {chars} 字\n\
+             重复文档 {} 组\n失效引用 {} 处\n空文档 {} 篇\n\
+             孤立文档 {} 篇\n未解析链接 {} 条\n未引用资源 {} 个\n\
+             未完成待办 {} 项\n回收站 {} 项\n距上次备份 {}\n",
+            self.duplicate_documents().len(),
+            self.broken_asset_refs().len(),
+            self.empty_documents().len(),
+            self.orphan_documents().len(),
+            self.unresolved_links().len(),
+            self.orphan_assets().len(),
+            self.all_tasks().iter().filter(|t| !t.4).count(),
+            self.trash_count(),
+            match self.days_since_backup() {
+                None => "从未备份".to_owned(),
+                Some(d) => format!("{d} 天"),
+            }
+        )
+    }
+
+    /// 导出未完成待办到 Exports/tasks.md，返回 (项数, 路径)。
+    pub fn export_open_tasks(&self) -> Result<(usize, PathBuf)> {
+        let open: Vec<String> = self
+            .all_tasks()
+            .into_iter()
+            .filter(|t| !t.4)
+            .map(|t| format!("- [ ] {}（{}）", t.3, t.1))
+            .collect();
+        let dir = self.root.join("Exports");
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let path = dir.join("tasks.md");
+        let body = format!("# 未完成待办\n\n{}\n", open.join("\n"));
+        eirvan_storage::atomic_write(&path, body.as_bytes())?;
+        Ok((open.len(), path))
     }
 
     /// 内容完全相同的文档分组（每组标题列表）。
@@ -3275,6 +3316,16 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn doctor_and_export_tasks() {
+        let (_t, mut ws) = fresh();
+        ws.create_document("甲", "- [] 做事\n- [x] 已做\n").unwrap();
+        assert!(ws.doctor_report().contains("未完成待办 1 项"));
+        let (n, path) = ws.export_open_tasks().unwrap();
+        assert_eq!(n, 1);
+        assert!(std::fs::read_to_string(path).unwrap().contains("做事"));
     }
 
     #[test]
