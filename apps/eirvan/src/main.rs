@@ -1783,6 +1783,67 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_preview_mode(true);
     });
 
+    on!(on_split_current, |ui, app| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档再拆分".into());
+            return;
+        };
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.split_by_headings(id) {
+            Ok(parts) => {
+                refresh_docs(&ui, &mut app);
+                ui.set_status(format!("已按二级标题拆出 {} 篇（原文档保留）", parts.len()).into());
+            }
+            Err(e) => ui.set_status(format!("拆分失败：{e}").into()),
+        }
+    });
+    on!(on_merge_with, |ui, app, title| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档再合并".into());
+            return;
+        };
+        let title = title.trim().to_owned();
+        let other = app
+            .ws
+            .list_documents()
+            .iter()
+            .find(|d| d.display_name == title)
+            .map(|d| d.object_id);
+        let Some(other) = other else {
+            ui.set_status(format!("找不到文档「{title}」").into());
+            return;
+        };
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.merge_documents(id, other) {
+            Ok(new_id) => {
+                jump_to(&ui, &mut app, new_id);
+                ui.set_status("已合并为新文档（原两篇保留）".into());
+            }
+            Err(e) => ui.set_status(format!("合并失败：{e}").into()),
+        }
+    });
+    on!(on_show_hot, |ui, app| {
+        let hot = app.ws.hot_documents(20);
+        let text = if hot.is_empty() {
+            "# 链接最热榜\n\n还没有已解析的双链。".to_owned()
+        } else {
+            format!(
+                "# 链接最热榜\n\n{}",
+                hot.iter()
+                    .map(|(n, c)| format!("- {n}（入链 {c}）"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {

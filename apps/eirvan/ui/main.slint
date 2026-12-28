@@ -115,6 +115,9 @@ export component MainWindow inherits Window {
     callback export-txt;
     callback export-tasks;
     callback show-week;
+    callback split-current;
+    callback merge-with(string);
+    callback show-hot;
     callback replace-in-doc(string, string);
     callback create-unresolved(int);
     in property <string> favorite-label;
@@ -202,6 +205,8 @@ export component MainWindow inherits Window {
                         Btn { text: "导出 TXT"; clicked => { root.export-txt(); } }
                         Btn { text: "导出待办"; clicked => { root.export-tasks(); } }
                         Btn { text: "本周汇总"; clicked => { root.show-week(); } }
+                        Btn { text: "按标题拆分"; clicked => { root.split-current(); } }
+                        Btn { text: "链接最热榜"; clicked => { root.show-hot(); } }
                         Btn { text: root.unresolved-mode ? "返回编辑" : "未解析清单"; clicked => { root.toggle-unresolved(); } }
                         Btn { text: "对比上一版"; clicked => { root.diff-previous(); } }
                         Btn { text: "随机一篇"; clicked => { root.random-doc(); } }
@@ -267,6 +272,10 @@ export component MainWindow inherits Window {
                         LineEdit {
                             placeholder-text: "按标签导出 HTML：标签名回车";
                             accepted(t) => { root.export-tag(t); self.text = ""; }
+                        }
+                        LineEdit {
+                            placeholder-text: "与本文合并：输入另一篇标题回车";
+                            accepted(t) => { root.merge-with(t); self.text = ""; }
                         }
                         HorizontalLayout {
                             spacing: 4px;
