@@ -296,6 +296,108 @@ pub fn parse_code_blocks(content: &str) -> Vec<(String, usize, usize, String)> {
     out
 }
 
+/// 提取全部代码块（含代码内容）：(语言, 起始行, 代码)。
+pub fn code_block_bodies(content: &str) -> Vec<(String, usize, String)> {
+    let mut out = Vec::new();
+    let mut in_block: Option<(String, usize, Vec<String>)> = None;
+    for (i, line) in content.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if let Some((lang, start, lines)) = &mut in_block {
+            if trimmed.starts_with("```") {
+                out.push((lang.clone(), *start, lines.join("\n")));
+                in_block = None;
+            } else {
+                lines.push(line.to_string());
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("```") {
+            let lang = rest
+                .trim()
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            in_block = Some((lang, i + 1, Vec::new()));
+        }
+    }
+    if let Some((lang, start, lines)) = in_block {
+        out.push((lang, start, lines.join("\n")));
+    }
+    out
+}
+
+/// 运行一段 Python 代码（手册第 19 章代码运行）：独立子进程、临时目录为
+/// 工作目录、5 秒超时强杀、输出上限 64KB。只在用户主动点击运行时调用。
+pub fn run_python_code(code: &str) -> std::result::Result<String, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut last_err = String::new();
+    for exe in ["python3", "python"] {
+        let child = Command::new(exe)
+            .arg("-c")
+            .arg(code)
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match child {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = e.to_string();
+                continue;
+            }
+        };
+        let mut out_pipe = child.stdout.take();
+        let mut err_pipe = child.stderr.take();
+        let out_thread = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(p) = out_pipe.as_mut() {
+                let _ = p.by_ref().take(64 * 1024).read_to_end(&mut buf);
+            }
+            buf
+        });
+        let err_thread = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(p) = err_pipe.as_mut() {
+                let _ = p.by_ref().take(64 * 1024).read_to_end(&mut buf);
+            }
+            buf
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break Some(s),
+                Ok(None) => {
+                    if std::time::Instant::now() > deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => return Err(format!("等待子进程失败：{e}")),
+            }
+        };
+        let stdout = String::from_utf8_lossy(&out_thread.join().unwrap_or_default()).to_string();
+        let stderr = String::from_utf8_lossy(&err_thread.join().unwrap_or_default()).to_string();
+        return match status {
+            None => Ok(format!("{stdout}{stderr}\n[超时 5 秒，已终止]")),
+            Some(s) if s.success() => Ok(if stdout.is_empty() {
+                "(无输出)".into()
+            } else {
+                stdout
+            }),
+            Some(s) => Ok(format!(
+                "{stdout}{stderr}\n[退出码 {}]",
+                s.code().unwrap_or(-1)
+            )),
+        };
+    }
+    Err(format!(
+        "找不到 Python 解释器（python3/python）：{last_err}"
+    ))
+}
+
 /// 格式化 Markdown 表格：对齐列宽（中文按双宽），分隔行统一为 ---。
 /// 返回 (新内容, 表格数)。代码块内的竖线行不动。
 pub fn format_tables(content: &str) -> (String, usize) {

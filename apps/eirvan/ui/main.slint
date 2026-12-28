@@ -149,6 +149,7 @@ export component MainWindow inherits Window {
     callback switch-recent;
     callback format-tables;
     callback heading-level(int);
+    callback run-code;
     callback palette-filter(string);
     callback run-command(int);
     callback random-doc;
@@ -339,6 +340,7 @@ export component MainWindow inherits Window {
                         Btn { text: "关于"; clicked => { root.show-about(); } }
                         Btn { text: "代码块清单"; clicked => { root.show-code-blocks(); } }
                         Btn { text: "代码统计"; clicked => { root.show-code-stats(); } }
+                        Btn { text: "运行代码块"; clicked => { root.run-code(); } }
                         Btn { text: "命令面板"; clicked => { root.toggle-palette(); } }
                         Rectangle { width: 1px; height: 20px; background: Theme.border; }
                         Btn { text: root.focus-mode ? "退出专注" : "专注模式"; clicked => { root.focus-mode = !root.focus-mode; } }
