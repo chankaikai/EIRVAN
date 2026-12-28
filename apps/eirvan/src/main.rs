@@ -935,6 +935,39 @@ fn main() -> Result<(), slint::PlatformError> {
             refresh_docs(&ui, &mut app);
         }
     });
+    on!(on_tag_action, |ui, app, i, kind| {
+        let Some(tag) = app.tag_names.get(i as usize).cloned() else {
+            return;
+        };
+        match kind {
+            0 => {
+                app.filter = Filter::Tag(tag);
+                app.active = None;
+                refresh_docs(&ui, &mut app);
+            }
+            1 => {
+                if app.dirty {
+                    save_current(&ui, &mut app, true);
+                }
+                match app.ws.export_tag_html(&tag) {
+                    Ok((0, _)) => ui.set_status(format!("标签 #{tag} 下没有文档").into()),
+                    Ok((n, path)) => {
+                        ui.set_status(format!("已导出 {n} 篇到 {}", path.display()).into())
+                    }
+                    Err(e) => ui.set_status(format!("导出失败：{e}").into()),
+                }
+            }
+            _ => {
+                if app.clipboard.is_none() {
+                    app.clipboard = arboard::Clipboard::new().ok();
+                }
+                if let Some(c) = app.clipboard.as_mut() {
+                    let _ = c.set_text(format!("#{tag}"));
+                    ui.set_status(format!("已复制 #{tag}").into());
+                }
+            }
+        }
+    });
     on!(on_clear_filter, |ui, app| {
         app.filter = Filter::All;
         app.active = None;

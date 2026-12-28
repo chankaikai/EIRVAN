@@ -95,6 +95,7 @@ export component MainWindow inherits Window {
     callback goto-line(string);
     callback copy-path;
     callback doc-action(int, int);
+    callback tag-action(int, int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -409,7 +410,13 @@ export component MainWindow inherits Window {
                         Text { text: "标签"; color: Theme.text-secondary; }
                         ListView {
                             height: 110px;
-                            for tag[i] in root.tags: Rectangle {
+                            for tag[i] in root.tags: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "筛选该标签"; activated => { root.tag-action(i, 0); } }
+                                    MenuItem { title: "按标签导出 HTML"; activated => { root.tag-action(i, 1); } }
+                                    MenuItem { title: "复制标签名"; activated => { root.tag-action(i, 2); } }
+                                }
+                                Rectangle {
                                 height: 28px;
                                 HorizontalLayout {
                                     padding-left: Theme.space;
@@ -421,6 +428,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 TouchArea { clicked => { root.pick-tag(i); } }
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }
