@@ -2233,9 +2233,33 @@ impl Workspace {
 }
 "#;
         eirvan_storage::atomic_write(&dir.join("eirvan.plugin.json"), manifest.as_bytes())?;
-        let readme = "# Demo Plugin\n\n这是 EIRVAN 示例插件，格式见手册 20.4。\n\n- 改 `eirvan.plugin.json` 里的 id/name/version/author/permissions/contributions。\n- 插件 ID 用反向域名，全局唯一，安装后不要随意改。\n- 版本用语义化版本 MAJOR.MINOR.PATCH。\n- 权限只声明真正需要的，不允许 * / all。\n- 当前 EIRVAN 只做发现与验证，插件代码（WASM）运行是后续步骤。\n";
+        let readme = "# Demo Plugin\n\n这是 EIRVAN 示例插件，格式见手册 20.4。\n\n- 改 `eirvan.plugin.json` 里的 id/name/version/author/permissions/contributions。\n- 插件 ID 用反向域名，全局唯一，安装后不要随意改。\n- 版本用语义化版本 MAJOR.MINOR.PATCH。\n- 权限只声明真正需要的，不允许 * / all。\n- 命令在 WASM 沙箱里执行：plugin.wasm 或 plugin.wat 里与命令 ID 同名的导出函数（无参、返回 i32），可用 env.host_log(ptr,len) 输出日志。\n";
         eirvan_storage::atomic_write(&dir.join("README.md"), readme.as_bytes())?;
+        let wat = r#"(module
+  (import "env" "host_log" (func $log (param i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "Hello from Demo Plugin")
+  (func (export "demo.hello") (result i32)
+    (call $log (i32.const 0) (i32.const 22))
+    (i32.const 0)))
+"#;
+        eirvan_storage::atomic_write(&dir.join("plugin.wat"), wat.as_bytes())?;
         Ok(dir)
+    }
+
+    /// 插件的 WASM 入口文件（plugin.wasm 优先，其次 plugin.wat）。
+    pub fn plugin_wasm_path(&self, plugin_id: &str) -> Option<PathBuf> {
+        let plugin = self
+            .list_plugins()
+            .into_iter()
+            .find(|p| p.id == plugin_id && p.valid && p.enabled)?;
+        for name in ["plugin.wasm", "plugin.wat"] {
+            let path = self.root.join("Plugins").join(&plugin.folder).join(name);
+            if path.exists() {
+                return Some(path);
+            }
+        }
+        None
     }
 
     /// 插件命令注册表（手册 20.4 contributions.commands）：只汇总已启用且

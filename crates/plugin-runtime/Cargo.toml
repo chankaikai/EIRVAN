@@ -1,0 +1,8 @@
+[package]
+name = "eirvan-plugin-runtime"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+wasmtime = { version = "29", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
