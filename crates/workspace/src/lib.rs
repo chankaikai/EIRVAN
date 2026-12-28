@@ -1267,6 +1267,50 @@ impl Workspace {
     /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
     /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    /// 关系图谱数据：节点（ID, 标题, 度数）与边（源下标, 目标下标）。
+    /// 只含能唯一解析的双链；自环与重复边去掉。节点按度数降序。
+    pub fn link_graph(&self) -> (Vec<(ObjectId, String, usize)>, Vec<(usize, usize)>) {
+        let docs = self.list_documents();
+        let index: std::collections::HashMap<ObjectId, usize> = docs
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (d.object_id, i))
+            .collect();
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut degree = vec![0usize; docs.len()];
+        for (i, doc) in docs.iter().enumerate() {
+            if let Ok(links) = self.outgoing_links(doc.object_id) {
+                for link in links {
+                    if let Some(target) = link.target_id {
+                        if let Some(&j) = index.get(&target) {
+                            if i != j && !edges.contains(&(i, j)) {
+                                edges.push((i, j));
+                                degree[i] += 1;
+                                degree[j] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..docs.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(degree[i]));
+        let remap: std::collections::HashMap<usize, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(new, &old)| (old, new))
+            .collect();
+        let nodes = order
+            .iter()
+            .map(|&i| (docs[i].object_id, docs[i].display_name.clone(), degree[i]))
+            .collect();
+        let edges = edges
+            .into_iter()
+            .map(|(a, b)| (remap[&a], remap[&b]))
+            .collect();
+        (nodes, edges)
+    }
+
     /// 全文替换预览：(命中文档数, 命中处数)，只数正文不改文件。
     pub fn preview_replace(&self, from: &str) -> (usize, usize) {
         if from.is_empty() {
@@ -2606,6 +2650,22 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn link_graph_nodes_edges_degree() {
+        let (_d, mut ws) = fresh();
+        ws.create_document("乙", "乙的内容").unwrap();
+        ws.create_document("甲", "链到 [[乙]] 和 [[乙]] 和 [[不存在]]")
+            .unwrap();
+        ws.create_document("孤岛", "没有链接").unwrap();
+        let (nodes, edges) = ws.link_graph();
+        assert_eq!(edges.len(), 1);
+        let (a, b) = edges[0];
+        assert_eq!(nodes[a].1, "甲");
+        assert_eq!(nodes[b].1, "乙");
+        assert_eq!(nodes[a].2, 1);
+        assert!(nodes.iter().any(|n| n.1 == "孤岛" && n.2 == 0));
     }
 
     #[test]

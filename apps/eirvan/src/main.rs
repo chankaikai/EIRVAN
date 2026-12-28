@@ -92,6 +92,8 @@ struct App {
     dark: bool,
     template_names: Vec<String>,
     pending_replace: Option<(String, String)>,
+    graph_ids: Vec<ObjectId>,
+    graph_mode: bool,
     current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
@@ -138,6 +140,93 @@ fn refresh_templates(ui: &MainWindow, app: &mut App) {
         })
         .collect();
     ui.set_templates(ModelRc::new(VecModel::from(items)));
+}
+
+/// 力导向布局：圆周初始位置 + 斥力/弹簧/向心迭代，确定性无随机。
+fn layout_graph(count: usize, edges: &[(usize, usize)]) -> Vec<(f32, f32)> {
+    let (w, h) = (640.0f32, 520.0f32);
+    let mut pos: Vec<(f32, f32)> = (0..count)
+        .map(|i| {
+            let angle = i as f32 / count.max(1) as f32 * std::f32::consts::TAU;
+            (
+                w / 2.0 + angle.cos() * w * 0.36,
+                h / 2.0 + angle.sin() * h * 0.36,
+            )
+        })
+        .collect();
+    for _ in 0..140 {
+        let mut force = vec![(0.0f32, 0.0f32); count];
+        for i in 0..count {
+            for j in (i + 1)..count {
+                let (dx, dy) = (pos[i].0 - pos[j].0, pos[i].1 - pos[j].1);
+                let dist2 = (dx * dx + dy * dy).max(25.0);
+                let f = 9000.0 / dist2;
+                let dist = dist2.sqrt();
+                force[i].0 += dx / dist * f;
+                force[i].1 += dy / dist * f;
+                force[j].0 -= dx / dist * f;
+                force[j].1 -= dy / dist * f;
+            }
+        }
+        for &(a, b) in edges {
+            let (dx, dy) = (pos[b].0 - pos[a].0, pos[b].1 - pos[a].1);
+            let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+            let f = (dist - 130.0) * 0.02;
+            force[a].0 += dx / dist * f;
+            force[a].1 += dy / dist * f;
+            force[b].0 -= dx / dist * f;
+            force[b].1 -= dy / dist * f;
+        }
+        for i in 0..count {
+            force[i].0 += (w / 2.0 - pos[i].0) * 0.01;
+            force[i].1 += (h / 2.0 - pos[i].1) * 0.01;
+            pos[i].0 = (pos[i].0 + force[i].0.clamp(-12.0, 12.0)).clamp(30.0, w - 30.0);
+            pos[i].1 = (pos[i].1 + force[i].1.clamp(-12.0, 12.0)).clamp(30.0, h - 50.0);
+        }
+    }
+    pos
+}
+
+fn refresh_graph(ui: &MainWindow, app: &mut App) {
+    let (nodes, edges) = app.ws.link_graph();
+    let cap = nodes.len().min(120);
+    let edges: Vec<(usize, usize)> = edges
+        .into_iter()
+        .filter(|(a, b)| *a < cap && *b < cap)
+        .collect();
+    let pos = layout_graph(cap, &edges);
+    app.graph_ids = nodes[..cap].iter().map(|n| n.0).collect();
+    let items: Vec<GraphNode> = nodes[..cap]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| GraphNode {
+            label: n.1.as_str().into(),
+            x: pos[i].0,
+            y: pos[i].1,
+            d: 12.0 + (n.2.min(10) as f32) * 2.4,
+        })
+        .collect();
+    let edge_items: Vec<GraphEdge> = edges
+        .iter()
+        .map(|(a, b)| GraphEdge {
+            commands: format!(
+                "M {} {} L {} {}",
+                pos[*a].0, pos[*a].1, pos[*b].0, pos[*b].1
+            )
+            .as_str()
+            .into(),
+        })
+        .collect();
+    ui.set_graph_nodes(ModelRc::new(VecModel::from(items)));
+    ui.set_graph_edges(ModelRc::new(VecModel::from(edge_items)));
+    ui.set_status(
+        format!(
+            "关系图谱：{} 个节点 · {} 条链接（点节点打开）",
+            cap,
+            edges.len()
+        )
+        .into(),
+    );
 }
 
 fn refresh_docs(ui: &MainWindow, app: &mut App) {
@@ -399,6 +488,8 @@ fn main() -> Result<(), slint::PlatformError> {
         dark: true,
         template_names: Vec::new(),
         pending_replace: None,
+        graph_ids: Vec::new(),
+        graph_mode: false,
         current_id: None,
         filter: Filter::All,
         active: None,
@@ -799,6 +890,27 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status(
                 format!("预览：「{from}」在 {docs} 篇中共 {hits} 处，再点一次替换执行").into(),
             );
+        }
+    });
+
+    on!(on_toggle_graph, |ui, app| {
+        app.graph_mode = !app.graph_mode;
+        ui.set_graph_mode(app.graph_mode);
+        if app.graph_mode {
+            refresh_graph(&ui, &mut app);
+        }
+    });
+    on!(on_pick_node, |ui, app, i| {
+        let Some(&id) = app.graph_ids.get(i as usize) else {
+            return;
+        };
+        app.graph_mode = false;
+        ui.set_graph_mode(false);
+        app.filter = Filter::All;
+        ui.set_filter_label(SharedString::default());
+        refresh_docs(&ui, &mut app);
+        if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
+            open_doc(&ui, &mut app, pos);
         }
     });
 

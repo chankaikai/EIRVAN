@@ -16,6 +16,8 @@ export global Theme {
 export struct DocItem { title: string }
 export struct TagItem { label: string }
 export struct LinkItem { label: string, note: string }
+export struct GraphNode { label: string, x: length, y: length, d: length }
+export struct GraphEdge { commands: string }
 
 component Btn inherits Rectangle {
     in property <string> text;
@@ -78,6 +80,11 @@ export component MainWindow inherits Window {
     callback rename(string);
     callback pick-template(int);
     callback replace-all(string, string);
+    callback toggle-graph;
+    callback pick-node(int);
+    in property <bool> graph-mode;
+    in property <[GraphNode]> graph-nodes;
+    in property <[GraphEdge]> graph-edges;
     in-out property <string> replace-from;
     in-out property <string> replace-to;
     in property <[TagItem]> templates;
@@ -115,6 +122,7 @@ export component MainWindow inherits Window {
                     Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
                     Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
                     Btn { text: "导出 HTML"; clicked => { root.export-html(); } }
+                    Btn { text: root.graph-mode ? "返回编辑" : "关系图谱"; clicked => { root.toggle-graph(); } }
                     LineEdit {
                         width: 220px;
                         text <=> root.current-title;
@@ -234,13 +242,13 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { width: 1px; background: Theme.border; }
                 // 编辑区：普通文档可编辑；大文件走行虚拟化
-                if !root.large-mode: editor := TextEdit {
+                if !root.graph-mode && !root.large-mode: editor := TextEdit {
                     horizontal-stretch: 1;
                     text <=> root.document;
                     wrap: word-wrap;
                     edited(t) => { root.edited(t); }
                 }
-                if root.large-mode: VerticalLayout {
+                if !root.graph-mode && root.large-mode: VerticalLayout {
                     horizontal-stretch: 1;
                     ListView {
                         vertical-stretch: 1;
@@ -277,6 +285,35 @@ export component MainWindow inherits Window {
                                 accepted(t) => { root.apply-line(t); }
                             }
                         }
+                    }
+                }
+                if root.graph-mode: Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.base;
+                    for edge in root.graph-edges: Path {
+                        width: 640px;
+                        height: 520px;
+                        commands: edge.commands;
+                        stroke: Theme.border;
+                        stroke-width: 1px;
+                    }
+                    for node[i] in root.graph-nodes: Rectangle {
+                        x: node.x - node.d / 2;
+                        y: node.y - node.d / 2;
+                        width: node.d;
+                        height: node.d;
+                        border-radius: node.d / 2;
+                        background: Theme.accent;
+                        Text {
+                            y: node.d;
+                            width: 120px;
+                            x: (node.d - 120px) / 2;
+                            text: node.label;
+                            color: Theme.text-primary;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                        TouchArea { clicked => { root.pick-node(i); } }
                     }
                 }
                 Rectangle { width: 1px; background: Theme.border; }
