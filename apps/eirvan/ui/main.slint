@@ -103,6 +103,7 @@ export component MainWindow inherits Window {
     callback set-goal(string);
     callback insert-snippet(int);
     callback toggle-preview;
+    callback diff-previous;
     callback create-unresolved(int);
     in property <string> favorite-label;
     in property <string> sort-label;
@@ -173,6 +174,7 @@ export component MainWindow inherits Window {
                     Btn { text: "插入待办"; clicked => { root.insert-snippet(2); } }
                     Btn { text: "插入时间"; clicked => { root.insert-snippet(3); } }
                     Btn { text: root.preview-mode ? "返回编辑" : "预览"; clicked => { root.toggle-preview(); } }
+                    Btn { text: "对比上一版"; clicked => { root.diff-previous(); } }
                     Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
                     Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
                     Btn { text: "A-"; clicked => { root.font-delta(-1); } }

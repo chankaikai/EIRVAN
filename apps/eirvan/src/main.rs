@@ -1582,6 +1582,26 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_preview_mode(app.preview_mode);
     });
 
+    on!(on_diff_previous, |ui, app| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档".into());
+            return;
+        };
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.diff_with_previous(id) {
+            Ok(Some(diff)) => {
+                ui.set_preview_text(slint::StyledText::from_plain_text(&diff));
+                app.preview_mode = true;
+                ui.set_preview_mode(true);
+                ui.set_status("与上一版差异（+ 新增 / - 删除），点「返回编辑」退出".into());
+            }
+            Ok(None) => ui.set_status("还没有上一版可对比".into()),
+            Err(e) => ui.set_status(format!("对比失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {

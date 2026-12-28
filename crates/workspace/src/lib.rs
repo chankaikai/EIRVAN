@@ -1038,6 +1038,19 @@ impl Workspace {
         Some((now_secs() - ts).max(0) / 86400)
     }
 
+    /// 与上一版本的行级差异文本（+ 新增行 / - 删除行），无上一版返回 None。
+    pub fn diff_with_previous(&self, id: ObjectId) -> Result<Option<String>> {
+        let versions = self.history(id)?;
+        if versions.len() < 2 {
+            return Ok(None);
+        }
+        let mut sorted = versions.clone();
+        sorted.sort_by_key(|v| v.ts);
+        let prev = self.read_version(id, sorted[sorted.len() - 2].ts)?;
+        let current = self.read_document(id)?;
+        Ok(Some(line_diff(&prev, &current)))
+    }
+
     /// 回收站里有多少项（文档 + 已清理资源）。
     pub fn trash_count(&self) -> usize {
         self.objects
@@ -1122,6 +1135,38 @@ impl Workspace {
 /// 解析正文标签（手册 38.15/38.16）：`#工作`、`#工作/项目/EIRVAN` 层级标签，
 /// 以及 YAML frontmatter 里的 `tags:`。标题行（`# 标题`）、网址片段
 /// （`http://x#frag`）、代码块/行内代码里的 `#include` 都不算标签。
+/// 简单行级差异：按行集合对比（重复行按出现次数计）。
+pub fn line_diff(old: &str, new: &str) -> String {
+    use std::collections::HashMap;
+    let mut counts: HashMap<&str, i64> = HashMap::new();
+    for line in old.lines() {
+        *counts.entry(line).or_default() -= 1;
+    }
+    for line in new.lines() {
+        *counts.entry(line).or_default() += 1;
+    }
+    let mut out = String::new();
+    let (mut added, mut removed) = (0, 0);
+    for line in new.lines() {
+        if counts.get(line).copied().unwrap_or(0) > 0 {
+            out.push_str(&format!("+ {line}\n"));
+            *counts.get_mut(line).unwrap() -= 1;
+            added += 1;
+        }
+    }
+    for line in old.lines() {
+        if counts.get(line).copied().unwrap_or(0) < 0 {
+            out.push_str(&format!("- {line}\n"));
+            *counts.get_mut(line).unwrap() += 1;
+            removed += 1;
+        }
+    }
+    if added == 0 && removed == 0 {
+        return "与上一版无行级差异".to_owned();
+    }
+    format!("新增 {added} 行，删除 {removed} 行\n\n{out}")
+}
+
 pub fn parse_tags(content: &str) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     let push = |tag: &str, tags: &mut Vec<String>| {
@@ -2990,6 +3035,14 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn line_diff_counts() {
+        let d = line_diff("甲\n乙\n", "甲\n丙\n丁\n");
+        assert!(d.contains("新增 2 行，删除 1 行"));
+        assert!(d.contains("+ 丙"));
+        assert!(d.contains("- 乙"));
     }
 
     #[test]

@@ -333,6 +333,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
+                "diff" => {
+                    let key = params.first().ok_or("用法：diff <标题或ID>")?;
+                    let id = find(&ws, key)?;
+                    match ws.diff_with_previous(id).map_err(|e| e.to_string())? {
+                        Some(d) => println!("{d}"),
+                        None => println!("还没有上一版可对比"),
+                    }
+                }
                 "export-tag" => {
                     let tag = params.first().ok_or("用法：export-tag <标签>")?;
                     let (n, path) = ws.export_tag_html(tag).map_err(|e| e.to_string())?;
