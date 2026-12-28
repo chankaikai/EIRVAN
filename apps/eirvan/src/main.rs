@@ -103,6 +103,7 @@ struct App {
     graph_off: (f32, f32),
     tasks_mode: bool,
     task_refs: Vec<(ObjectId, usize)>,
+    task_texts: Vec<String>,
     find_lines: Vec<usize>,
     find_pos: i32,
     pending_empty_trash: bool,
@@ -763,6 +764,7 @@ fn main() -> Result<(), slint::PlatformError> {
         graph_off: (0.0, 0.0),
         tasks_mode: false,
         task_refs: Vec::new(),
+        task_texts: Vec::new(),
         find_lines: Vec::new(),
         find_pos: -1,
         pending_empty_trash: false,
@@ -1529,6 +1531,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let tasks = app.ws.all_tasks();
         let open = tasks.iter().filter(|t| !t.4).count();
         app.task_refs = tasks.iter().map(|t| (t.0, t.2)).collect();
+        app.task_texts = tasks.iter().map(|t| t.3.clone()).collect();
         let rows: Vec<SharedString> = tasks
             .iter()
             .map(|t| format!("{} {}（{}）", if t.4 { "☑" } else { "☐" }, t.3, t.1).into())
@@ -1552,6 +1555,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 Ok(_) => refresh_tasks(&ui, &mut app),
                 Err(e) => ui.set_status(format!("切换失败：{e}").into()),
             }
+        }
+    });
+    on!(on_copy_task_text, |ui, app, idx| {
+        let Some(text) = app.task_texts.get(idx as usize).cloned() else {
+            return;
+        };
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = app.clipboard.as_mut() {
+            let _ = c.set_text(text.clone());
+            ui.set_status(format!("已复制待办：{text}").into());
         }
     });
     on!(on_open_task_doc, |ui, app, idx| {

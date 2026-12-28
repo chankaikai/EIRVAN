@@ -101,6 +101,7 @@ export component MainWindow inherits Window {
     callback copy-asset-path(int);
     callback copy-heading-link(int);
     callback copy-template-name(int);
+    callback copy-task-text(int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -616,7 +617,13 @@ export component MainWindow inherits Window {
                 }
                 if root.tasks-mode && !root.settings-mode && !root.graph-mode && !root.unresolved-mode: ListView {
                     horizontal-stretch: 1;
-                    for row[i] in root.task-rows: Rectangle {
+                    for row[i] in root.task-rows: ContextMenuArea {
+                        Menu {
+                            MenuItem { title: "勾选/取消"; activated => { root.toggle-task(i); } }
+                            MenuItem { title: "打开所在文档"; activated => { root.open-task-doc(i); } }
+                            MenuItem { title: "复制待办文字"; activated => { root.copy-task-text(i); } }
+                        }
+                        Rectangle {
                         height: 30px;
                         HorizontalLayout {
                             padding-left: 10px;
@@ -629,6 +636,7 @@ export component MainWindow inherits Window {
                             }
                             Btn { text: "勾选/取消"; clicked => { root.toggle-task(i); } }
                             Btn { text: "打开"; clicked => { root.open-task-doc(i); } }
+                        }
                         }
                     }
                 }
