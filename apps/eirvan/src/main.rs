@@ -89,6 +89,7 @@ struct App {
     version_ts: Vec<u64>,
     trashed_ids: Vec<ObjectId>,
     asset_refs: Vec<String>,
+    asset_paths: Vec<String>,
     large_text: Rc<str>,
     edit_line: Option<usize>,
     dark: bool,
@@ -359,6 +360,7 @@ fn refresh_assets(ui: &MainWindow, app: &mut App) {
         .iter()
         .map(|a| format!("![{}]({})", a.display_name, a.relative_path))
         .collect();
+    app.asset_paths = assets.iter().map(|a| a.relative_path.clone()).collect();
     let items: Vec<LinkItem> = assets
         .iter()
         .map(|a| LinkItem {
@@ -637,6 +639,7 @@ fn main() -> Result<(), slint::PlatformError> {
         version_ts: Vec::new(),
         trashed_ids: Vec::new(),
         asset_refs: Vec::new(),
+        asset_paths: Vec::new(),
         large_text: Rc::from(""),
         edit_line: None,
         dark: true,
@@ -1580,6 +1583,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_toggle_preview, |ui, app| {
+        ui.set_has_preview_image(false);
         app.preview_mode = !app.preview_mode;
         if app.preview_mode {
             if app.dirty && !app.large {
@@ -1947,6 +1951,35 @@ fn main() -> Result<(), slint::PlatformError> {
                 .into(),
             ),
             Err(e) => ui.set_status(format!("校验失败：{e}").into()),
+        }
+    });
+
+    on!(on_preview_asset, |ui, app, i| {
+        let Some(rel) = app.asset_paths.get(i as usize).cloned() else {
+            return;
+        };
+        let lower = rel.to_lowercase();
+        if !(lower.ends_with(".png")
+            || lower.ends_with(".jpg")
+            || lower.ends_with(".jpeg")
+            || lower.ends_with(".gif")
+            || lower.ends_with(".webp")
+            || lower.ends_with(".bmp"))
+        {
+            ui.set_status("这个资源不是图片，不能预览".into());
+            return;
+        }
+        let path = app.ws.root().join(&rel);
+        match slint::Image::load_from_path(&path) {
+            Ok(img) => {
+                ui.set_preview_image(img);
+                ui.set_has_preview_image(true);
+                ui.set_preview_text(slint::StyledText::from_plain_text(&rel));
+                app.preview_mode = true;
+                ui.set_preview_mode(true);
+                ui.set_status(format!("预览图片 {rel}").into());
+            }
+            Err(e) => ui.set_status(format!("图片加载失败：{e}").into()),
         }
     });
 

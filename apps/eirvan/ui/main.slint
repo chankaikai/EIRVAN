@@ -72,6 +72,7 @@ export component MainWindow inherits Window {
     callback pick-tag(int);
     callback import-asset(string);
     callback insert-asset(int);
+    callback preview-asset(int);
     callback pick-line(int);
     callback apply-line(string);
     callback toggle-theme;
@@ -134,6 +135,8 @@ export component MainWindow inherits Window {
     in-out property <bool> focus-mode;
     in property <bool> preview-mode;
     in property <styled-text> preview-text;
+    in property <image> preview-image;
+    in property <bool> has-preview-image;
     in property <[string]> unresolved-rows;
     in property <[string]> task-rows;
     in property <[string]> find-rows;
@@ -375,12 +378,19 @@ export component MainWindow inherits Window {
                             height: 110px;
                             for asset[i] in root.assets: Rectangle {
                                 height: 30px;
-                                VerticalLayout {
-                                    padding-left: Theme.space;
-                                    Text { text: asset.label; color: Theme.text-primary; overflow: elide; }
-                                    Text { text: asset.note; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
+                                HorizontalLayout {
+                                    VerticalLayout {
+                                        padding-left: Theme.space;
+                                        horizontal-stretch: 1;
+                                        Text { text: asset.label; color: Theme.text-primary; overflow: elide; }
+                                        Text { text: asset.note; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
+                                    }
+                                    Btn { text: "预览"; clicked => { root.preview-asset(i); } }
                                 }
-                                TouchArea { clicked => { root.insert-asset(i); } }
+                                TouchArea {
+                                    width: parent.width - 52px;
+                                    clicked => { root.insert-asset(i); }
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }
@@ -478,6 +488,11 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 16px;
+                        if root.has-preview-image: Image {
+                            source: root.preview-image;
+                            image-fit: contain;
+                            height: 420px;
+                        }
                         StyledText {
                             text: root.preview-text;
                             default-font-size: root.editor-font-size;
