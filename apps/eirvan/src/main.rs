@@ -1844,6 +1844,36 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_preview_mode(true);
     });
 
+    on!(on_show_health_detail, |ui, app| {
+        let dups = app.ws.duplicate_documents();
+        let broken = app.ws.broken_asset_refs();
+        let empty = app.ws.empty_documents();
+        let mut text = String::from("# 健康明细\n\n## 重复文档\n");
+        if dups.is_empty() {
+            text.push_str("- 无\n");
+        }
+        for g in &dups {
+            text.push_str(&format!("- {}\n", g.join(" = ")));
+        }
+        text.push_str("\n## 失效引用\n");
+        if broken.is_empty() {
+            text.push_str("- 无\n");
+        }
+        for (doc, target) in &broken {
+            text.push_str(&format!("- {doc} -> {target}\n"));
+        }
+        text.push_str("\n## 空文档\n");
+        if empty.is_empty() {
+            text.push_str("- 无\n");
+        }
+        for name in &empty {
+            text.push_str(&format!("- {name}\n"));
+        }
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
