@@ -603,12 +603,12 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 orphans
 
 ## 更新清单签名校验
 
-把发布方公钥写进 `.eirvan/settings/update-pubkey.txt` 后，`Updates/latest.json` 必须带有效 `signature`（对 `version|notes|download_url|sha256` 的 Ed25519 签名 hex）才提示更新，伪造/未签名清单被拒绝并说明原因；验证通过时界面标「签名已验证」。
+安全止血（fail-closed）：`Updates/latest.json` 必须能用 `.eirvan/settings/update-pubkey.txt` 里的发布方公钥验签通过（对 `version|notes|download_url|sha256` 的 Ed25519 签名 hex）才提示更新。未配置可信公钥、清单未签名或签名无效时，一律不提示更新并说明原因，避免伪造清单诱导下载；验证通过时界面标「签名已验证」。
 
 
 ## 运行 Python 代码块
 
-顶栏第二行「运行代码块」：依次运行当前文档所有 ```python 代码块，输出显示在预览区。独立子进程、临时目录、5 秒超时强杀、输出上限 64KB；需要系统装有 python3 或 python。只在你点击时运行，打开文档不会自动执行。
+代码块执行**默认关闭**（安全止血）：当前执行是宿主子进程、无操作系统级隔离，开启后文档里的代码以你的用户权限运行。确认只运行自己信任的代码后，在「设置」页开启「代码块执行」（状态存 `.eirvan/settings/code-execution.txt`，命令面板「代码块执行开关」也可切换）；关闭时点「运行代码块」只会提示开启方法，不启动任何子进程，核心函数层同样守卫拒绝。开启后顶栏「运行代码块」依次运行当前文档所有 ```python 代码块，输出显示在预览区。独立子进程、临时目录、5 秒超时强杀、输出上限 64KB；需要系统装有 python3 或 python。只在你点击时运行，打开文档不会自动执行。
 
 
 ## 便携包打包
@@ -638,7 +638,7 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 orphans
 
 ## JS 代码运行
 
-「运行代码块」现在也运行 ```js / ```javascript 代码块（node 子进程，5 秒超时、输出限 64KB），与 Python 块按顺序一起跑。需本机装有 Node.js。
+「运行代码块」也运行 ```js / ```javascript 代码块（node 子进程，5 秒超时、输出限 64KB），与 Python 块按顺序一起跑。需本机装有 Node.js。同样受「代码块执行」开关控制，默认关闭。
 
 
 ## 插件市场清单

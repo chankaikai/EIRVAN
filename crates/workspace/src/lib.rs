@@ -2755,10 +2755,47 @@ impl Workspace {
         Ok(path)
     }
 
+    /// 代码块执行开关（安全止血）：默认关闭。当前执行是宿主子进程、
+    /// 无操作系统级隔离，开启等于允许文档里的 Python/JS 以当前用户
+    /// 权限运行；必须由用户在设置里显式开启，状态存
+    /// `.eirvan/settings/code-execution.txt`（内容为 on 才算开启）。
+    pub fn code_execution_enabled(&self) -> bool {
+        std::fs::read_to_string(self.root.join(".eirvan/settings/code-execution.txt"))
+            .map(|v| v.trim() == "on")
+            .unwrap_or(false)
+    }
+
+    /// 设置代码块执行开关，返回设置后的状态。
+    pub fn set_code_execution_enabled(&self, enabled: bool) -> Result<bool> {
+        let dir = self.root.join(".eirvan/settings");
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let path = dir.join("code-execution.txt");
+        std::fs::write(&path, if enabled { "on" } else { "off" }).map_err(io(&path))?;
+        Ok(enabled)
+    }
+
+    /// 运行代码块的函数层守卫：开关关闭时直接拒绝，不启动任何子进程。
+    /// UI 入口提示只是第一层，这里是第二层，任何调用方都绕不过。
+    pub fn run_code_block(
+        &self,
+        lang: &str,
+        code: &str,
+    ) -> std::result::Result<String, String> {
+        if !self.code_execution_enabled() {
+            return Err(
+                "代码执行已关闭（默认关闭）：当前执行无操作系统级隔离，\
+                 请先在「设置」里显式开启「代码块执行」再运行。"
+                    .to_string(),
+            );
+        }
+        run_code(lang, code)
+    }
+
     /// 更新检查（手册第 23 章 / 33.12.2 更新清单）：读工作空间
     /// Updates/latest.json（version/notes/download_url/sha256/platform），
-    /// 与当前版本做语义化版本比较。只提示，不自动下载安装；
-    /// 清单签名验证是后续步骤，当前结果仅供参考。
+    /// 与当前版本做语义化版本比较。只提示，不自动下载安装。
+    /// 安全止血：清单必须能用可信公钥验签通过才提示更新，
+    /// 未签名/无可信公钥/签名无效一律不提示（fail-closed）。
     pub fn check_update(&self) -> UpdateInfo {
         if !self.feature_enabled("updates") {
             return UpdateInfo {
@@ -2850,11 +2887,17 @@ impl Workspace {
                 }
             }
         }
-        // 已配置可信公钥时，签名无效的清单不提示更新（防伪造）
-        if trusted_key.is_some() && info.signed != Some(true) {
+        // 安全止血（fail-closed）：验签不通过就不提示更新。
+        // 没有可信公钥时无法验签，同样不提示，避免伪造清单
+        // 诱导用户去下载来路不明的安装包。
+        if info.signed != Some(true) {
             info.has_update = false;
             if info.error.is_empty() {
-                info.error = "更新清单签名无效或未签名，已拒绝（防伪造更新）".into();
+                info.error = if trusted_key.is_none() {
+                    "更新清单未验签（未配置可信公钥 .eirvan/settings/update-pubkey.txt），已拒绝提示更新".into()
+                } else {
+                    "更新清单签名无效或未签名，已拒绝（防伪造更新）".into()
+                };
             }
         }
         info
@@ -4401,6 +4444,37 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let ws = Workspace::create(d.path().join("ws"), "测试空间").unwrap();
         (d, ws)
+    }
+
+    #[test]
+    fn code_execution_defaults_off_and_guard_rejects() {
+        let (_d, ws) = fresh();
+        // 默认关闭：函数层守卫直接拒绝，不启动子进程
+        assert!(!ws.code_execution_enabled());
+        let err = ws.run_code_block("python", "print(1)").unwrap_err();
+        assert!(err.contains("代码执行已关闭"), "实际错误：{err}");
+        // 显式开启后状态持久化，关闭后恢复拒绝
+        assert!(ws.set_code_execution_enabled(true).unwrap());
+        assert!(ws.code_execution_enabled());
+        assert!(!ws.set_code_execution_enabled(false).unwrap());
+        assert!(!ws.code_execution_enabled());
+        assert!(ws.run_code_block("js", "console.log(1)").is_err());
+    }
+
+    #[test]
+    fn unsigned_update_manifest_never_prompts_update() {
+        let (_d, ws) = fresh();
+        let dir = ws.root().join("Updates");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("latest.json"),
+            r#"{"version":"99.0.0","notes":"x","download_url":"https://example.invalid/x.zip","sha256":""}"#,
+        )
+        .unwrap();
+        let info = ws.check_update();
+        // 无可信公钥无法验签：fail-closed，不提示更新
+        assert!(!info.has_update);
+        assert!(info.error.contains("未验签"), "实际错误：{}", info.error);
     }
 
     #[test]
