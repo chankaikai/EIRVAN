@@ -729,6 +729,10 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let mut app = app.borrow_mut();
         let settings = app.ws.root().join(".eirvan/settings");
+        app.wrap_mode = std::fs::read_to_string(settings.join("wrap.txt"))
+            .map(|v| v.trim() == "on")
+            .unwrap_or(false);
+        ui.set_wrap_mode(app.wrap_mode);
         app.daily_goal = std::fs::read_to_string(settings.join("goal.txt"))
             .ok()
             .and_then(|t| t.trim().parse().ok())
@@ -1211,14 +1215,11 @@ fn main() -> Result<(), slint::PlatformError> {
             match app.sort_mode {
                 1 => "recent",
                 2 => "modified",
+                3 => "size",
                 _ => "name",
             },
         );
         ui.set_sort_label(sort_label(app.sort_mode).into());
-        app.wrap_mode = std::fs::read_to_string(settings.join("wrap.txt"))
-            .map(|v| v.trim() == "on")
-            .unwrap_or(false);
-        ui.set_wrap_mode(app.wrap_mode);
         refresh_docs(&ui, &mut app);
         if let Some(id) = app.current_id {
             if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
