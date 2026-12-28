@@ -88,12 +88,15 @@ export component MainWindow inherits Window {
     callback toggle-tasks;
     callback toggle-task(int);
     callback open-task-doc(int);
+    callback find-in-doc(string);
+    callback open-find-hit(int);
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
     in property <bool> graph-mode;
     in property <bool> tasks-mode;
     in property <[string]> task-rows;
+    in property <[string]> find-rows;
     in property <[GraphNode]> graph-nodes;
     in property <[GraphEdge]> graph-edges;
     in-out property <string> replace-from;
@@ -120,6 +123,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "t" { root.today(); return accept; }
             if e.modifiers.control && e.text == "e" { root.export-html(); return accept; }
             if e.modifiers.control && e.text == "l" { root.toggle-theme(); return accept; }
+            if e.modifiers.control && e.text == "f" { find-input.focus(); return accept; }
             reject
         }
 
@@ -375,6 +379,27 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         padding: 6px;
                         spacing: 6px;
+                        find-input := LineEdit {
+                            placeholder-text: "文档内查找 Ctrl+F，回车";
+                            accepted(t) => { root.find-in-doc(t); }
+                        }
+                        ListView {
+                            height: 110px;
+                            for hit[i] in root.find-rows: Rectangle {
+                                height: 24px;
+                                HorizontalLayout {
+                                    padding-left: Theme.space;
+                                    Text {
+                                        text: hit;
+                                        color: Theme.text-primary;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                TouchArea { clicked => { root.open-find-hit(i); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
                         Text { text: "大纲"; color: Theme.text-secondary; }
                         ListView {
                             vertical-stretch: 1;

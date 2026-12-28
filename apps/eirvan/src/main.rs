@@ -95,6 +95,7 @@ struct App {
     graph_ids: Vec<ObjectId>,
     tasks_mode: bool,
     task_refs: Vec<(ObjectId, usize)>,
+    find_lines: Vec<usize>,
     graph_mode: bool,
     sort_recent: bool,
     recent: Vec<ObjectId>,
@@ -570,6 +571,7 @@ fn main() -> Result<(), slint::PlatformError> {
         graph_ids: Vec::new(),
         tasks_mode: false,
         task_refs: Vec::new(),
+        find_lines: Vec::new(),
         graph_mode: false,
         sort_recent: false,
         recent: Vec::new(),
@@ -1131,6 +1133,44 @@ fn main() -> Result<(), slint::PlatformError> {
             refresh_docs(&ui, &mut app);
             if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
                 open_doc(&ui, &mut app, pos);
+            }
+        }
+    });
+
+    on!(on_find_in_doc, |ui, app, q| {
+        let q = q.to_string();
+        let content: String = if app.large {
+            app.large_text.to_string()
+        } else {
+            ui.get_document().to_string()
+        };
+        let ql = q.to_lowercase();
+        let mut rows: Vec<SharedString> = Vec::new();
+        app.find_lines.clear();
+        if !q.trim().is_empty() {
+            for (i, line) in content.lines().enumerate() {
+                if line.to_lowercase().contains(&ql) {
+                    app.find_lines.push(i);
+                    rows.push(format!("第{}行 {}", i + 1, line.trim()).into());
+                    if rows.len() >= 200 {
+                        break;
+                    }
+                }
+            }
+        }
+        let n = rows.len();
+        ui.set_find_rows(ModelRc::new(VecModel::from(rows)));
+        ui.set_status(format!("文档内查找「{q}」：{n} 行命中").into());
+    });
+    on!(on_open_find_hit, |ui, app, idx| {
+        if let Some(line) = app.find_lines.get(idx as usize).copied() {
+            if app.large {
+                ui.set_lines_viewport_y(-(line as f32) * 22.0);
+                ui.set_status(format!("已定位到第 {} 行", line + 1).into());
+            } else {
+                ui.set_status(
+                    format!("命中在第 {} 行（普通编辑器定位待自定义编辑器）", line + 1).into(),
+                );
             }
         }
     });
