@@ -1114,7 +1114,7 @@ fn main() -> Result<(), slint::PlatformError> {
             refresh_tasks(&ui, &mut app);
         }
     });
-    on!(on_toggle_task, |ui, app, idx: i32| {
+    on!(on_toggle_task, |ui, app, idx| {
         if let Some((id, line)) = app.task_refs.get(idx as usize).copied() {
             match app.ws.toggle_task(id, line) {
                 Ok(_) => refresh_tasks(&ui, &mut app),
@@ -1122,7 +1122,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
-    on!(on_open_task_doc, |ui, app, idx: i32| {
+    on!(on_open_task_doc, |ui, app, idx| {
         if let Some((id, _)) = app.task_refs.get(idx as usize).copied() {
             app.tasks_mode = false;
             ui.set_tasks_mode(false);
