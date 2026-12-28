@@ -140,6 +140,18 @@ fn apply_theme(ui: &MainWindow, t: &Tokens) {
     g.set_motion(i64::from(t.motion.normal_ms));
 }
 
+fn set_line_numbers(ui: &MainWindow, content: &str) {
+    let n = content.lines().count().max(1);
+    let mut text = String::with_capacity(n * 4);
+    for i in 1..=n {
+        if i > 1 {
+            text.push('\n');
+        }
+        text.push_str(&i.to_string());
+    }
+    ui.set_line_numbers(text.into());
+}
+
 fn set_stats(ui: &MainWindow, content: &str) {
     let st = eirvan_workspace::text_stats(content);
     ui.set_stats_label(
@@ -600,6 +612,7 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
             app.large = lines > LARGE_LINE_THRESHOLD || content.len() > LARGE_BYTE_THRESHOLD;
             ui.set_current_title(title.into());
             set_stats(ui, &content);
+            set_line_numbers(ui, &content);
             if app.large {
                 app.large_text = Rc::from(content.as_str());
                 app.edit_line = None;
@@ -800,6 +813,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_edited, |ui, app, text| {
         set_stats(&ui, &text);
+        set_line_numbers(&ui, &text);
         if !app.dirty {
             app.dirty = true;
             ui.set_status("编辑中…（3 秒后自动保存）".into());

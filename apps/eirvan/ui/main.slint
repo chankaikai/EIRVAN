@@ -79,6 +79,7 @@ export component MainWindow inherits Window {
     callback toggle-settings;
     in property <bool> settings-mode;
     in property <string> settings-info;
+    in property <string> line-numbers;
     in-out property <float> drag-last-x;
     in-out property <float> drag-last-y;
     callback pick-line(int);
@@ -423,12 +424,29 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { width: 1px; background: Theme.border; }
                 // 编辑区：普通文档可编辑；大文件走行虚拟化
-                if !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && !root.large-mode: editor := TextEdit {
+                if !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && !root.large-mode: HorizontalLayout {
                     horizontal-stretch: 1;
-                    text <=> root.document;
-                    wrap: word-wrap;
-                    font-size: root.editor-font-size;
-                    edited(t) => { root.edited(t); }
+                    Rectangle {
+                        width: 52px;
+                        clip: true;
+                        background: Theme.surface;
+                        Text {
+                            x: 0;
+                            y: editor.content-y + 6px;
+                            width: 44px;
+                            text: root.line-numbers;
+                            font-size: root.editor-font-size;
+                            color: Theme.text-secondary;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    editor := TextEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.document;
+                        wrap: no-wrap;
+                        font-size: root.editor-font-size;
+                        edited(t) => { root.edited(t); }
+                    }
                 }
                 if !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && root.large-mode: VerticalLayout {
                     horizontal-stretch: 1;
