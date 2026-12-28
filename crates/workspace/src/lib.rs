@@ -16,6 +16,11 @@ use eirvan_domain::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod legacy_import;
+pub use legacy_import::{
+    scan_legacy_workspace, BrokenLink, LegacyItem, LegacyKind, LegacyScanReport, LegacyTier,
+};
+
 pub const SCHEMA_VERSION: u32 = 1;
 
 const META_REL: &str = ".eirvan/workspace.json";

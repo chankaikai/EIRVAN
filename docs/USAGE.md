@@ -328,6 +328,14 @@
   ```
 
   恢复前先校验，备份损坏会拒绝；目标目录必须为空。
+- **旧 Flowriter 工作空间预检（只读）**：左侧栏「更多工具」里
+  「旧 Flowriter 预检」输入框粘贴旧工作空间目录按回车，或命令行
+  `cargo run -p eirvan-cli -- legacy-scan <旧目录>`。只读扫描生成导入
+  清单与预检报告：识别普通 Markdown、Bundle 文档与 `resource/` 资源、
+  `.inkwell/` 旁档、媒体附件、`history/` 历史快照、设置/主题等，
+  每项给出无损 / 需转换 / 暂不支持但保全三档判定、大小与 SHA-256，
+  并列出断链与暂不支持清单。无法识别的文件也登记保全，不会静默
+  丢失；源目录不做任何修改，本步不导入数据（实际导入在后续批次）。
 
 ## 17. 资源（图片等附件）导入与插入
 
@@ -465,6 +473,7 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 list
 | `import-dir <文件夹>` | 批量导入 Markdown 文件夹 |
 | `history <文档>` / `show-version` / `restore-version` / `milestone <文档> <名字>` | 时光机 |
 | `backup <目录>` / `verify-backup <目录>` / `restore-backup <备份> <目标>` | 备份 / 校验 / 恢复 |
+| `legacy-scan <旧目录>` | 旧 Flowriter 工作空间只读预检（导入清单/三档判定/断链） |
 | `outline <文档>` / `today [日期]` / `stats` / `tasks` | 大纲 / 每日笔记 / 统计 / 待办汇总 |
 | `export <文档>` / `export-all` | 导出单篇 / 全部 HTML |
 | `templates` / `new-from <模板> [标题]` | 模板列表 / 按模板新建 |
