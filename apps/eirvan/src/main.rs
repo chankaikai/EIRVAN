@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use eirvan_domain::ObjectId;
 use eirvan_ui_adapter::theme::{Rgba, Theme as Tokens};
+use eirvan_workspace::command_registry::{full_registry, CommandContext, ImplState};
 use eirvan_workspace::Workspace;
 use slint::{
     Color, ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel,
@@ -125,7 +126,7 @@ struct App {
     nav_jump: bool,
     pending_delete_trashed: Option<ObjectId>,
     palette_mode: bool,
-    palette_idx: Vec<usize>,
+    palette_ids: Vec<String>,
     palette_plugin: Vec<(String, String, String)>,
     prev_text: String,
     tabs: Vec<ObjectId>,
@@ -795,79 +796,127 @@ fn update_selection_label(ui: &MainWindow, app: &mut App) {
 
 #[allow(unused_mut)] // on! 宏统一借 mut，个别回调只读
 
-/// 命令面板条目：(功能名, 执行)。执行走界面回调，与点按钮等价。
-fn palette_commands() -> Vec<(&'static str, fn(&MainWindow))> {
-    vec![
-        ("新建文档", |ui| ui.invoke_new_doc()),
-        ("今日笔记", |ui| ui.invoke_today()),
-        ("保存", |ui| ui.invoke_save()),
-        ("预览切换", |ui| ui.invoke_toggle_preview()),
-        ("关系图谱", |ui| ui.invoke_toggle_graph()),
-        ("待办汇总", |ui| ui.invoke_toggle_tasks()),
-        ("复制文档", |ui| ui.invoke_duplicate_doc()),
-        ("导出 HTML", |ui| ui.invoke_export_html()),
-        ("导出全部", |ui| ui.invoke_export_all()),
-        ("导出收藏", |ui| ui.invoke_export_favorites()),
-        ("导出 TXT", |ui| ui.invoke_export_txt()),
-        ("导出待办", |ui| ui.invoke_export_tasks()),
-        ("收藏列表", |ui| ui.invoke_show_favorites()),
-        ("搜索历史", |ui| ui.invoke_show_search_history()),
-        ("复制路径", |ui| ui.invoke_copy_path()),
-        ("本周汇总", |ui| ui.invoke_show_week()),
-        ("月度汇总", |ui| ui.invoke_show_month()),
-        ("按标题拆分", |ui| ui.invoke_split_current()),
-        ("链接最热榜", |ui| ui.invoke_show_hot()),
-        ("标签统计", |ui| ui.invoke_show_tag_stats()),
-        ("健康检查", |ui| ui.invoke_show_doctor()),
-        ("健康明细", |ui| ui.invoke_show_health_detail()),
-        ("孤立文档", |ui| ui.invoke_show_orphans()),
-        ("清理空文档", |ui| ui.invoke_clean_empty_docs()),
-        ("未解析清单", |ui| ui.invoke_toggle_unresolved()),
-        ("对比上一版", |ui| ui.invoke_diff_previous()),
-        ("随机一篇", |ui| ui.invoke_random_doc()),
-        ("周记", |ui| ui.invoke_new_weekly()),
-        ("插件列表", |ui| ui.invoke_show_plugins()),
-        ("生成示例插件", |ui| ui.invoke_plugin_sample()),
-        ("插件命令", |ui| ui.invoke_show_plugin_commands()),
-        ("插件权限", |ui| ui.invoke_show_plugin_permissions()),
-        ("插件市场", |ui| ui.invoke_show_plugin_catalog()),
-        ("公告", |ui| ui.invoke_show_announcements()),
-        ("生成示例公告", |ui| ui.invoke_announcement_sample()),
-        ("检查更新", |ui| ui.invoke_check_update()),
-        ("关于", |ui| ui.invoke_show_about()),
-        ("代码块清单", |ui| ui.invoke_show_code_blocks()),
-        ("代码统计", |ui| ui.invoke_show_code_stats()),
-        ("便携包清单", |ui| ui.invoke_portable_manifest()),
-        ("设置", |ui| ui.invoke_toggle_settings()),
-        ("代码块执行开关", |ui| {
-            ui.invoke_toggle_code_execution()
-        }),
-        ("帮助", |ui| ui.invoke_show_help()),
-        ("删除到回收站", |ui| ui.invoke_trash_current()),
-    ]
+/// 命令分发：工具栏/命令面板只存命令 ID，统一经注册表守卫后在此执行。
+fn dispatch_command(ui: &MainWindow, id: &str) -> bool {
+    match id {
+        "doc.new" => ui.invoke_new_doc(),
+        "doc.today" => ui.invoke_today(),
+        "doc.save" => ui.invoke_save(),
+        "view.preview" => ui.invoke_toggle_preview(),
+        "view.graph" => ui.invoke_toggle_graph(),
+        "panel.tasks" => ui.invoke_toggle_tasks(),
+        "doc.duplicate" => ui.invoke_duplicate_doc(),
+        "export.html" => ui.invoke_export_html(),
+        "export.all" => ui.invoke_export_all(),
+        "export.favorites" => ui.invoke_export_favorites(),
+        "export.txt" => ui.invoke_export_txt(),
+        "export.tasks" => ui.invoke_export_tasks(),
+        "panel.favorites" => ui.invoke_show_favorites(),
+        "panel.search-history" => ui.invoke_show_search_history(),
+        "doc.copy-path" => ui.invoke_copy_path(),
+        "stats.week" => ui.invoke_show_week(),
+        "stats.month" => ui.invoke_show_month(),
+        "doc.split" => ui.invoke_split_current(),
+        "stats.hot" => ui.invoke_show_hot(),
+        "stats.tags" => ui.invoke_show_tag_stats(),
+        "stats.doctor" => ui.invoke_show_doctor(),
+        "stats.health-detail" => ui.invoke_show_health_detail(),
+        "stats.orphans" => ui.invoke_show_orphans(),
+        "doc.clean-empty" => ui.invoke_clean_empty_docs(),
+        "panel.unresolved" => ui.invoke_toggle_unresolved(),
+        "doc.diff-previous" => ui.invoke_diff_previous(),
+        "doc.random" => ui.invoke_random_doc(),
+        "doc.weekly" => ui.invoke_new_weekly(),
+        "plugin.list" => ui.invoke_show_plugins(),
+        "plugin.sample" => ui.invoke_plugin_sample(),
+        "plugin.commands" => ui.invoke_show_plugin_commands(),
+        "plugin.permissions" => ui.invoke_show_plugin_permissions(),
+        "plugin.catalog" => ui.invoke_show_plugin_catalog(),
+        "app.announcements" => ui.invoke_show_announcements(),
+        "app.announcement-sample" => ui.invoke_announcement_sample(),
+        "app.check-update" => ui.invoke_check_update(),
+        "app.about" => ui.invoke_show_about(),
+        "code.list" => ui.invoke_show_code_blocks(),
+        "code.stats" => ui.invoke_show_code_stats(),
+        "export.portable-manifest" => ui.invoke_portable_manifest(),
+        "app.settings" => ui.invoke_toggle_settings(),
+        "code.toggle-execution" => ui.invoke_toggle_code_execution(),
+        "app.help" => ui.invoke_show_help(),
+        "doc.trash" => ui.invoke_trash_current(),
+        "nav.back" => ui.invoke_nav_back(),
+        "nav.forward" => ui.invoke_nav_forward(),
+        "doc.toggle-favorite" => ui.invoke_toggle_favorite(),
+        "insert.table" => ui.invoke_insert_snippet(0),
+        "insert.codeblock" => ui.invoke_insert_snippet(1),
+        "insert.task" => ui.invoke_insert_snippet(2),
+        "insert.time" => ui.invoke_insert_snippet(3),
+        "edit.format-tables" => ui.invoke_format_tables(),
+        "edit.count-selection" => ui.invoke_count_selection(),
+        "export.portable-zip" => ui.invoke_portable_zip(),
+        "stats.workspace" => ui.invoke_show_stats(),
+        "code.run" => ui.invoke_run_code(),
+        "view.palette" => ui.invoke_toggle_palette(),
+        "view.theme" => ui.invoke_toggle_theme(),
+        "view.font-smaller" => ui.invoke_font_delta(-1),
+        "view.font-larger" => ui.invoke_font_delta(1),
+        "view.bottom-panel" => ui.invoke_toggle_bottom(),
+        "view.density" => ui.invoke_cycle_density(),
+        "view.focus" => ui.set_focus_mode(!ui.get_focus_mode()),
+        "view.sidebar" => ui.set_show_left(!ui.get_show_left()),
+        "panel.notes" => ui.invoke_show_legacy_notes(),
+        "fmt.strong" => ui.invoke_format_selection(0),
+        "fmt.em" => ui.invoke_format_selection(1),
+        "fmt.wikilink" => ui.invoke_format_selection(2),
+        "fmt.h1" => ui.invoke_heading_level(1),
+        "fmt.h2" => ui.invoke_heading_level(2),
+        "fmt.h3" => ui.invoke_heading_level(3),
+        _ => return false,
+    }
+    true
+}
+
+/// 注册表守卫后执行命令；未迁移/守卫拒绝时返回原因，不冒充可用。
+fn run_registered_command(ui: &MainWindow, app: &App, id: &str) -> Result<(), String> {
+    let reg = full_registry();
+    reg.check(
+        id,
+        CommandContext {
+            code_execution_enabled: app.ws.code_execution_enabled(),
+        },
+    )?;
+    if dispatch_command(ui, id) {
+        Ok(())
+    } else {
+        Err(format!("命令已登记但无分发实现：{id}"))
+    }
 }
 
 fn refresh_palette(ui: &MainWindow, app: &mut App, query: &str) {
-    let cmds = palette_commands();
-    // 内置命令在前，插件命令（已启用插件声明）在后，索引连续编号
+    let reg = full_registry();
     app.palette_plugin = app.ws.plugin_commands();
-    let label = |app: &App, i: usize| -> String {
-        if i < cmds.len() {
-            cmds[i].0.to_string()
-        } else {
-            let (cmd, _id, name) = &app.palette_plugin[i - cmds.len()];
-            format!("插件命令 {cmd}（{name}）")
+    let mut ids: Vec<String> = Vec::new();
+    let mut rows: Vec<slint::SharedString> = Vec::new();
+    for def in reg.search(query) {
+        ids.push(def.id.to_string());
+        rows.push(
+            if def.state == ImplState::NotMigrated {
+                format!("未迁移：{}（{}）", def.title, def.id)
+            } else if def.shortcut.is_empty() {
+                def.title.to_string()
+            } else {
+                format!("{}  {}", def.title, def.shortcut)
+            }
+            .into(),
+        );
+    }
+    for (i, (cmd, _id, name)) in app.palette_plugin.iter().enumerate() {
+        let label = format!("插件命令 {cmd}（{name}）");
+        if query.is_empty() || label.contains(query) {
+            ids.push(format!("plugin:{i}"));
+            rows.push(label.into());
         }
-    };
-    let total = cmds.len() + app.palette_plugin.len();
-    app.palette_idx = (0..total)
-        .filter(|&i| query.is_empty() || label(app, i).contains(query))
-        .collect();
-    let rows: Vec<slint::SharedString> = app
-        .palette_idx
-        .iter()
-        .map(|&i| label(app, i).into())
-        .collect();
+    }
+    app.palette_ids = ids;
     ui.set_palette_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
 }
 
@@ -926,7 +975,7 @@ fn main() -> Result<(), slint::PlatformError> {
         nav_jump: false,
         pending_delete_trashed: None,
         palette_mode: false,
-        palette_idx: Vec::new(),
+        palette_ids: Vec::new(),
         palette_plugin: Vec::new(),
         prev_text: String::new(),
         tabs: Vec::new(),
@@ -2217,7 +2266,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_show_help, |ui, app| {
-        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行，插件命令在 WASM 沙箱真执行）\n- Ctrl+Tab 切到最近打开的上一篇文档（再按切回来）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 粘贴图片：Ctrl+V 粘贴图片自动存入 Assets 并插入文末（文字粘贴不受影响）\n- 拖拽导入：把 .md/图片等文件拖进窗口，文档建档、其余进 Assets\n- 表格对齐：顶栏「表格对齐」把本文 Markdown 表格列宽对齐\n- 列表续行：列表/引用行尾回车自动续下一项（数字递增、待办续空框）\n- Ctrl+1/2/3 当前行设为一/二/三级标题，再按一次取消\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏双层（手册4.3.4/7.10）：第一层点分类（编辑/导出/统计/系统/视图），第二层只显示该类操作；左栏/右栏按钮可隐藏侧栏；左侧栏「更多工具」展开低频输入框；打开的文档在顶栏下成标签栏，点标签切换、× 关闭；视图分类「底部面板」看输出汇总，状态栏只显示当前上下文；侧栏边缘可拖拽调宽，尺寸自动记忆；标签右键可固定（★靠前、不能误关）/关闭其他/关闭右侧，未保存标签带 ●；视图分类「密度」切舒适/平衡/紧凑；工具栏「更多」是溢出菜单（全部命令可搜索）；Ctrl+Shift+T 恢复最近关闭的标签\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 代码块执行：默认关闭（安全止血，宿主子进程无隔离）；确认只运行自己信任的代码后，在「设置」里开启「代码块执行」，顶栏「运行代码块」才运行本文 Python/JS 块；检查更新只认验签通过的清单，未签名不提示\n- 旧 Flowriter 预检：左侧栏「更多工具」里粘贴旧工作空间目录回车，只读扫描生成导入清单与预检报告（无损/需转换/暂不支持但保全三档、断链、暂不支持清单），不修改源目录；确认无误后在「旧 Flowriter 导入」框粘贴同一目录回车导入：无损项进 Documents（保留 Bundle 结构），需转换/暂不支持项原样归档登记，同名冲突先备份，重复导入幂等，需转换项随后转换落位：.inkwell 便条/参考资料（含 FWENC1 加密旁档，密钥 sidecar.key）转入可查看的便条/参考（「更多工具」查看旧便条与参考资料），history 快照映射到时光机可列出/恢复，设置逐键映射（无落点登记保全），转换失败显式报告且原归档保留；导入报告在预览面板与 .eirvan/legacy-import-reports；撤销导入在「更多工具」撤销框回车（留空撤销最近一次，含转换回滚）\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
+        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行，插件命令在 WASM 沙箱真执行）\n- Ctrl+Tab 切到最近打开的上一篇文档（再按切回来）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 粘贴图片：Ctrl+V 粘贴图片自动存入 Assets 并插入文末（文字粘贴不受影响）\n- 拖拽导入：把 .md/图片等文件拖进窗口，文档建档、其余进 Assets\n- 表格对齐：顶栏「表格对齐」把本文 Markdown 表格列宽对齐\n- 列表续行：列表/引用行尾回车自动续下一项（数字递增、待办续空框）\n- Ctrl+1/2/3 当前行设为一/二/三级标题，再按一次取消\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏双层（手册4.3.4/7.10）：第一层点分类（编辑/导出/统计/系统/视图），第二层只显示该类操作；左栏/右栏按钮可隐藏侧栏；左侧栏「更多工具」展开低频输入框；打开的文档在顶栏下成标签栏，点标签切换、× 关闭；视图分类「底部面板」看输出汇总，状态栏只显示当前上下文；侧栏边缘可拖拽调宽，尺寸自动记忆；标签右键可固定（★靠前、不能误关）/关闭其他/关闭右侧，未保存标签带 ●；视图分类「密度」切舒适/平衡/紧凑；工具栏「更多」是溢出菜单（全部命令可搜索）；Ctrl+Shift+T 恢复最近关闭的标签\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 代码块执行：默认关闭（安全止血，宿主子进程无隔离）；确认只运行自己信任的代码后，在「设置」里开启「代码块执行」，顶栏「运行代码块」才运行本文 Python/JS 块；检查更新只认验签通过的清单，未签名不提示\n- 旧 Flowriter 预检：左侧栏「更多工具」里粘贴旧工作空间目录回车，只读扫描生成导入清单与预检报告（无损/需转换/暂不支持但保全三档、断链、暂不支持清单），不修改源目录；确认无误后在「旧 Flowriter 导入」框粘贴同一目录回车导入：无损项进 Documents（保留 Bundle 结构），需转换/暂不支持项原样归档登记，同名冲突先备份，重复导入幂等，需转换项随后转换落位：.inkwell 便条/参考资料（含 FWENC1 加密旁档，密钥 sidecar.key）转入可查看的便条/参考（「更多工具」查看旧便条与参考资料），history 快照映射到时光机可列出/恢复，设置逐键映射（无落点登记保全），转换失败显式报告且原归档保留；导入报告在预览面板与 .eirvan/legacy-import-reports；撤销导入在「更多工具」撤销框回车（留空撤销最近一次，含转换回滚）\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n命令注册表：工具栏与命令面板统一按命令 ID 分发，面板可按名称/拼音/关键词搜索；Flowriter 未迁移命令在面板中标「未迁移」，点击会明确提示；代码执行等守卫命令在注册表层拒绝。详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
         match slint::StyledText::from_markdown(help) {
             Ok(st) => ui.set_preview_text(st),
             Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(help)),
@@ -3510,71 +3559,76 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         ui.set_status("没有可恢复的关闭标签".into());
     });
+    on!(on_run_command_id, |ui, app, id| {
+        if let Err(e) = run_registered_command(&ui, &app, id.as_str()) {
+            ui.set_status(e.into());
+        }
+    });
     on!(on_run_command, |ui, app, idx| {
-        let Some(&ci) = app.palette_idx.get(idx as usize) else {
+        let Some(entry) = app.palette_ids.get(idx as usize).cloned() else {
             return;
         };
         app.palette_mode = false;
         ui.set_palette_mode(false);
-        let cmds = palette_commands();
-        if let Some((_, run)) = cmds.get(ci) {
-            run(&ui);
-        } else if let Some((cmd, plugin_id, name)) =
-            app.palette_plugin.get(ci - cmds.len()).cloned()
-        {
-            match app.ws.plugin_wasm_path(&plugin_id) {
-                Some(path) => {
-                    let perms: Vec<String> = app
-                        .ws
-                        .list_plugins()
-                        .iter()
-                        .find(|p| p.id == plugin_id)
-                        .map(|p| p.permissions.clone())
-                        .unwrap_or_default();
-                    let can_read = perms.iter().any(|x| x == "documents.read");
-                    let can_write =
-                        perms.iter().any(|x| x == "documents.write") && app.current_id.is_some();
-                    let doc_text = ui.get_document().to_string();
-                    match eirvan_plugin_runtime::run_plugin_command(
-                        &path,
-                        &cmd,
-                        if can_read && app.current_id.is_some() {
-                            Some(&doc_text)
-                        } else {
-                            None
-                        },
-                        can_write,
-                    ) {
-                        Ok(r) => {
-                            if !r.appended.is_empty() {
-                                let cur = ui.get_document().to_string();
-                                let sep = if cur.ends_with('\n') || cur.is_empty() {
-                                    ""
-                                } else {
-                                    "\n"
-                                };
-                                let new_text = format!("{cur}{sep}{}", r.appended);
-                                app.prev_text = new_text.clone();
-                                ui.set_document(new_text.into());
-                                app.dirty = true;
-                            }
-                            let log = if r.logs.is_empty() {
-                                String::new()
+        if let Some(plugin_idx) = entry.strip_prefix("plugin:") {
+            let Ok(pi) = plugin_idx.parse::<usize>() else { return };
+            if let Some((cmd, plugin_id, name)) = app.palette_plugin.get(pi).cloned() {
+                match app.ws.plugin_wasm_path(&plugin_id) {
+                    Some(path) => {
+                        let perms: Vec<String> = app
+                            .ws
+                            .list_plugins()
+                            .iter()
+                            .find(|p| p.id == plugin_id)
+                            .map(|p| p.permissions.clone())
+                            .unwrap_or_default();
+                        let can_read = perms.iter().any(|x| x == "documents.read");
+                        let can_write =
+                            perms.iter().any(|x| x == "documents.write") && app.current_id.is_some();
+                        let doc_text = ui.get_document().to_string();
+                        match eirvan_plugin_runtime::run_plugin_command(
+                            &path,
+                            &cmd,
+                            if can_read && app.current_id.is_some() {
+                                Some(&doc_text)
                             } else {
-                                format!("：{}", r.logs.join(" / "))
-                            };
-                            ui.set_status(
-                                format!("插件命令 {cmd}（{name}）执行完成，返回 {}{log}", r.code)
-                                    .into(),
-                            );
+                                None
+                            },
+                            can_write,
+                        ) {
+                            Ok(r) => {
+                                if !r.appended.is_empty() {
+                                    let cur = ui.get_document().to_string();
+                                    let sep = if cur.ends_with('\n') || cur.is_empty() {
+                                        ""
+                                    } else {
+                                        "\n"
+                                    };
+                                    let new_text = format!("{cur}{sep}{}", r.appended);
+                                    app.prev_text = new_text.clone();
+                                    ui.set_document(new_text.into());
+                                    app.dirty = true;
+                                }
+                                let log = if r.logs.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("：{}", r.logs.join(" / "))
+                                };
+                                ui.set_status(
+                                    format!("插件命令 {cmd}（{name}）执行完成，返回 {}{log}", r.code)
+                                        .into(),
+                                );
+                            }
+                            Err(e) => ui.set_status(format!("插件命令 {cmd} 失败：{e}").into()),
                         }
-                        Err(e) => ui.set_status(format!("插件命令 {cmd} 失败：{e}").into()),
                     }
+                    None => ui.set_status(
+                        format!("插件 {name} 没有 plugin.wasm/plugin.wat，无法执行 {cmd}").into(),
+                    ),
                 }
-                None => ui.set_status(
-                    format!("插件 {name} 没有 plugin.wasm/plugin.wat，无法执行 {cmd}").into(),
-                ),
             }
+        } else if let Err(e) = run_registered_command(&ui, &app, &entry) {
+            ui.set_status(e.into());
         }
     });
 

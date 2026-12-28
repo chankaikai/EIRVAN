@@ -200,6 +200,7 @@ export component MainWindow inherits Window {
     callback run-code;
     callback palette-filter(string);
     callback run-command(int);
+    callback run-command-id(string);
     callback random-doc;
     callback export-tag(string);
     callback set-goal(string);
@@ -299,14 +300,14 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
             if e.modifiers.control && e.text == "o" { root.focus-mode = false; search-input.focus(); return accept; }
             if e.modifiers.control && e.text == "[" { root.nav-back(); return accept; }
             if e.modifiers.control && e.text == "]" { root.nav-forward(); return accept; }
-            if e.modifiers.control && (e.text == "=" || e.text == "+") { root.font-delta(1); return accept; }
-            if e.modifiers.control && e.text == "-" { root.font-delta(-1); return accept; }
+            if e.modifiers.control && (e.text == "=" || e.text == "+") { root.run-command-id("view.font-larger"); return accept; }
+            if e.modifiers.control && e.text == "-" { root.run-command-id("view.font-smaller"); return accept; }
             if e.modifiers.control && e.text == "0" { root.font-delta(0); return accept; }
             if e.modifiers.control && e.text == "." { root.find-step(1); return accept; }
             if e.modifiers.control && e.text == "/" { root.find-step(-1); return accept; }
             if e.modifiers.control && e.text == ";" { root.focus-mode = false; goto-input.focus(); return accept; }
-            if e.modifiers.control && e.text == "m" { root.insert-snippet(3); return accept; }
-            if e.modifiers.control && e.text == "u" { root.insert-snippet(2); return accept; }
+            if e.modifiers.control && e.text == "m" { root.run-command-id("insert.time"); return accept; }
+            if e.modifiers.control && e.text == "u" { root.run-command-id("insert.task"); return accept; }
             if e.modifiers.control && e.text == "h" { root.toggle-favorite(); return accept; }
             if e.modifiers.control && e.text == "r" { root.random-doc(); return accept; }
             if e.modifiers.control && e.text == "w" { root.toggle-tasks(); return accept; }
@@ -336,15 +337,15 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
                     HorizontalLayout {
                         spacing: Theme.space;
                         alignment: start;
-                        Btn { text: "← 后退"; icon: @image-url("icons/back.svg"); clicked => { root.nav-back(); } }
-                        Btn { text: "前进 →"; icon: @image-url("icons/fwd.svg"); clicked => { root.nav-forward(); } }
-                        Btn { text: "新建 Ctrl+N"; icon: @image-url("icons/new.svg"); clicked => { root.new-doc(); } }
-                        Btn { text: "今日笔记"; icon: @image-url("icons/today.svg"); clicked => { root.today(); } }
-                        Btn { text: "保存 Ctrl+S"; icon: @image-url("icons/save.svg"); clicked => { root.save(); } }
-                        Btn { text: root.preview-mode ? "返回编辑" : "预览"; clicked => { root.toggle-preview(); } }
-                        Btn { text: root.graph-mode ? "返回编辑" : "关系图谱"; clicked => { root.toggle-graph(); } }
-                        Btn { text: root.tasks-mode ? "返回编辑" : "待办汇总"; clicked => { root.toggle-tasks(); } }
-                        Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
+                        Btn { text: "← 后退"; icon: @image-url("icons/back.svg"); clicked => { root.run-command-id("nav.back"); } }
+                        Btn { text: "前进 →"; icon: @image-url("icons/fwd.svg"); clicked => { root.run-command-id("nav.forward"); } }
+                        Btn { text: "新建 Ctrl+N"; icon: @image-url("icons/new.svg"); clicked => { root.run-command-id("doc.new"); } }
+                        Btn { text: "今日笔记"; icon: @image-url("icons/today.svg"); clicked => { root.run-command-id("doc.today"); } }
+                        Btn { text: "保存 Ctrl+S"; icon: @image-url("icons/save.svg"); clicked => { root.run-command-id("doc.save"); } }
+                        Btn { text: root.preview-mode ? "返回编辑" : "预览"; clicked => { root.run-command-id("view.preview"); } }
+                        Btn { text: root.graph-mode ? "返回编辑" : "关系图谱"; clicked => { root.run-command-id("view.graph"); } }
+                        Btn { text: root.tasks-mode ? "返回编辑" : "待办汇总"; clicked => { root.run-command-id("panel.tasks"); } }
+                        Btn { text: root.favorite-label; clicked => { root.run-command-id("doc.toggle-favorite"); } }
                         Rectangle { width: 1px; height: 20px; background: Theme.border; }
                         Btn { text: "编辑"; on: root.toolbar-cat == 0; clicked => { root.toolbar-cat = 0; } }
                         Btn { text: "导出"; on: root.toolbar-cat == 1; clicked => { root.toolbar-cat = 1; } }
@@ -363,60 +364,60 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
                     HorizontalLayout {
                         spacing: Theme.space;
                         alignment: start;
-                        if root.toolbar-cat == 0 : Btn { text: "插入表格"; icon: @image-url("icons/table.svg"); clicked => { root.insert-snippet(0); } }
-                        if root.toolbar-cat == 0 : Btn { text: "插入代码块"; icon: @image-url("icons/code.svg"); clicked => { root.insert-snippet(1); } }
-                        if root.toolbar-cat == 0 : Btn { text: "插入待办"; icon: @image-url("icons/task.svg"); clicked => { root.insert-snippet(2); } }
-                        if root.toolbar-cat == 0 : Btn { text: "插入时间"; icon: @image-url("icons/clock.svg"); clicked => { root.insert-snippet(3); } }
-                        if root.toolbar-cat == 0 : Btn { text: "表格对齐"; icon: @image-url("icons/table.svg"); clicked => { root.format-tables(); } }
-                        if root.toolbar-cat == 0 : Btn { text: "复制文档"; icon: @image-url("icons/copy.svg"); clicked => { root.duplicate-doc(); } }
-                        if root.toolbar-cat == 0 : Btn { text: "按标题拆分"; icon: @image-url("icons/split.svg"); clicked => { root.split-current(); } }
-                        if root.toolbar-cat == 0 : Btn { text: "对比上一版"; icon: @image-url("icons/diff.svg"); clicked => { root.diff-previous(); } }
-                        if root.toolbar-cat == 0 : Btn { text: "随机一篇"; icon: @image-url("icons/dice.svg"); clicked => { root.random-doc(); } }
-                        if root.toolbar-cat == 0 : Btn { text: "选区字数"; clicked => { root.count-selection(); } }
-                        Btn { text: "周记"; clicked => { root.new-weekly(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "导出 HTML"; icon: @image-url("icons/export.svg"); clicked => { root.export-html(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "导出全部"; icon: @image-url("icons/export.svg"); clicked => { root.export-all(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "导出收藏"; clicked => { root.export-favorites(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "导出 TXT"; clicked => { root.export-txt(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "导出待办"; clicked => { root.export-tasks(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "收藏列表"; clicked => { root.show-favorites(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "搜索历史"; clicked => { root.show-search-history(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "复制路径"; clicked => { root.copy-path(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "便携包清单"; clicked => { root.portable-manifest(); } }
-                        if root.toolbar-cat == 1 : Btn { text: "便携包打包"; clicked => { root.portable-zip(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "本周汇总"; icon: @image-url("icons/chart.svg"); clicked => { root.show-week(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "全空间统计"; clicked => { root.show-stats(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "月度汇总"; clicked => { root.show-month(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "链接最热榜"; clicked => { root.show-hot(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "标签统计"; clicked => { root.show-tag-stats(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "健康检查"; icon: @image-url("icons/chart.svg"); clicked => { root.show-doctor(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "健康明细"; clicked => { root.show-health-detail(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "孤立文档"; clicked => { root.show-orphans(); } }
-                        if root.toolbar-cat == 2 : Btn { text: "清理空文档"; clicked => { root.clean-empty-docs(); } }
-                        if root.toolbar-cat == 2 : Btn { text: root.unresolved-mode ? "返回编辑" : "未解析清单"; clicked => { root.toggle-unresolved(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "插件列表"; icon: @image-url("icons/plugin.svg"); clicked => { root.show-plugins(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "生成示例插件"; clicked => { root.plugin-sample(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "插件命令"; clicked => { root.show-plugin-commands(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "插件权限"; clicked => { root.show-plugin-permissions(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "插件市场"; clicked => { root.show-plugin-catalog(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "公告"; icon: @image-url("icons/bell.svg"); clicked => { root.show-announcements(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "生成示例公告"; clicked => { root.announcement-sample(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "检查更新"; icon: @image-url("icons/export.svg"); clicked => { root.check-update(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "关于"; icon: @image-url("icons/help.svg"); clicked => { root.show-about(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "代码块清单"; clicked => { root.show-code-blocks(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "代码统计"; clicked => { root.show-code-stats(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "运行代码块"; clicked => { root.run-code(); } }
-                        if root.toolbar-cat == 3 : Btn { text: "命令面板"; clicked => { root.toggle-palette(); } }
-                        if root.toolbar-cat == 4 : Btn { text: root.focus-mode ? "退出专注" : "专注模式"; clicked => { root.focus-mode = !root.focus-mode; } }
-                        if root.toolbar-cat == 4 : Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
-                        if root.toolbar-cat == 4 : Btn { text: "A-"; clicked => { root.font-delta(-1); } }
-                        if root.toolbar-cat == 4 : Btn { text: "A+"; clicked => { root.font-delta(1); } }
-                        if root.toolbar-cat == 4 : Btn { text: root.settings-mode ? "返回编辑" : "设置"; clicked => { root.toggle-settings(); } }
-                        if root.toolbar-cat == 4 : Btn { text: "帮助"; icon: @image-url("icons/help.svg"); clicked => { root.show-help(); } }
-                        if root.toolbar-cat == 4 : Btn { text: "底部面板"; on: root.show-bottom; clicked => { root.toggle-bottom(); } }
-                        if root.toolbar-cat == 4 : Btn { text: "密度：" + root.density-label; clicked => { root.cycle-density(); } }
-                        if root.toolbar-cat == 4 : Btn { text: "删除到回收站"; icon: @image-url("icons/trash.svg"); clicked => { root.trash-current(); } }
-                        Btn { text: "更多"; icon: @image-url("icons/more.svg"); clicked => { root.toggle-palette(); } }
+                        if root.toolbar-cat == 0 : Btn { text: "插入表格"; icon: @image-url("icons/table.svg"); clicked => { root.run-command-id("insert.table"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "插入代码块"; icon: @image-url("icons/code.svg"); clicked => { root.run-command-id("insert.codeblock"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "插入待办"; icon: @image-url("icons/task.svg"); clicked => { root.run-command-id("insert.task"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "插入时间"; icon: @image-url("icons/clock.svg"); clicked => { root.run-command-id("insert.time"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "表格对齐"; icon: @image-url("icons/table.svg"); clicked => { root.run-command-id("edit.format-tables"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "复制文档"; icon: @image-url("icons/copy.svg"); clicked => { root.run-command-id("doc.duplicate"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "按标题拆分"; icon: @image-url("icons/split.svg"); clicked => { root.run-command-id("doc.split"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "对比上一版"; icon: @image-url("icons/diff.svg"); clicked => { root.run-command-id("doc.diff-previous"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "随机一篇"; icon: @image-url("icons/dice.svg"); clicked => { root.run-command-id("doc.random"); } }
+                        if root.toolbar-cat == 0 : Btn { text: "选区字数"; clicked => { root.run-command-id("edit.count-selection"); } }
+                        Btn { text: "周记"; clicked => { root.run-command-id("doc.weekly"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "导出 HTML"; icon: @image-url("icons/export.svg"); clicked => { root.run-command-id("export.html"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "导出全部"; icon: @image-url("icons/export.svg"); clicked => { root.run-command-id("export.all"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "导出收藏"; clicked => { root.run-command-id("export.favorites"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "导出 TXT"; clicked => { root.run-command-id("export.txt"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "导出待办"; clicked => { root.run-command-id("export.tasks"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "收藏列表"; clicked => { root.run-command-id("panel.favorites"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "搜索历史"; clicked => { root.run-command-id("panel.search-history"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "复制路径"; clicked => { root.run-command-id("doc.copy-path"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "便携包清单"; clicked => { root.run-command-id("export.portable-manifest"); } }
+                        if root.toolbar-cat == 1 : Btn { text: "便携包打包"; clicked => { root.run-command-id("export.portable-zip"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "本周汇总"; icon: @image-url("icons/chart.svg"); clicked => { root.run-command-id("stats.week"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "全空间统计"; clicked => { root.run-command-id("stats.workspace"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "月度汇总"; clicked => { root.run-command-id("stats.month"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "链接最热榜"; clicked => { root.run-command-id("stats.hot"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "标签统计"; clicked => { root.run-command-id("stats.tags"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "健康检查"; icon: @image-url("icons/chart.svg"); clicked => { root.run-command-id("stats.doctor"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "健康明细"; clicked => { root.run-command-id("stats.health-detail"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "孤立文档"; clicked => { root.run-command-id("stats.orphans"); } }
+                        if root.toolbar-cat == 2 : Btn { text: "清理空文档"; clicked => { root.run-command-id("doc.clean-empty"); } }
+                        if root.toolbar-cat == 2 : Btn { text: root.unresolved-mode ? "返回编辑" : "未解析清单"; clicked => { root.run-command-id("panel.unresolved"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "插件列表"; icon: @image-url("icons/plugin.svg"); clicked => { root.run-command-id("plugin.list"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "生成示例插件"; clicked => { root.run-command-id("plugin.sample"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "插件命令"; clicked => { root.run-command-id("plugin.commands"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "插件权限"; clicked => { root.run-command-id("plugin.permissions"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "插件市场"; clicked => { root.run-command-id("plugin.catalog"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "公告"; icon: @image-url("icons/bell.svg"); clicked => { root.run-command-id("app.announcements"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "生成示例公告"; clicked => { root.run-command-id("app.announcement-sample"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "检查更新"; icon: @image-url("icons/export.svg"); clicked => { root.run-command-id("app.check-update"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "关于"; icon: @image-url("icons/help.svg"); clicked => { root.run-command-id("app.about"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "代码块清单"; clicked => { root.run-command-id("code.list"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "代码统计"; clicked => { root.run-command-id("code.stats"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "运行代码块"; clicked => { root.run-command-id("code.run"); } }
+                        if root.toolbar-cat == 3 : Btn { text: "命令面板"; clicked => { root.run-command-id("view.palette"); } }
+                        if root.toolbar-cat == 4 : Btn { text: root.focus-mode ? "退出专注" : "专注模式"; clicked => { root.run-command-id("view.focus"); } }
+                        if root.toolbar-cat == 4 : Btn { text: root.theme-label; clicked => { root.run-command-id("view.theme"); } }
+                        if root.toolbar-cat == 4 : Btn { text: "A-"; clicked => { root.run-command-id("view.font-smaller"); } }
+                        if root.toolbar-cat == 4 : Btn { text: "A+"; clicked => { root.run-command-id("view.font-larger"); } }
+                        if root.toolbar-cat == 4 : Btn { text: root.settings-mode ? "返回编辑" : "设置"; clicked => { root.run-command-id("app.settings"); } }
+                        if root.toolbar-cat == 4 : Btn { text: "帮助"; icon: @image-url("icons/help.svg"); clicked => { root.run-command-id("app.help"); } }
+                        if root.toolbar-cat == 4 : Btn { text: "底部面板"; on: root.show-bottom; clicked => { root.run-command-id("view.bottom-panel"); } }
+                        if root.toolbar-cat == 4 : Btn { text: "密度：" + root.density-label; clicked => { root.run-command-id("view.density"); } }
+                        if root.toolbar-cat == 4 : Btn { text: "删除到回收站"; icon: @image-url("icons/trash.svg"); clicked => { root.run-command-id("doc.trash"); } }
+                        Btn { text: "更多"; icon: @image-url("icons/more.svg"); clicked => { root.run-command-id("view.palette"); } }
                     }
                 }
             }
@@ -912,13 +913,13 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
                         HorizontalLayout {
                             spacing: 8px;
                             Text { text: "主题"; color: Theme.text-primary; vertical-alignment: center; }
-                            Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
+                            Btn { text: root.theme-label; clicked => { root.run-command-id("view.theme"); } }
                         }
                         HorizontalLayout {
                             spacing: 8px;
                             Text { text: "编辑器字号"; color: Theme.text-primary; vertical-alignment: center; }
-                            Btn { text: "A-"; clicked => { root.font-delta(-1); } }
-                            Btn { text: "A+"; clicked => { root.font-delta(1); } }
+                            Btn { text: "A-"; clicked => { root.run-command-id("view.font-smaller"); } }
+                            Btn { text: "A+"; clicked => { root.run-command-id("view.font-larger"); } }
                         }
                         HorizontalLayout {
                             spacing: 8px;

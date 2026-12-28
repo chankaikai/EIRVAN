@@ -16,6 +16,7 @@ use eirvan_domain::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod command_registry;
 pub mod legacy_convert;
 pub mod legacy_import;
 pub use legacy_convert::{ConvertedNote, ConvertedRef};
