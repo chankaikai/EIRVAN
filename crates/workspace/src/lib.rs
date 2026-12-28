@@ -150,14 +150,19 @@ pub fn sanitize_title(title: &str) -> Result<String> {
         .collect();
     stem = stem.trim().trim_end_matches(['.', ' ']).to_owned();
     if stem.chars().count() > 100 {
-        stem = stem.chars().take(100).collect::<String>().trim_end().to_owned();
+        stem = stem
+            .chars()
+            .take(100)
+            .collect::<String>()
+            .trim_end()
+            .to_owned();
     }
     if stem.is_empty() || stem.chars().all(|c| c == '-' || c == '.') {
         return Err(WorkspaceError::InvalidTitle(title.to_owned()));
     }
     const RESERVED: &[&str] = &[
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
-        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
     if RESERVED.contains(&stem.to_ascii_uppercase().as_str()) {
         stem.push('_');
@@ -483,7 +488,6 @@ impl Workspace {
         docs
     }
 
-
     /// 单篇文档指纹：修改时间 + 大小 + 文件 mtime 纳秒。
     fn doc_fingerprint(&self, doc: &ObjectRecord) -> String {
         let (size, mtime_ns) = std::fs::metadata(self.abs(&doc.relative_path))
@@ -545,7 +549,11 @@ impl Workspace {
                         })
                         .unwrap_or_default();
                     for token in &tokens {
-                        index.postings.entry(token.clone()).or_default().insert(doc.object_id);
+                        index
+                            .postings
+                            .entry(token.clone())
+                            .or_default()
+                            .insert(doc.object_id);
                     }
                     index.doc_tokens.insert(doc.object_id, tokens);
                 }
@@ -616,19 +624,18 @@ impl Workspace {
         self.ensure_index();
         self.index_refresh_stale();
         let query_tokens = tokenize(&q);
-        let mut candidate_ids: std::collections::HashSet<ObjectId> =
-            if query_tokens.is_empty() {
-                // 纯标点查询没有词可查，退回全量扫描保证正确
-                self.list_documents().iter().map(|d| d.object_id).collect()
-            } else {
-                let mut index = self.search_index.borrow_mut();
-                let index = index.as_mut().expect("ensure_index 已构建");
-                if index.dirty {
-                    index.dirty = false;
-                    self.persist_index(index);
-                }
-                index.candidates(&query_tokens).into_iter().collect()
-            };
+        let mut candidate_ids: std::collections::HashSet<ObjectId> = if query_tokens.is_empty() {
+            // 纯标点查询没有词可查，退回全量扫描保证正确
+            self.list_documents().iter().map(|d| d.object_id).collect()
+        } else {
+            let mut index = self.search_index.borrow_mut();
+            let index = index.as_mut().expect("ensure_index 已构建");
+            if index.dirty {
+                index.dirty = false;
+                self.persist_index(index);
+            }
+            index.candidates(&query_tokens).into_iter().collect()
+        };
         // 标题命中不走正文索引，标题量小直接扫
         for doc in self.list_documents() {
             if doc.display_name.to_lowercase().contains(&q) {
@@ -733,7 +740,9 @@ impl Workspace {
             if known.contains(&rel) {
                 continue;
             }
-            let Ok(data) = std::fs::read(&abs) else { continue };
+            let Ok(data) = std::fs::read(&abs) else {
+                continue;
+            };
             let ext = abs
                 .extension()
                 .map(|e| e.to_string_lossy().into_owned())
@@ -797,7 +806,6 @@ fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-
 /// 资源导入结果。`deduplicated` 为 true 表示内容已存在、复用了已有资源
 /// （手册 5.7.4 默认策略），没有再复制一份文件。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -825,10 +833,22 @@ fn classify_asset(ext: &str) -> (ObjectType, &'static str, &'static str) {
         "mov" => (ObjectType::AssetVideo, "Assets/Video", "video/quicktime"),
         "mkv" => (ObjectType::AssetVideo, "Assets/Video", "video/x-matroska"),
         "webm" => (ObjectType::AssetVideo, "Assets/Video", "video/webm"),
-        "musicxml" | "mxl" => (ObjectType::MusicScore, "Assets/Scores", "application/vnd.recordare.musicxml+xml"),
+        "musicxml" | "mxl" => (
+            ObjectType::MusicScore,
+            "Assets/Scores",
+            "application/vnd.recordare.musicxml+xml",
+        ),
         "mid" | "midi" => (ObjectType::MusicScore, "Assets/Scores", "audio/midi"),
-        "pdf" => (ObjectType::AssetAttachment, "Assets/Attachments", "application/pdf"),
-        _ => (ObjectType::AssetAttachment, "Assets/Attachments", "application/octet-stream"),
+        "pdf" => (
+            ObjectType::AssetAttachment,
+            "Assets/Attachments",
+            "application/pdf",
+        ),
+        _ => (
+            ObjectType::AssetAttachment,
+            "Assets/Attachments",
+            "application/octet-stream",
+        ),
     }
 }
 
@@ -969,7 +989,6 @@ impl Workspace {
     }
 }
 
-
 /// 解析正文标签（手册 38.15/38.16）：`#工作`、`#工作/项目/EIRVAN` 层级标签，
 /// 以及 YAML frontmatter 里的 `tags:`。标题行（`# 标题`）、网址片段
 /// （`http://x#frag`）、代码块/行内代码里的 `#include` 都不算标签。
@@ -983,9 +1002,13 @@ pub fn parse_tags(content: &str) -> Vec<String> {
     };
     let mut lines = content.lines().peekable();
     // frontmatter
-    if content.starts_with("---
-") || content.starts_with("---
-") {
+    if content.starts_with(
+        "---
+",
+    ) || content.starts_with(
+        "---
+",
+    ) {
         lines.next();
         let mut in_tags_list = false;
         for line in lines.by_ref() {
@@ -1038,7 +1061,9 @@ pub fn parse_tags(content: &str) -> Vec<String> {
                     continue;
                 }
                 let prev_ok = idx == 0
-                    || !(chars[idx - 1].is_alphanumeric() || chars[idx - 1] == '/' || chars[idx - 1] == '#');
+                    || !(chars[idx - 1].is_alphanumeric()
+                        || chars[idx - 1] == '/'
+                        || chars[idx - 1] == '#');
                 let next_ok = chars
                     .get(idx + 1)
                     .is_some_and(|c| c.is_alphanumeric() || *c == '_');
@@ -1048,8 +1073,7 @@ pub fn parse_tags(content: &str) -> Vec<String> {
                 }
                 let mut end = idx + 1;
                 while end < chars.len()
-                    && (chars[end].is_alphanumeric()
-                        || matches!(chars[end], '_' | '-' | '/'))
+                    && (chars[end].is_alphanumeric() || matches!(chars[end], '_' | '-' | '/'))
                 {
                     end += 1;
                 }
@@ -1115,11 +1139,7 @@ impl Workspace {
         if old.is_empty() || new.is_empty() || old == new {
             return Ok(0);
         }
-        let ids: Vec<ObjectId> = self
-            .list_documents()
-            .iter()
-            .map(|d| d.object_id)
-            .collect();
+        let ids: Vec<ObjectId> = self.list_documents().iter().map(|d| d.object_id).collect();
         let mut changed = 0;
         for id in ids {
             let content = self.read_document(id)?;
@@ -1175,10 +1195,7 @@ fn rewrite_tag(content: &str, old: &str, new: &str) -> String {
                         .last()
                         .is_some_and(|c| c.is_alphanumeric() || c == '/' || c == '#');
                 if prev_ok
-                    && (token == old
-                        || token
-                            .strip_prefix(old)
-                            .is_some_and(|r| r.starts_with('/')))
+                    && (token == old || token.strip_prefix(old).is_some_and(|r| r.starts_with('/')))
                 {
                     out.push_str(&rest[..pos]);
                     out.push('#');
@@ -1193,7 +1210,6 @@ fn rewrite_tag(content: &str, old: &str, new: &str) -> String {
     }
     out
 }
-
 
 /// 完整备份报告（手册 34.5/34.11）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1253,7 +1269,9 @@ impl Workspace {
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
     pub fn backup_to(&self, dest: &Path) -> Result<BackupReport> {
         if dest.exists()
-            && fs::read_dir(dest).map(|mut d| d.next().is_some()).unwrap_or(false)
+            && fs::read_dir(dest)
+                .map(|mut d| d.next().is_some())
+                .unwrap_or(false)
         {
             return Err(WorkspaceError::Invalid(format!(
                 "备份目标已存在且非空：{}",
@@ -1353,9 +1371,7 @@ pub fn verify_backup(dir: &Path) -> Result<VerifyReport> {
             Ok(meta) => {
                 if meta.len() != entry["size"].as_u64().unwrap_or(0) {
                     issues.push(format!("大小不匹配：{rel}"));
-                } else if hash_file(&path).ok().as_deref()
-                    != entry["sha256"].as_str()
-                {
+                } else if hash_file(&path).ok().as_deref() != entry["sha256"].as_str() {
                     issues.push(format!("哈希不匹配（内容损坏）：{rel}"));
                 }
             }
@@ -1379,16 +1395,19 @@ pub fn restore_backup(backup_dir: &Path, target: &Path) -> Result<BackupReport> 
         )));
     }
     if target.exists()
-        && fs::read_dir(target).map(|mut d| d.next().is_some()).unwrap_or(false)
+        && fs::read_dir(target)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false)
     {
         return Err(WorkspaceError::Invalid(format!(
             "恢复目标已存在且非空，拒绝覆盖：{}",
             target.display()
         )));
     }
-    let manifest: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(backup_dir.join("backup-manifest.json"))?)
-            .map_err(|e| WorkspaceError::Invalid(e.to_string()))?;
+    let manifest: serde_json::Value = serde_json::from_str(&fs::read_to_string(
+        backup_dir.join("backup-manifest.json"),
+    )?)
+    .map_err(|e| WorkspaceError::Invalid(e.to_string()))?;
     let mut bytes = 0u64;
     let mut count = 0usize;
     for entry in manifest["files"].as_array().cloned().unwrap_or_default() {
@@ -1408,7 +1427,6 @@ pub fn restore_backup(backup_dir: &Path, target: &Path) -> Result<BackupReport> 
         bytes,
     })
 }
-
 
 /// 文档大纲中的一个标题。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1477,7 +1495,6 @@ impl Workspace {
     }
 }
 
-
 /// 整数键快速哈希（FxHash 思路），分词判重用，避免 SipHash 开销。
 #[derive(Default)]
 struct FastHasher(u64);
@@ -1509,8 +1526,7 @@ pub fn tokenize(text: &str) -> std::collections::HashSet<String> {
         if ch.is_ascii_alphanumeric() || ch == '_' {
             word.push(ch.to_ascii_lowercase());
             prev_cjk = None;
-        } else if ('\u{4e00}'..='\u{9fff}').contains(&ch)
-            || ('\u{3400}'..='\u{4dbf}').contains(&ch)
+        } else if ('\u{4e00}'..='\u{9fff}').contains(&ch) || ('\u{3400}'..='\u{4dbf}').contains(&ch)
         {
             if !word.is_empty() {
                 if !tokens.contains(word.as_str()) {
@@ -1631,7 +1647,6 @@ impl SearchIndex {
     }
 }
 
-
 /// 今天的日期（北京时间，YYYY-MM-DD）。
 pub fn today_beijing() -> String {
     let secs = now_secs() + 8 * 3600;
@@ -1690,9 +1705,8 @@ impl Workspace {
         {
             return Ok(doc.object_id);
         }
-        let content = format!(
-            "# {date} {weekday}\n\n## 今日计划\n\n- [ ] \n\n## 记录\n\n\n#日记\n"
-        );
+        let content =
+            format!("# {date} {weekday}\n\n## 今日计划\n\n- [ ] \n\n## 记录\n\n\n#日记\n");
         self.create_document(date, &content)
     }
 }
@@ -1768,10 +1782,9 @@ pub fn parse_wiki_links(content: &str) -> Vec<WikiLink> {
                 block: block.filter(|b| !b.is_empty()),
                 raw: format!("[[{inner}]]"),
             };
-            if !links
-                .iter()
-                .any(|l| l.target == link.target && l.heading == link.heading && l.block == link.block)
-            {
+            if !links.iter().any(|l| {
+                l.target == link.target && l.heading == link.heading && l.block == link.block
+            }) {
                 links.push(link);
             }
         }
@@ -1887,7 +1900,13 @@ mod tests {
     #[test]
     fn create_makes_handbook_layout_and_welcome() {
         let (_d, ws) = fresh();
-        for dir in [".eirvan/database", ".eirvan/history", "Documents", "Assets/Images", "Native/Workbooks"] {
+        for dir in [
+            ".eirvan/database",
+            ".eirvan/history",
+            "Documents",
+            "Assets/Images",
+            "Native/Workbooks",
+        ] {
             assert!(ws.root().join(dir).is_dir(), "缺目录 {dir}");
         }
         assert!(ws.root().join(META_REL).is_file());
@@ -1928,7 +1947,8 @@ mod tests {
     #[test]
     fn search_hits_title_and_body() {
         let (_d, mut ws) = fresh();
-        ws.create_document("Rust 学习", "所有权 所有权 借用").unwrap();
+        ws.create_document("Rust 学习", "所有权 所有权 借用")
+            .unwrap();
         ws.create_document("随笔", "今天天气不错").unwrap();
         let hits = ws.search("所有权");
         assert_eq!(hits.len(), 1);
@@ -2079,7 +2099,9 @@ mod tests {
     #[test]
     fn search_index_incremental_and_persistent() {
         let (d, mut ws) = fresh();
-        let a = ws.create_document("甲", "性能优化与 rustacean 笔记").unwrap();
+        let a = ws
+            .create_document("甲", "性能优化与 rustacean 笔记")
+            .unwrap();
         let b = ws.create_document("乙", "完全无关的内容").unwrap();
         assert_eq!(ws.search("性能").len(), 1);
         assert_eq!(ws.search("rust")[0].object_id, a, "英文子串应命中");
@@ -2097,7 +2119,10 @@ mod tests {
         // 重开工作空间：落盘索引指纹校验通过可直接用
         let ws2 = Workspace::open(d.path().join("ws")).unwrap();
         assert_eq!(ws2.search("性能").len(), 1);
-        assert!(d.path().join("ws/.eirvan/indexes/search-index.json").is_file());
+        assert!(d
+            .path()
+            .join("ws/.eirvan/indexes/search-index.json")
+            .is_file());
     }
 
     #[test]
@@ -2117,7 +2142,9 @@ mod tests {
     #[test]
     fn backup_verify_restore_roundtrip_and_tamper_rejected() {
         let (_d, mut ws) = fresh();
-        let id = ws.create_document("重要笔记", "正文 #工作 [[Welcome]]").unwrap();
+        let id = ws
+            .create_document("重要笔记", "正文 #工作 [[Welcome]]")
+            .unwrap();
         ws.save_document(id, "正文第二版 #工作").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let backup = dir.path().join("backup1");
@@ -2149,7 +2176,10 @@ mod tests {
             正文 #工作/项目/EIRVAN 和 #学习/Rust，网址 http://example.com#frag 不算，\
             期号 #123 不算，`#代码里` 不算\n```\n#include <stdio.h>\n```\n重复 #工作";
         let tags = parse_tags(content);
-        assert_eq!(tags, vec!["元数据标签", "工作", "工作/项目/EIRVAN", "学习/Rust"]);
+        assert_eq!(
+            tags,
+            vec!["元数据标签", "工作", "工作/项目/EIRVAN", "学习/Rust"]
+        );
     }
 
     #[test]

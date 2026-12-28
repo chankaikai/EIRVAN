@@ -18,7 +18,9 @@ fn main() {
     // 生成 10 万行：中文正文 + 周期性标签/双链，贴近真实笔记
     let mut content = String::with_capacity(4_500_000);
     for i in 1..=100_000u32 {
-        content.push_str(&format!("第 {i} 行：这是一段中文正文，用于测试大文件打开与搜索性能。"));
+        content.push_str(&format!(
+            "第 {i} 行：这是一段中文正文，用于测试大文件打开与搜索性能。"
+        ));
         if i % 1000 == 0 {
             content.push_str(" #工作/项目 [[Welcome]]");
         }
@@ -39,15 +41,27 @@ fn main() {
 
     let t = Instant::now();
     let hits = ws.search("性能");
-    println!("首次搜索「性能」（含建索引）：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
+    println!(
+        "首次搜索「性能」（含建索引）：{:.1} ms，命中文档 {} 篇",
+        ms(t),
+        hits.len()
+    );
 
     let t = Instant::now();
     let hits = ws.search("性能");
-    println!("索引搜索「性能」：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
+    println!(
+        "索引搜索「性能」：{:.1} ms，命中文档 {} 篇",
+        ms(t),
+        hits.len()
+    );
 
     let t = Instant::now();
     let hits = ws.search("不存在的关键词xyz");
-    println!("索引搜索无结果：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
+    println!(
+        "索引搜索无结果：{:.1} ms，命中文档 {} 篇",
+        ms(t),
+        hits.len()
+    );
 
     let t = Instant::now();
     let tags = parse_tags(&loaded);
@@ -73,6 +87,9 @@ fn main() {
 
     let t = Instant::now();
     let hits = ws2.search("性能");
-    println!("重开后搜索（读落盘索引）：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
+    println!(
+        "重开后搜索（读落盘索引）：{:.1} ms，命中文档 {} 篇",
+        ms(t),
+        hits.len()
+    );
 }
-

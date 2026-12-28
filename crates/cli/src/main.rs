@@ -43,9 +43,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             break;
         }
     }
-    let (cmd, params) = rest
-        .split_first()
-        .ok_or_else(|| usage().to_owned())?;
+    let (cmd, params) = rest.split_first().ok_or_else(|| usage().to_owned())?;
     match cmd.as_str() {
         "init" => {
             let path = params.first().ok_or("用法：eirvan init <目录> [名称]")?;
@@ -59,7 +57,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
             );
             Ok(())
         }
-        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone" | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup" | "outline" | "today" => {
+        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks"
+        | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone"
+        | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
+        | "outline" | "today" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -93,7 +94,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                         println!("没有找到包含「{q}」的文档");
                     }
                     for hit in hits {
-                        println!("{}  {}（正文命中 {} 次）", hit.object_id, hit.display_name, hit.matches);
+                        println!(
+                            "{}  {}（正文命中 {} 次）",
+                            hit.object_id, hit.display_name, hit.matches
+                        );
                     }
                 }
                 "trash" => {
@@ -121,7 +125,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     }
                 }
                 "backlinks" => {
-                    let id = find(&ws, params.first().ok_or("用法：eirvan backlinks <标题或ID>")?)?;
+                    let id = find(
+                        &ws,
+                        params.first().ok_or("用法：eirvan backlinks <标题或ID>")?,
+                    )?;
                     let back = ws.backlinks(id).map_err(|e| e.to_string())?;
                     if back.is_empty() {
                         println!("还没有文档链接到它");
@@ -136,12 +143,24 @@ fn run(args: Vec<String>) -> Result<(), String> {
                         println!("没有未解析的双链");
                     }
                     for (_id, name, r) in list {
-                        println!("《{name}》 {}（{}）", r.link.raw,
-                            if r.candidates.len() > 1 { "同名歧义" } else { "目标不存在" });
+                        println!(
+                            "《{name}》 {}（{}）",
+                            r.link.raw,
+                            if r.candidates.len() > 1 {
+                                "同名歧义"
+                            } else {
+                                "目标不存在"
+                            }
+                        );
                     }
                 }
                 "edit" => {
-                    let id = find(&ws, params.first().ok_or("用法：eirvan edit <标题或ID> <新正文...>")?)?;
+                    let id = find(
+                        &ws,
+                        params
+                            .first()
+                            .ok_or("用法：eirvan edit <标题或ID> <新正文...>")?,
+                    )?;
                     if params.len() < 2 {
                         return Err("用法：eirvan edit <标题或ID> <新正文...>".into());
                     }
@@ -150,7 +169,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已保存，旧版已进时光机（history 可查看）");
                 }
                 "history" => {
-                    let id = find(&ws, params.first().ok_or("用法：eirvan history <标题或ID>")?)?;
+                    let id = find(
+                        &ws,
+                        params.first().ok_or("用法：eirvan history <标题或ID>")?,
+                    )?;
                     for v in ws.history(id).map_err(|e| e.to_string())? {
                         match &v.tag {
                             Some(tag) => println!("{}  {} 字节  里程碑：{tag}", v.ts, v.size),
@@ -159,21 +181,42 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     }
                 }
                 "show-version" => {
-                    let id = find(&ws, params.first().ok_or("用法：eirvan show-version <标题或ID> <版本时间戳>")?)?;
-                    let ts: u64 = params.get(1).and_then(|t| t.parse().ok())
+                    let id = find(
+                        &ws,
+                        params
+                            .first()
+                            .ok_or("用法：eirvan show-version <标题或ID> <版本时间戳>")?,
+                    )?;
+                    let ts: u64 = params
+                        .get(1)
+                        .and_then(|t| t.parse().ok())
                         .ok_or("版本时间戳要是 history 里列出的数字")?;
                     print!("{}", ws.read_version(id, ts).map_err(|e| e.to_string())?);
                 }
                 "restore-version" => {
-                    let id = find(&ws, params.first().ok_or("用法：eirvan restore-version <标题或ID> <版本时间戳>")?)?;
-                    let ts: u64 = params.get(1).and_then(|t| t.parse().ok())
+                    let id = find(
+                        &ws,
+                        params
+                            .first()
+                            .ok_or("用法：eirvan restore-version <标题或ID> <版本时间戳>")?,
+                    )?;
+                    let ts: u64 = params
+                        .get(1)
+                        .and_then(|t| t.parse().ok())
                         .ok_or("版本时间戳要是 history 里列出的数字")?;
                     ws.restore_version(id, ts).map_err(|e| e.to_string())?;
                     println!("已恢复到版本 {ts}（恢复前的内容也留了版本，可再恢复回去）");
                 }
                 "milestone" => {
-                    let id = find(&ws, params.first().ok_or("用法：eirvan milestone <标题或ID> <标签>")?)?;
-                    let tag = params.get(1).ok_or("用法：eirvan milestone <标题或ID> <标签>")?;
+                    let id = find(
+                        &ws,
+                        params
+                            .first()
+                            .ok_or("用法：eirvan milestone <标题或ID> <标签>")?,
+                    )?;
+                    let tag = params
+                        .get(1)
+                        .ok_or("用法：eirvan milestone <标题或ID> <标签>")?;
                     ws.milestone(id, tag).map_err(|e| e.to_string())?;
                     println!("已标记里程碑「{tag}」");
                 }
@@ -183,15 +226,23 @@ fn run(args: Vec<String>) -> Result<(), String> {
                         .import_asset(std::path::Path::new(path))
                         .map_err(|e| e.to_string())?;
                     if r.deduplicated {
-                        println!("内容已存在，复用已有资源 {}（{}）", r.object_id, r.relative_path);
+                        println!(
+                            "内容已存在，复用已有资源 {}（{}）",
+                            r.object_id, r.relative_path
+                        );
                     } else {
                         println!("已导入 {} -> {}", r.object_id, r.relative_path);
                     }
                 }
                 "assets" => {
                     for a in ws.list_assets() {
-                        println!("{}  {}  {}（{} 字节）", a.object_id, a.display_name,
-                            a.relative_path, a.file_size.unwrap_or(0));
+                        println!(
+                            "{}  {}  {}（{} 字节）",
+                            a.object_id,
+                            a.display_name,
+                            a.relative_path,
+                            a.file_size.unwrap_or(0)
+                        );
                     }
                 }
                 "orphans" => {
@@ -243,10 +294,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     );
                 }
                 "outline" => {
-                    let key = params.first().ok_or("用法：eirvan outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]")?;
+                    let key = params.first().ok_or(
+                        "用法：eirvan outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]",
+                    )?;
                     let id = find(&ws, key)?;
                     for h in ws.document_outline(id).map_err(|e| e.to_string())? {
-                        println!("{}{}  (第 {} 行)", "  ".repeat((h.level - 1) as usize), h.text, h.line);
+                        println!(
+                            "{}{}  (第 {} 行)",
+                            "  ".repeat((h.level - 1) as usize),
+                            h.text,
+                            h.line
+                        );
                     }
                 }
                 "today" => {
@@ -263,7 +321,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
             Ok(())
         }
         "verify-backup" => {
-            let dir = params.first().ok_or("用法：eirvan verify-backup <备份目录>")?;
+            let dir = params
+                .first()
+                .ok_or("用法：eirvan verify-backup <备份目录>")?;
             let report = eirvan_workspace::verify_backup(std::path::Path::new(dir))
                 .map_err(|e| e.to_string())?;
             if report.valid {

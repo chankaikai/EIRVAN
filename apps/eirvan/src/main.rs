@@ -15,7 +15,9 @@ use std::rc::Rc;
 use eirvan_domain::ObjectId;
 use eirvan_ui_adapter::theme::{Rgba, Theme as Tokens};
 use eirvan_workspace::Workspace;
-use slint::{Color, ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
+use slint::{
+    Color, ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel,
+};
 
 slint::include_modules!();
 
@@ -172,17 +174,13 @@ fn refresh_links(ui: &MainWindow, app: &mut App, id: ObjectId) {
     let out_items: Vec<LinkItem> = outgoing
         .iter()
         .map(|l| {
-            let label = l
-                .link
-                .alias
-                .clone()
-                .unwrap_or_else(|| {
-                    if l.link.target.is_empty() {
-                        "本文".to_owned()
-                    } else {
-                        l.link.target.clone()
-                    }
-                });
+            let label = l.link.alias.clone().unwrap_or_else(|| {
+                if l.link.target.is_empty() {
+                    "本文".to_owned()
+                } else {
+                    l.link.target.clone()
+                }
+            });
             let note = if l.target_id.is_some() {
                 "点击打开".to_owned()
             } else if l.candidates.len() > 1 {
@@ -297,9 +295,7 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
                 ui.set_lines(ModelRc::new(LineModel::new(content)));
                 ui.set_document(SharedString::default());
                 ui.set_large_mode(true);
-                ui.set_status(
-                    format!("大文件模式（行虚拟化，只读）：{lines} 行").into(),
-                );
+                ui.set_status(format!("大文件模式（行虚拟化，只读）：{lines} 行").into());
             } else {
                 let chars = content.chars().count();
                 ui.set_document(content.into());
@@ -383,7 +379,9 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         }
         let Some(index) = app.active else { return };
-        let Some(&id) = app.doc_ids.get(index) else { return };
+        let Some(&id) = app.doc_ids.get(index) else {
+            return;
+        };
         let text = ui.get_document().to_string();
         match app.ws.save_document(id, &text) {
             Ok(()) => {
@@ -394,8 +392,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 refresh_history_trash(&ui, &mut app);
                 let lines = text.matches('\n').count() + 1;
                 ui.set_status(
-                    format!("已保存（旧版在时光机）· {lines} 行 · {} 字", text.chars().count())
-                        .into(),
+                    format!(
+                        "已保存（旧版在时光机）· {lines} 行 · {} 字",
+                        text.chars().count()
+                    )
+                    .into(),
                 );
             }
             Err(e) => ui.set_status(format!("保存失败：{e}").into()),
@@ -489,7 +490,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     on!(on_restore_trashed, |ui, app, i| {
-        let Some(&id) = app.trashed_ids.get(i as usize) else { return };
+        let Some(&id) = app.trashed_ids.get(i as usize) else {
+            return;
+        };
         match app.ws.restore_document(id) {
             Ok(()) => {
                 refresh_history_trash(&ui, &mut app);
