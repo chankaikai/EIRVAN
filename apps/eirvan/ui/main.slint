@@ -81,6 +81,8 @@ export component MainWindow inherits Window {
     in property <string> settings-info;
     in property <string> line-numbers;
     in-out property <length> editor-scroll-y;
+    callback toggle-wrap;
+    in property <bool> wrap-mode;
     in-out property <float> drag-last-x;
     in-out property <float> drag-last-y;
     callback pick-line(int);
@@ -445,7 +447,7 @@ export component MainWindow inherits Window {
                         horizontal-stretch: 1;
                         text <=> root.document;
                         content-y <=> root.editor-scroll-y;
-                        wrap: no-wrap;
+                        wrap: root.wrap-mode ? word-wrap : no-wrap;
                         font-size: root.editor-font-size;
                         edited(t) => { root.edited(t); }
                     }
@@ -570,6 +572,11 @@ export component MainWindow inherits Window {
                             Text { text: "编辑器字号"; color: Theme.text-primary; vertical-alignment: center; }
                             Btn { text: "A-"; clicked => { root.font-delta(-1); } }
                             Btn { text: "A+"; clicked => { root.font-delta(1); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "自动换行"; color: Theme.text-primary; vertical-alignment: center; }
+                            Btn { text: root.wrap-mode ? "已开启（行号可能错位）" : "已关闭（行号对齐）"; clicked => { root.toggle-wrap(); } }
                         }
                         HorizontalLayout {
                             spacing: 8px;

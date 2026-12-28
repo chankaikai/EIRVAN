@@ -110,6 +110,7 @@ struct App {
     daily_goal: i64,
     preview_mode: bool,
     settings_mode: bool,
+    wrap_mode: bool,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -700,6 +701,7 @@ fn main() -> Result<(), slint::PlatformError> {
         daily_goal: 0,
         preview_mode: false,
         settings_mode: false,
+        wrap_mode: false,
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -754,6 +756,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 .collect();
         }
         ui.set_sort_label(sort_label(app.sort_mode).into());
+        app.wrap_mode = std::fs::read_to_string(settings.join("wrap.txt"))
+            .map(|v| v.trim() == "on")
+            .unwrap_or(false);
+        ui.set_wrap_mode(app.wrap_mode);
     }
     ui.set_theme_label(
         if app.borrow().dark {
@@ -1209,6 +1215,10 @@ fn main() -> Result<(), slint::PlatformError> {
             },
         );
         ui.set_sort_label(sort_label(app.sort_mode).into());
+        app.wrap_mode = std::fs::read_to_string(settings.join("wrap.txt"))
+            .map(|v| v.trim() == "on")
+            .unwrap_or(false);
+        ui.set_wrap_mode(app.wrap_mode);
         refresh_docs(&ui, &mut app);
         if let Some(id) = app.current_id {
             if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
@@ -2122,6 +2132,25 @@ fn main() -> Result<(), slint::PlatformError> {
             );
         }
         ui.set_settings_mode(app.settings_mode);
+    });
+
+    on!(on_toggle_wrap, |ui, app| {
+        app.wrap_mode = !app.wrap_mode;
+        ui.set_wrap_mode(app.wrap_mode);
+        let dir = app.ws.root().join(".eirvan/settings");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(
+            dir.join("wrap.txt"),
+            if app.wrap_mode { "on" } else { "off" },
+        );
+        ui.set_status(
+            if app.wrap_mode {
+                "自动换行已开启（长行折行，行号可能错位）"
+            } else {
+                "自动换行已关闭（行号对齐，长行横向滚动）"
+            }
+            .into(),
+        );
     });
 
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
