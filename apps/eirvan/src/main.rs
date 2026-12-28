@@ -839,7 +839,9 @@ fn palette_commands() -> Vec<(&'static str, fn(&MainWindow))> {
         ("代码统计", |ui| ui.invoke_show_code_stats()),
         ("便携包清单", |ui| ui.invoke_portable_manifest()),
         ("设置", |ui| ui.invoke_toggle_settings()),
-        ("代码块执行开关", |ui| ui.invoke_toggle_code_execution()),
+        ("代码块执行开关", |ui| {
+            ui.invoke_toggle_code_execution()
+        }),
         ("帮助", |ui| ui.invoke_show_help()),
         ("删除到回收站", |ui| ui.invoke_trash_current()),
     ]
@@ -2215,7 +2217,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_show_help, |ui, app| {
-        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行，插件命令在 WASM 沙箱真执行）\n- Ctrl+Tab 切到最近打开的上一篇文档（再按切回来）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 粘贴图片：Ctrl+V 粘贴图片自动存入 Assets 并插入文末（文字粘贴不受影响）\n- 拖拽导入：把 .md/图片等文件拖进窗口，文档建档、其余进 Assets\n- 表格对齐：顶栏「表格对齐」把本文 Markdown 表格列宽对齐\n- 列表续行：列表/引用行尾回车自动续下一项（数字递增、待办续空框）\n- Ctrl+1/2/3 当前行设为一/二/三级标题，再按一次取消\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏双层（手册4.3.4/7.10）：第一层点分类（编辑/导出/统计/系统/视图），第二层只显示该类操作；左栏/右栏按钮可隐藏侧栏；左侧栏「更多工具」展开低频输入框；打开的文档在顶栏下成标签栏，点标签切换、× 关闭；视图分类「底部面板」看输出汇总，状态栏只显示当前上下文；侧栏边缘可拖拽调宽，尺寸自动记忆；标签右键可固定（★靠前、不能误关）/关闭其他/关闭右侧，未保存标签带 ●；视图分类「密度」切舒适/平衡/紧凑；工具栏「更多」是溢出菜单（全部命令可搜索）；Ctrl+Shift+T 恢复最近关闭的标签\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 代码块执行：默认关闭（安全止血，宿主子进程无隔离）；确认只运行自己信任的代码后，在「设置」里开启「代码块执行」，顶栏「运行代码块」才运行本文 Python/JS 块；检查更新只认验签通过的清单，未签名不提示\n- 旧 Flowriter 预检：左侧栏「更多工具」里粘贴旧工作空间目录回车，只读扫描生成导入清单与预检报告（无损/需转换/暂不支持但保全三档、断链、暂不支持清单），不修改源目录；确认无误后在「旧 Flowriter 导入」框粘贴同一目录回车导入：无损项进 Documents（保留 Bundle 结构），需转换/暂不支持项原样归档登记，同名冲突先备份，重复导入幂等，导入报告在预览面板与 .eirvan/legacy-import-reports\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
+        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行，插件命令在 WASM 沙箱真执行）\n- Ctrl+Tab 切到最近打开的上一篇文档（再按切回来）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 粘贴图片：Ctrl+V 粘贴图片自动存入 Assets 并插入文末（文字粘贴不受影响）\n- 拖拽导入：把 .md/图片等文件拖进窗口，文档建档、其余进 Assets\n- 表格对齐：顶栏「表格对齐」把本文 Markdown 表格列宽对齐\n- 列表续行：列表/引用行尾回车自动续下一项（数字递增、待办续空框）\n- Ctrl+1/2/3 当前行设为一/二/三级标题，再按一次取消\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏双层（手册4.3.4/7.10）：第一层点分类（编辑/导出/统计/系统/视图），第二层只显示该类操作；左栏/右栏按钮可隐藏侧栏；左侧栏「更多工具」展开低频输入框；打开的文档在顶栏下成标签栏，点标签切换、× 关闭；视图分类「底部面板」看输出汇总，状态栏只显示当前上下文；侧栏边缘可拖拽调宽，尺寸自动记忆；标签右键可固定（★靠前、不能误关）/关闭其他/关闭右侧，未保存标签带 ●；视图分类「密度」切舒适/平衡/紧凑；工具栏「更多」是溢出菜单（全部命令可搜索）；Ctrl+Shift+T 恢复最近关闭的标签\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 代码块执行：默认关闭（安全止血，宿主子进程无隔离）；确认只运行自己信任的代码后，在「设置」里开启「代码块执行」，顶栏「运行代码块」才运行本文 Python/JS 块；检查更新只认验签通过的清单，未签名不提示\n- 旧 Flowriter 预检：左侧栏「更多工具」里粘贴旧工作空间目录回车，只读扫描生成导入清单与预检报告（无损/需转换/暂不支持但保全三档、断链、暂不支持清单），不修改源目录；确认无误后在「旧 Flowriter 导入」框粘贴同一目录回车导入：无损项进 Documents（保留 Bundle 结构），需转换/暂不支持项原样归档登记，同名冲突先备份，重复导入幂等，需转换项随后转换落位：.inkwell 便条/参考资料（含 FWENC1 加密旁档，密钥 sidecar.key）转入可查看的便条/参考（「更多工具」查看旧便条与参考资料），history 快照映射到时光机可列出/恢复，设置逐键映射（无落点登记保全），转换失败显式报告且原归档保留；导入报告在预览面板与 .eirvan/legacy-import-reports；撤销导入在「更多工具」撤销框回车（留空撤销最近一次，含转换回滚）\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
         match slint::StyledText::from_markdown(help) {
             Ok(st) => ui.set_preview_text(st),
             Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(help)),
@@ -2836,10 +2838,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 refresh_assets(&ui, &mut app);
                 ui.set_status(
                     format!(
-                        "旧工作空间导入完成：导入 {} / 跳过 {} / 归档保全 {} / 冲突备份 {}",
+                        "旧工作空间导入完成：导入 {} / 跳过 {} / 归档保全 {} / 转换落位 {} / 转换失败 {} / 冲突备份 {}",
                         report.count(eirvan_workspace::LegacyImportAction::Imported),
                         report.count(eirvan_workspace::LegacyImportAction::SkippedIdentical),
                         report.count(eirvan_workspace::LegacyImportAction::Archived),
+                        report.count(eirvan_workspace::LegacyImportAction::Converted),
+                        report.count(eirvan_workspace::LegacyImportAction::ConversionFailed),
                         report.backed_up()
                     )
                     .into(),
@@ -2851,6 +2855,43 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             Err(e) => ui.set_status(format!("旧工作空间导入失败：{e}").into()),
         }
+    });
+
+    on!(on_undo_legacy_import, |ui, app, path| {
+        let path = path.trim().trim_matches('"').to_owned();
+        let report = if path.is_empty() {
+            None
+        } else {
+            Some(std::path::Path::new(&path))
+        };
+        match app.ws.undo_legacy_import(report) {
+            Ok((undone, kept)) => {
+                refresh_docs(&ui, &mut app);
+                refresh_tags(&ui, &mut app);
+                refresh_assets(&ui, &mut app);
+                ui.set_status(
+                    format!("已撤销旧导入 {undone} 项；{kept} 项因导入后被修改而保留").into(),
+                );
+            }
+            Err(e) => ui.set_status(format!("撤销旧导入失败：{e}").into()),
+        }
+    });
+
+    on!(on_show_legacy_notes, |ui, app| {
+        ui.set_has_preview_image(false);
+        ui.set_preview_text(slint::StyledText::from_plain_text(
+            &app.ws.legacy_notes_report(),
+        ));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+        ui.set_status(
+            format!(
+                "旧便条 {} 条 · 参考资料 {} 条",
+                app.ws.legacy_notes().len(),
+                app.ws.legacy_refs().len()
+            )
+            .into(),
+        );
     });
 
     on!(on_copy_template_name, |ui, app, i| {
@@ -3269,7 +3310,9 @@ fn main() -> Result<(), slint::PlatformError> {
         } else {
             let mut parts = vec!["# 运行代码块".to_string()];
             for (i, (lang, start, code)) in blocks.iter().enumerate() {
-                let result = app.ws.run_code_block(lang, code)
+                let result = app
+                    .ws
+                    .run_code_block(lang, code)
                     .unwrap_or_else(|e| format!("[失败] {e}"));
                 parts.push(format!(
                     "## 第 {} 块（第 {start} 行）\n\n```\n{result}\n```",

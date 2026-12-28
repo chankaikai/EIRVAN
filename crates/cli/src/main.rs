@@ -93,6 +93,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "graph"
         | "import-dir"
         | "legacy-import"
+        | "legacy-undo"
+        | "legacy-notes"
+        | "legacy-refs"
         | "dup"
         | "tasks"
         | "export-all"
@@ -346,7 +349,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     }
                 }
                 "rename-tag" => {
-                    let old = params.first().ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan legacy-scan <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-import <旧 Flowriter 工作空间目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+                    let old = params.first().ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan legacy-scan <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-import <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-undo [导入报告JSON]（缺省撤销最近一次）\n  eirvan -w <目录> legacy-notes / legacy-refs（查看已转换便条与参考资料）\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
   eirvan -w <目录> stats / week / month / doctor
   eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
   eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>
@@ -356,7 +359,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
   eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
   eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
   eirvan -w <目录> rename-tag <旧> <新> [--preview]\n  eirvan -w <目录> plugins / plugin-toggle <插件ID> / plugin-sample\n  eirvan -w <目录> plugin-commands / plugin-permissions / plugin-uninstall <插件ID>\n  eirvan -w <目录> announcements / announcements-read / announcement-sample\n  eirvan -w <目录> check-update / about / code-stats / portable-manifest / portable-zip\n  eirvan -w <目录> code-blocks <文档>")?;
-                    let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan legacy-scan <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-import <旧 Flowriter 工作空间目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+                    let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan legacy-scan <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-import <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-undo [导入报告JSON]（缺省撤销最近一次）\n  eirvan -w <目录> legacy-notes / legacy-refs（查看已转换便条与参考资料）\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
   eirvan -w <目录> stats / week / month / doctor
   eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
   eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>
@@ -724,12 +727,21 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 }
                 "legacy-import" => {
                     let dir = params.first().ok_or(
-                        "用法：eirvan -w <目录> legacy-import <旧 Flowriter 工作空间目录>",
+                        "用法：eirvan -w <目录> legacy-import <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-undo [导入报告JSON]（缺省撤销最近一次）\n  eirvan -w <目录> legacy-notes / legacy-refs（查看已转换便条与参考资料）",
                     )?;
                     let scan = eirvan_workspace::scan_legacy_workspace(std::path::Path::new(dir))
                         .map_err(|e| e.to_string())?;
                     let report = ws.import_legacy(&scan).map_err(|e| e.to_string())?;
                     print!("{}", report.render());
+                }
+                "legacy-undo" => {
+                    let report = params.first().map(std::path::Path::new);
+                    let (undone, kept) =
+                        ws.undo_legacy_import(report).map_err(|e| e.to_string())?;
+                    println!("已撤销旧导入 {undone} 项；{kept} 项因导入后被修改而保留");
+                }
+                "legacy-notes" | "legacy-refs" => {
+                    print!("{}", ws.legacy_notes_report());
                 }
                 "graph" => {
                     let (nodes, edges) = ws.link_graph();
@@ -877,7 +889,7 @@ fn find(ws: &Workspace, key: &str) -> Result<ObjectId, String> {
 }
 
 fn usage() -> &'static str {
-    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans\n  eirvan -w <目录> tags\n  eirvan -w <目录> tag <标签>\n  eirvan -w <目录> rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan legacy-scan <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-import <旧 Flowriter 工作空间目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans\n  eirvan -w <目录> tags\n  eirvan -w <目录> tag <标签>\n  eirvan -w <目录> rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan legacy-scan <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-import <旧 Flowriter 工作空间目录>\n  eirvan -w <目录> legacy-undo [导入报告JSON]（缺省撤销最近一次）\n  eirvan -w <目录> legacy-notes / legacy-refs（查看已转换便条与参考资料）\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
   eirvan -w <目录> stats / week / month / doctor
   eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
   eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>

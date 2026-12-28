@@ -249,7 +249,7 @@ fn ext_lower(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn sha256_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 8192];
@@ -263,7 +263,7 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn sha256_bytes(data: &[u8]) -> String {
+pub(crate) fn sha256_bytes(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
@@ -568,6 +568,10 @@ pub enum LegacyImportAction {
     SkippedIdentical,
     /// 需转换/暂不支持项已原样归档登记。
     Archived,
+    /// 需转换项已转换落位到 EIRVAN 数据结构（原归档保留）。
+    Converted,
+    /// 转换失败（已显式报告，原归档保留，不丢数据）。
+    ConversionFailed,
     /// 失败（校验不一致等），整批中止。
     Failed,
 }
@@ -578,6 +582,8 @@ impl LegacyImportAction {
             LegacyImportAction::Imported => "已导入",
             LegacyImportAction::SkippedIdentical => "已跳过（内容一致）",
             LegacyImportAction::Archived => "已归档保全",
+            LegacyImportAction::Converted => "已转换落位",
+            LegacyImportAction::ConversionFailed => "转换失败（原归档保留）",
             LegacyImportAction::Failed => "失败",
         }
     }
@@ -627,10 +633,12 @@ impl LegacyImportReport {
         ));
         out.push_str(&format!("目标工作空间：{}\n\n", self.target_root.display()));
         out.push_str(&format!(
-            "- 已导入：{} 项\n- 已跳过（内容一致，幂等）：{} 项\n- 已归档保全（需转换/暂不支持，原样登记）：{} 项\n- 失败：{} 项\n- 同名冲突备份：{} 项\n",
+            "- 已导入：{} 项\n- 已跳过（内容一致，幂等）：{} 项\n- 已归档保全（需转换/暂不支持，原样登记）：{} 项\n- 已转换落位：{} 项\n- 转换失败（原归档保留）：{} 项\n- 失败：{} 项\n- 同名冲突备份：{} 项\n",
             self.count(LegacyImportAction::Imported),
             self.count(LegacyImportAction::SkippedIdentical),
             self.count(LegacyImportAction::Archived),
+            self.count(LegacyImportAction::Converted),
+            self.count(LegacyImportAction::ConversionFailed),
             self.count(LegacyImportAction::Failed),
             self.backed_up(),
         ));
@@ -661,19 +669,19 @@ impl LegacyImportReport {
     }
 }
 
-fn now_secs() -> i64 {
+pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
 
-fn join_rel(root: &Path, rel: &str) -> PathBuf {
+pub(crate) fn join_rel(root: &Path, rel: &str) -> PathBuf {
     rel.split('/')
         .fold(root.to_path_buf(), |p, part| p.join(part))
 }
 
-fn unique_stamp_dir(parent: &Path, stamp: i64) -> PathBuf {
+pub(crate) fn unique_stamp_dir(parent: &Path, stamp: i64) -> PathBuf {
     let mut candidate = parent.join(stamp.to_string());
     let mut n = 2;
     while candidate.exists() {
@@ -984,12 +992,26 @@ fn already_archived(target_root: &Path, item: &LegacyItem) -> bool {
     false
 }
 
-fn write_import_report(report: &mut LegacyImportReport, target_root: &Path, stamp: i64) {
+pub(crate) fn write_import_report(report: &mut LegacyImportReport, target_root: &Path, stamp: i64) {
     let dir = target_root.join(".eirvan/legacy-import-reports");
     if fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let base = unique_stamp_dir(&dir, stamp);
+    let base = match &report.report_path {
+        Some(existing) => {
+            let name = existing.rsplit('/').next().unwrap_or_default();
+            dir.join(name.trim_end_matches(".md"))
+        }
+        None => {
+            let mut base = dir.join(stamp.to_string());
+            let mut n = 2;
+            while base.with_extension("md").exists() || base.with_extension("json").exists() {
+                base = dir.join(format!("{stamp}-{n}"));
+                n += 1;
+            }
+            base
+        }
+    };
     let md_path = base.with_extension("md");
     let json_path = base.with_extension("json");
     report.report_path = Some(format!(
@@ -1012,6 +1034,60 @@ pub fn undo_legacy_import(target_root: &Path, report_json: &Path) -> Result<(usi
     let mut undone = 0;
     let mut kept = 0;
     for entry in report.entries.iter().rev() {
+        if entry.action == LegacyImportAction::Converted {
+            // 转换清单：删除本批创建文件（哈希一致才删）、恢复备份、删清单
+            let Some(dest_rel) = &entry.destination else {
+                continue;
+            };
+            let manifest_abs = join_rel(target_root, dest_rel);
+            let Ok(raw) = fs::read(&manifest_abs) else {
+                continue;
+            };
+            let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+                kept += 1;
+                continue;
+            };
+            let mut all_undone = true;
+            if let Some(created) = manifest["created_files"].as_array() {
+                for f in created {
+                    let (Some(path), Some(hash)) = (f["path"].as_str(), f["sha256"].as_str())
+                    else {
+                        continue;
+                    };
+                    let abs = join_rel(target_root, path);
+                    if abs.is_file() {
+                        if sha256_file(&abs).unwrap_or_default() == hash {
+                            let _ = fs::remove_file(&abs);
+                        } else {
+                            all_undone = false;
+                        }
+                    }
+                }
+            }
+            if let Some(backups) = manifest["backups"].as_array() {
+                for b in backups {
+                    let (Some(path), Some(backup)) = (b["path"].as_str(), b["backup"].as_str())
+                    else {
+                        continue;
+                    };
+                    let backup_abs = join_rel(target_root, backup);
+                    if backup_abs.is_file() {
+                        let abs = join_rel(target_root, path);
+                        if let Some(parent) = abs.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        let _ = fs::copy(&backup_abs, &abs);
+                    }
+                }
+            }
+            if all_undone {
+                let _ = fs::remove_file(&manifest_abs);
+                undone += 1;
+            } else {
+                kept += 1;
+            }
+            continue;
+        }
         if !matches!(
             entry.action,
             LegacyImportAction::Imported | LegacyImportAction::Archived

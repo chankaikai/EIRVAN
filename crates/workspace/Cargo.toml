@@ -14,6 +14,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+aes-gcm = "0.10"
+flowriter-core = { path = "../../legacy/flowriter-core" }
 
 [dev-dependencies]
 tempfile.workspace = true
+

@@ -241,6 +241,8 @@ export component MainWindow inherits Window {
     callback verify-backup(string);
     callback scan-legacy-workspace(string);
     callback import-legacy-workspace(string);
+    callback undo-legacy-import(string);
+    callback show-legacy-notes();
     callback replace-in-doc(string, string);
     callback create-unresolved(int);
     in property <string> favorite-label;
@@ -508,6 +510,14 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
                         if root.show-tools : LineEdit {
                             placeholder-text: "旧 Flowriter 导入：粘贴旧目录回车确认导入（源只读）";
                             accepted(t) => { root.import-legacy-workspace(t); self.text = ""; }
+                        }
+                        if root.show-tools : LineEdit {
+                            placeholder-text: "撤销旧导入：粘贴导入报告JSON路径回车（留空撤销最近一次）";
+                            accepted(t) => { root.undo-legacy-import(t); self.text = ""; }
+                        }
+                        if root.show-tools : Btn {
+                            text: "查看旧便条与参考资料";
+                            clicked => { root.show-legacy-notes(); }
                         }
                         if root.show-tools : LineEdit {
                             placeholder-text: "与本文合并：输入另一篇标题回车";

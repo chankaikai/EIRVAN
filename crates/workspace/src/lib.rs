@@ -16,7 +16,9 @@ use eirvan_domain::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod legacy_convert;
 pub mod legacy_import;
+pub use legacy_convert::{ConvertedNote, ConvertedRef};
 pub use legacy_import::{
     import_legacy_workspace, scan_legacy_workspace, undo_legacy_import, BrokenLink,
     LegacyImportAction, LegacyImportEntry, LegacyImportReport, LegacyItem, LegacyKind,
@@ -2029,10 +2031,106 @@ impl Workspace {
     /// 无损项进 Documents/，需转换/保全项归档登记；落位后重建注册表
     /// 使导入文档立即可见。源目录只读，重复导入幂等。
     pub fn import_legacy(&mut self, scan: &LegacyScanReport) -> Result<LegacyImportReport> {
-        let report = import_legacy_workspace(scan, &self.root)?;
+        let mut report = import_legacy_workspace(scan, &self.root)?;
         self.rebuild_registry()?;
         self.search_index.borrow_mut().take();
+        // B1 第三步：需转换项转换落位（便条/参考资料/history/设置），
+        // 原归档保留，转换失败显式并入报告。
+        let docs: Vec<legacy_convert::DocRef> = self
+            .list_documents()
+            .iter()
+            .map(|d| legacy_convert::DocRef {
+                id: d.object_id.to_string(),
+                relative_path: d.relative_path.clone(),
+                display_name: d.display_name.clone(),
+            })
+            .collect();
+        let converted = legacy_convert::convert_legacy_items(scan, &self.root, &docs);
+        if !converted.is_empty() {
+            report.entries.extend(converted);
+            let stamp = report.imported_at;
+            legacy_import::write_import_report(&mut report, &self.root, stamp);
+        }
         Ok(report)
+    }
+
+    /// 已转换的旧页边便条（导入时从 .inkwell/notes.json 转换）。
+    pub fn legacy_notes(&self) -> Vec<ConvertedNote> {
+        legacy_convert::converted_notes(&self.root)
+    }
+
+    /// 已转换的旧参考资料（导入时从 .inkwell/refs.json 转换）。
+    pub fn legacy_refs(&self) -> Vec<ConvertedRef> {
+        legacy_convert::converted_refs(&self.root)
+    }
+
+    /// 旧便条/参考资料渲染文本（UI 预览与 CLI 共用）。
+    pub fn legacy_notes_report(&self) -> String {
+        let notes = self.legacy_notes();
+        let refs = self.legacy_refs();
+        let mut out = format!(
+            "# 旧 Flowriter 便条与参考资料（已转换）\n\n页边便条 {} 条，参考资料 {} 条。\n\n## 页边便条\n\n",
+            notes.len(),
+            refs.len()
+        );
+        if notes.is_empty() {
+            out.push_str("无。\n");
+        }
+        for n in &notes {
+            out.push_str(&format!(
+                "- [{}] {}{}（{}）\n",
+                n.document,
+                if n.quote.is_empty() {
+                    String::new()
+                } else {
+                    format!("「{}」", n.quote)
+                },
+                n.text,
+                if n.done { "已完成" } else { "未完成" }
+            ));
+        }
+        out.push_str("\n## 参考资料\n\n");
+        if refs.is_empty() {
+            out.push_str("无。\n");
+        }
+        for r in &refs {
+            out.push_str(&format!(
+                "- [{}] {}{}{}\n  {}\n",
+                r.document,
+                r.title,
+                if r.source.is_empty() { "" } else { " · " },
+                r.source,
+                r.body
+            ));
+        }
+        out
+    }
+
+    /// 按导入报告 JSON 撤销一批旧导入（含转换落位回滚）；
+    /// report 为 None 时撤销最近一次导入。返回（已撤销数, 保留数）。
+    pub fn undo_legacy_import(&mut self, report_json: Option<&Path>) -> Result<(usize, usize)> {
+        let path = match report_json {
+            Some(p) => p.to_path_buf(),
+            None => {
+                let dir = self.root.join(".eirvan/legacy-import-reports");
+                let mut reports: Vec<PathBuf> = fs::read_dir(&dir)
+                    .map(|rd| {
+                        rd.flatten()
+                            .map(|e| e.path())
+                            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                reports.sort();
+                reports
+                    .pop()
+                    .ok_or_else(|| WorkspaceError::Invalid("没有可撤销的旧导入记录".into()))?
+            }
+        };
+        let result = undo_legacy_import(&self.root, &path)?;
+        self.rebuild_registry()?;
+        self.search_index.borrow_mut().take();
+        Ok(result)
     }
 
     pub fn import_markdown_dir(&mut self, dir: &Path) -> Result<(usize, usize)> {

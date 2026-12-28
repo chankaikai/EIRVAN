@@ -345,9 +345,28 @@
   （路径/哈希/原因），不静默丢弃。导入先写暂存区逐项校验 SHA-256
   与扫描清单一致才原子落位，校验失败整批中止不留半成品；同名不同
   内容先备份到 `.eirvan/legacy-import-backups/` 不覆盖丢失；重复
-  导入内容一致的跳过（幂等）。导入报告（导入/跳过/归档/失败计数
-  与明细）显示在预览面板并落盘 `.eirvan/legacy-import-reports/`
+  导入内容一致的跳过（幂等）。导入报告（导入/跳过/归档/转换/失败
+  计数与明细）显示在预览面板并落盘 `.eirvan/legacy-import-reports/`
   （Markdown + JSON，可按记录撤销）。源目录全程只读。
+- **旧数据转换落位**：导入后需转换项自动转换（原归档始终保留）：
+  `.inkwell/notes.json` 页边便条与 `refs.json` 参考资料按原格式解析
+  （明文 JSON 或 `FWENC1` AES-256-GCM 加密旁档，密钥为源数据根
+  `sidecar.key`；Bundle 的 `resource/tag|data` 旁档同样处理），转换
+  结果在左侧栏「更多工具」「查看旧便条与参考资料」或命令行
+  `legacy-notes` / `legacy-refs` 查看；解密/解析失败显式报告。
+  `history/<路径键>/` 快照按 `name.txt` 映射到已导入文档并复制到
+  时光机，可列出/恢复（含里程碑标签）；同名歧义、时间戳冲突、
+  超过保留上限都显式报告不覆盖不静默丢版。设置 JSON
+  （`inkwell.settings.v1` 对象或 localStorage 导出形态）逐键映射：
+  主题（深/浅）、字号、密度、每日目标、侧栏宽度落到
+  `.eirvan/settings/`，无落点键登记保全并报告（敏感键只记键名），
+  形态无法确认的文件只归档不编造格式。转换清单在
+  `.eirvan/legacy-converted/`，重复导入幂等跳过。
+- **撤销旧导入**：左侧栏「更多工具」撤销框粘贴导入报告 JSON 路径
+  回车（留空撤销最近一次），或命令行
+  `cargo run -p eirvan-cli -- -w <工作空间> legacy-undo [报告JSON]`。
+  删除本批落位/归档/转换文件（导入后被修改的保留并报告），恢复
+  同名冲突与设置备份。
 
 ## 17. 资源（图片等附件）导入与插入
 
@@ -486,7 +505,9 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 list
 | `history <文档>` / `show-version` / `restore-version` / `milestone <文档> <名字>` | 时光机 |
 | `backup <目录>` / `verify-backup <目录>` / `restore-backup <备份> <目标>` | 备份 / 校验 / 恢复 |
 | `legacy-scan <旧目录>` | 旧 Flowriter 工作空间只读预检（导入清单/三档判定/断链） |
-| `-w <目录> legacy-import <旧目录>` | 旧 Flowriter 导入落位（暂存校验/冲突备份/归档登记/幂等） |
+| `-w <目录> legacy-import <旧目录>` | 旧 Flowriter 导入落位+转换（暂存校验/冲突备份/归档登记/便条参考/history/设置转换/幂等） |
+| `-w <目录> legacy-undo [报告JSON]` | 撤销旧导入（缺省最近一次，含转换回滚） |
+| `-w <目录> legacy-notes` / `legacy-refs` | 查看已转换旧便条与参考资料 |
 | `outline <文档>` / `today [日期]` / `stats` / `tasks` | 大纲 / 每日笔记 / 统计 / 待办汇总 |
 | `export <文档>` / `export-all` | 导出单篇 / 全部 HTML |
 | `templates` / `new-from <模板> [标题]` | 模板列表 / 按模板新建 |
