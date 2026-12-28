@@ -670,7 +670,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             .into(),
         );
-        let theme_file = app.borrow().ws.root().join(".eirvan/settings/theme.txt");
+        let theme_file = app.ws.root().join(".eirvan/settings/theme.txt");
         let _ = std::fs::write(&theme_file, if app.dark { "dark" } else { "light" });
         ui.set_status(
             if app.dark {
