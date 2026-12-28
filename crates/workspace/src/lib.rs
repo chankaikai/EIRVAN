@@ -2303,6 +2303,22 @@ impl Workspace {
         info
     }
 
+    /// 关于信息：版本、工作空间路径与各类对象数量、数据目录说明。
+    pub fn about_report(&self) -> String {
+        let (docs, assets, chars) = self.workspace_stats();
+        let plugins = self.list_plugins();
+        let enabled = plugins.iter().filter(|p| p.enabled).count();
+        let announcements = self.list_announcements();
+        let unread = announcements.iter().filter(|a| !a.read).count();
+        format!(
+            "# 关于 EIRVAN\n\n版本 {CURRENT_VERSION}（Rust + Slint 原生界面，无 WebView）\n工作空间：{}\n\n文档 {docs} 篇 · 资源 {assets} 个 · 全文 {chars} 字\n插件 {} 个（已启用 {enabled}）· 公告 {} 条（未读 {unread}）\n回收站 {} 篇\n\n数据目录：Documents/ 文档（普通 .md 文件）· Assets/ 资源 · Templates/ 用户模板 · Plugins/ 插件 · Announcements/ 公告 · Updates/ 更新清单 · Exports/ 导出 · .eirvan/ 内部数据（历史版本/回收站/设置/索引，可重建的缓存不在备份内）\n\n详细说明见仓库 docs/USAGE.md；顶栏「帮助」或 Ctrl+? 看快捷键。",
+            self.root.display(),
+            plugins.len(),
+            announcements.len(),
+            self.trash_count(),
+        )
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(

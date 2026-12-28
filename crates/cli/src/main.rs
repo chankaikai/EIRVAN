@@ -124,7 +124,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "announcements"
         | "announcements-read"
         | "announcement-sample"
-        | "check-update" => {
+        | "check-update"
+        | "about" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -428,6 +429,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "about" => println!("{}", ws.about_report()),
                 "check-update" => {
                     let u = ws.check_update();
                     println!("当前版本 {}", u.current);
