@@ -60,6 +60,7 @@ export component MainWindow inherits Window {
 
     callback open-doc(int);
     callback new-doc;
+    callback today;
     callback save;
     callback edited(string);
     callback search(string);
@@ -91,6 +92,7 @@ export component MainWindow inherits Window {
                     spacing: Theme.space;
                     alignment: start;
                     Btn { text: "新建文档  Ctrl+N"; clicked => { root.new-doc(); } }
+                    Btn { text: "今日笔记"; clicked => { root.today(); } }
                     Btn { text: "保存  Ctrl+S"; clicked => { root.save(); } }
                     Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
                     Text {

@@ -1631,6 +1631,72 @@ impl SearchIndex {
     }
 }
 
+
+/// 今天的日期（北京时间，YYYY-MM-DD）。
+pub fn today_beijing() -> String {
+    let secs = now_secs() + 8 * 3600;
+    let days = secs.div_euclid(86400);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y}-{m:02}-{d:02}")
+}
+
+/// 星期几（中文），date 为 YYYY-MM-DD。手算历法，无第三方日期库。
+pub fn weekday_zh(date: &str) -> Option<&'static str> {
+    let mut parts = date.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // days-from-civil（Howard Hinnant），1970-01-01 为周四
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = y_adj.div_euclid(400);
+    let yoe = y_adj.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(match days.rem_euclid(7) {
+        0 => "星期四",
+        1 => "星期五",
+        2 => "星期六",
+        3 => "星期日",
+        4 => "星期一",
+        5 => "星期二",
+        _ => "星期三",
+    })
+}
+
+impl Workspace {
+    /// 每日笔记：按日期标题打开已有日记，没有就用模板创建。
+    /// 同一天多次调用返回同一篇（幂等），不会建出重复日记。
+    pub fn open_or_create_daily(&mut self, date: &str) -> Result<ObjectId> {
+        let weekday = weekday_zh(date)
+            .ok_or_else(|| WorkspaceError::Invalid(format!("日期格式应为 YYYY-MM-DD：{date}")))?;
+        if let Some(doc) = self
+            .list_documents()
+            .iter()
+            .find(|d| d.display_name == date)
+        {
+            return Ok(doc.object_id);
+        }
+        let content = format!(
+            "# {date} {weekday}\n\n## 今日计划\n\n- [ ] \n\n## 记录\n\n\n#日记\n"
+        );
+        self.create_document(date, &content)
+    }
+}
+
 /// 双链（手册 38.7）：`[[目标]]`、`[[目标|别名]]`、`[[目标#标题]]`、
 /// `[[目标#标题|别名]]`、`[[目标^块ID]]`。`[[#标题]]` 表示本文内跳转。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1994,6 +2060,20 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn daily_note_is_idempotent_with_template() {
+        let (_d, mut ws) = fresh();
+        assert_eq!(weekday_zh("2026-12-28"), Some("星期一"));
+        let a = ws.open_or_create_daily("2026-12-28").unwrap();
+        let b = ws.open_or_create_daily("2026-12-28").unwrap();
+        assert_eq!(a, b);
+        let content = ws.read_document(a).unwrap();
+        assert!(content.contains("# 2026-12-28 星期一"));
+        assert!(content.contains("#日记"));
+        assert_eq!(ws.documents_with_tag("日记", true), vec![a]);
+        assert!(ws.open_or_create_daily("2026/12/28").is_err());
     }
 
     #[test]

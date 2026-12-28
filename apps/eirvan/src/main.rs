@@ -500,6 +500,17 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_today, |ui, app| {
+        let date = eirvan_workspace::today_beijing();
+        match app.ws.open_or_create_daily(&date) {
+            Ok(id) => {
+                refresh_tags(&ui, &mut app);
+                jump_to(&ui, &mut app, id);
+            }
+            Err(e) => ui.set_status(format!("今日笔记打开失败：{e}").into()),
+        }
+    });
+
     ui.run()
 }
 
