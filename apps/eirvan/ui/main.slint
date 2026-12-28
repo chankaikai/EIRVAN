@@ -223,6 +223,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "." { root.find-step(1); return accept; }
             if e.modifiers.control && e.text == "/" { root.find-step(-1); return accept; }
             if e.modifiers.control && e.text == ";" { root.focus-mode = false; goto-input.focus(); return accept; }
+            if e.modifiers.control && e.text == "m" { root.insert-snippet(3); return accept; }
             reject
         }
 
