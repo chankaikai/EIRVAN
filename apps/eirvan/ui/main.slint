@@ -83,6 +83,7 @@ export component MainWindow inherits Window {
     in-out property <length> editor-scroll-y;
     callback toggle-wrap;
     in property <bool> wrap-mode;
+    in-out property <length> cursor-y: -100px;
     in-out property <float> drag-last-x;
     in-out property <float> drag-last-y;
     callback pick-line(int);
@@ -435,7 +436,7 @@ export component MainWindow inherits Window {
                         background: Theme.surface;
                         Text {
                             x: 0;
-                            y: editor.content-y + 6px;
+                            y: root.editor-scroll-y + 6px;
                             width: 44px;
                             text: root.line-numbers;
                             font-size: root.editor-font-size;
@@ -443,13 +444,40 @@ export component MainWindow inherits Window {
                             horizontal-alignment: right;
                         }
                     }
-                    editor := TextEdit {
+                    Rectangle {
                         horizontal-stretch: 1;
-                        text <=> root.document;
-                        content-y <=> root.editor-scroll-y;
-                        wrap: root.wrap-mode ? word-wrap : no-wrap;
-                        font-size: root.editor-font-size;
-                        edited(t) => { root.edited(t); }
+                        clip: true;
+                        background: Theme.base;
+                        Rectangle {
+                            x: 0;
+                            y: root.cursor-y + root.editor-scroll-y + 4px;
+                            width: parent.width;
+                            height: root.editor-font-size * 1.25;
+                            background: Theme.elevated;
+                        }
+                        editor-scroll := ScrollView {
+                            width: parent.width;
+                            height: parent.height;
+                            content-y <=> root.editor-scroll-y;
+                            editor := TextInput {
+                                width: editor-scroll.visible-width;
+                                height: max(editor-scroll.visible-height, self.preferred-height);
+                                single-line: false;
+                                text <=> root.document;
+                                wrap: root.wrap-mode ? word-wrap : no-wrap;
+                                font-size: root.editor-font-size;
+                                color: Theme.text-primary;
+                                edited => { root.edited(self.text); }
+                                cursor-position-changed(cpos) => {
+                                    root.cursor-y = cpos.y;
+                                    if cpos.y + root.editor-scroll-y < 0px {
+                                        root.editor-scroll-y = -cpos.y;
+                                    } else if cpos.y + root.editor-scroll-y > editor-scroll.visible-height - root.editor-font-size * 1.5 {
+                                        root.editor-scroll-y = editor-scroll.visible-height - cpos.y - root.editor-font-size * 1.5;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 if !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && root.large-mode: VerticalLayout {
