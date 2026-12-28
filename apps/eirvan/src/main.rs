@@ -115,6 +115,9 @@ struct App {
     pending_probe: bool,
     last_sel_count: i64,
     clipboard: Option<arboard::Clipboard>,
+    nav_back: Vec<ObjectId>,
+    nav_fwd: Vec<ObjectId>,
+    nav_jump: bool,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -606,6 +609,17 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
     let Some(&id) = app.doc_ids.get(index) else {
         return;
     };
+    if !app.nav_jump {
+        if let Some(prev) = app.current_id {
+            if prev != id {
+                app.nav_back.push(prev);
+                if app.nav_back.len() > 100 {
+                    app.nav_back.remove(0);
+                }
+                app.nav_fwd.clear();
+            }
+        }
+    }
     // 切换文档前先自动保存未保存内容
     if app.dirty && app.current_id != Some(id) {
         save_current(ui, app, true);
@@ -757,6 +771,9 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_probe: false,
         last_sel_count: -1,
         clipboard: None,
+        nav_back: Vec::new(),
+        nav_fwd: Vec::new(),
+        nav_jump: false,
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -1738,7 +1755,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_show_help, |ui, app| {
-        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
+        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
         match slint::StyledText::from_markdown(help) {
             Ok(st) => ui.set_preview_text(st),
             Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(help)),
@@ -2273,6 +2290,31 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_settings_mode(false);
         ui.set_focus_mode(false);
         ui.set_status("已返回编辑".into());
+    });
+
+    on!(on_nav_back, |ui, app| {
+        if let Some(id) = app.nav_back.pop() {
+            if let Some(cur) = app.current_id {
+                app.nav_fwd.push(cur);
+            }
+            app.nav_jump = true;
+            jump_to(&ui, &mut app, id);
+            app.nav_jump = false;
+        } else {
+            ui.set_status("没有更早的浏览记录".into());
+        }
+    });
+    on!(on_nav_forward, |ui, app| {
+        if let Some(id) = app.nav_fwd.pop() {
+            if let Some(cur) = app.current_id {
+                app.nav_back.push(cur);
+            }
+            app.nav_jump = true;
+            jump_to(&ui, &mut app, id);
+            app.nav_jump = false;
+        } else {
+            ui.set_status("没有更晚的浏览记录".into());
+        }
     });
 
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机

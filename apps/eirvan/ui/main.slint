@@ -89,6 +89,8 @@ export component MainWindow inherits Window {
     in-out property <int> paste-counter;
     callback format-selection(int);
     callback escape-views;
+    callback nav-back;
+    callback nav-forward;
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -198,6 +200,8 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "," { root.toggle-settings(); return accept; }
             if e.text == "\u{1b}" { root.escape-views(); return accept; }
             if e.modifiers.control && e.text == "o" { root.focus-mode = false; search-input.focus(); return accept; }
+            if e.modifiers.control && e.text == "[" { root.nav-back(); return accept; }
+            if e.modifiers.control && e.text == "]" { root.nav-forward(); return accept; }
             reject
         }
 
@@ -212,6 +216,8 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         spacing: Theme.space;
                         alignment: start;
+                        Btn { text: "← 后退"; clicked => { root.nav-back(); } }
+                        Btn { text: "前进 →"; clicked => { root.nav-forward(); } }
                         Btn { text: "新建 Ctrl+N"; clicked => { root.new-doc(); } }
                         Btn { text: "今日笔记"; clicked => { root.today(); } }
                         Btn { text: "保存 Ctrl+S"; clicked => { root.save(); } }
