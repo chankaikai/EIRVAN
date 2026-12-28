@@ -194,6 +194,7 @@ pub struct Announcement {
     pub category: String,
     pub severity: String,
     pub published_at: i64,
+    pub read: bool,
 }
 
 pub struct Workspace {
@@ -2094,6 +2095,15 @@ impl Workspace {
     /// published_at/expires_at，时间戳为秒）。过期公告不展示；按严重等级
     /// Critical>Important>Notice>Info、发布时间新到旧排序。坏文件跳过。
     pub fn list_announcements(&self) -> Vec<Announcement> {
+        let read_set: std::collections::HashSet<String> =
+            std::fs::read_to_string(self.root.join(".eirvan/settings/announcements-read.txt"))
+                .map(|t| {
+                    t.lines()
+                        .map(|l| l.trim().to_string())
+                        .filter(|l| !l.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
         let dir = self.root.join("Announcements");
         let Ok(entries) = std::fs::read_dir(&dir) else {
             return Vec::new();
@@ -2145,6 +2155,11 @@ impl Workspace {
                     }
                 },
                 published_at: v["published_at"].as_i64().unwrap_or(0),
+                read: read_set.contains(&format!(
+                    "{}@{}",
+                    v["id"].as_str().unwrap_or_default(),
+                    v["revision"].as_u64().unwrap_or(1)
+                )),
             });
         }
         let rank = |sev: &str| match sev {
@@ -2154,11 +2169,40 @@ impl Workspace {
             _ => 0,
         };
         out.sort_by(|a, b| {
-            rank(&b.severity)
-                .cmp(&rank(&a.severity))
+            a.read
+                .cmp(&b.read)
+                .then(rank(&b.severity).cmp(&rank(&a.severity)))
                 .then(b.published_at.cmp(&a.published_at))
         });
         out
+    }
+
+    /// 公告标记已读（手册 22 章通知状态）：把当前全部公告的 id@revision 写入
+    /// .eirvan/settings/announcements-read.txt。新 revision 会重新变未读。
+    /// 返回本次新标记的条数。
+    pub fn mark_announcements_read(&self) -> Result<usize> {
+        let path = self.root.join(".eirvan/settings/announcements-read.txt");
+        let mut set: std::collections::BTreeSet<String> = std::fs::read_to_string(&path)
+            .map(|t| {
+                t.lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let before = set.len();
+        for a in self.list_announcements() {
+            set.insert(format!("{}@{}", a.id, a.revision));
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| WorkspaceError::Io {
+                path: parent.to_path_buf(),
+                source: e,
+            })?;
+        }
+        let body = set.iter().cloned().collect::<Vec<_>>().join("\n");
+        eirvan_storage::atomic_write(&path, body.as_bytes())?;
+        Ok(set.len() - before)
     }
 
     pub fn doctor_report(&self) -> String {

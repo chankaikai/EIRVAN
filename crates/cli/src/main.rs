@@ -70,7 +70,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
         | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks"
         | "plugins" | "plugin-toggle" | "plugin-sample" | "plugin-commands"
-        | "plugin-permissions" | "plugin-uninstall" | "announcements" => {
+        | "plugin-permissions" | "plugin-uninstall" | "announcements" | "announcements-read" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -374,6 +374,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "announcements-read" => {
+                    let n = ws.mark_announcements_read().map_err(|e| e.to_string())?;
+                    println!("已标记 {n} 条公告为已读");
+                }
                 "announcements" => {
                     let anns = ws.list_announcements();
                     if anns.is_empty() {
@@ -381,7 +385,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     }
                     for a in anns {
                         println!(
-                            "[{}][{}] {}（{} rev{}）{}",
+                            "{}[{}][{}] {}（{} rev{}）{}",
+                            if a.read { "" } else { "[未读]" },
                             a.severity,
                             a.category,
                             a.title,
