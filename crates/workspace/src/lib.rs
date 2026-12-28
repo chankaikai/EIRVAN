@@ -2766,6 +2766,22 @@ impl Workspace {
                 signature,
             )),
         };
+        // 更新灰度：rollout 百分比，按 工作空间ID+版本 分桶
+        let rollout = v["rollout"].as_u64().unwrap_or(100).min(100);
+        if rollout < 100 && info.has_update {
+            let h =
+                sha256_hex(format!("{}:update:{}", self.meta.workspace_id, info.latest).as_bytes());
+            let bucket = u64::from_str_radix(&h[..8], 16).unwrap_or(0) % 100;
+            if bucket >= rollout {
+                info.has_update = false;
+                if info.error.is_empty() {
+                    info.error = format!(
+                        "新版本 {} 灰度发布中（{rollout}%），本工作空间暂未轮到",
+                        info.latest
+                    );
+                }
+            }
+        }
         // 已配置可信公钥时，签名无效的清单不提示更新（防伪造）
         if trusted_key.is_some() && info.signed != Some(true) {
             info.has_update = false;
