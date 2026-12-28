@@ -97,6 +97,7 @@ export component MainWindow inherits Window {
     callback rename-tag(string);
     callback clean-orphans;
     callback empty-trash;
+    callback restore-all-trash;
     callback toggle-unresolved;
     callback random-doc;
     callback export-tag(string);
@@ -607,6 +608,7 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             spacing: 4px;
                             Text { text: "回收站（点击恢复）"; color: Theme.text-secondary; vertical-alignment: center; }
+                            Btn { text: "全部恢复"; clicked => { root.restore-all-trash(); } }
                             Btn { text: "清空"; clicked => { root.empty-trash(); } }
                         }
                         ListView {

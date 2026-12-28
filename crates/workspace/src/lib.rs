@@ -1773,6 +1773,32 @@ impl Workspace {
         self.export_docs_html(docs, &sub, &format!("标签 #{clean}"))
     }
 
+    /// 导出收藏文档为 HTML 包到 `Exports/favorites/`（读设置里的收藏列表）。
+    pub fn export_favorites_html(&self) -> Result<(usize, PathBuf)> {
+        let fav_file = self.root.join(".eirvan/settings/favorites.txt");
+        let ids: Vec<ObjectId> = std::fs::read_to_string(&fav_file)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.trim().parse().ok())
+            .collect();
+        let docs: Vec<&ObjectRecord> = self
+            .list_documents()
+            .into_iter()
+            .filter(|d| ids.contains(&d.object_id))
+            .collect();
+        self.export_docs_html(docs, "Exports/favorites", "收藏")
+    }
+
+    /// 恢复回收站全部文档，返回篇数。
+    pub fn restore_all_trashed(&mut self) -> Result<usize> {
+        let ids: Vec<ObjectId> = self.list_trashed().iter().map(|r| r.object_id).collect();
+        let n = ids.len();
+        for id in ids {
+            self.restore_document(id)?;
+        }
+        Ok(n)
+    }
+
     fn export_docs_html(
         &self,
         docs: Vec<&ObjectRecord>,
@@ -3075,6 +3101,19 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn restore_all_and_favorites_export() {
+        let (_t, mut ws) = fresh();
+        let a = ws.create_document("甲", "正文").unwrap();
+        ws.trash_document(a).unwrap();
+        assert_eq!(ws.restore_all_trashed().unwrap(), 1);
+        let settings = ws.root().join(".eirvan/settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        std::fs::write(settings.join("favorites.txt"), format!("{a}\n")).unwrap();
+        let (n, _) = ws.export_favorites_html().unwrap();
+        assert_eq!(n, 1);
     }
 
     #[test]

@@ -62,7 +62,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
         | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
         | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "export-tag"
-        | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" => {
+        | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
+        | "tag-stats" | "restore-all" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -332,6 +333,23 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "clean-orphans" => {
                     let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;
                     println!("已清理 {n} 个未引用资源到回收站");
+                }
+                "export-favorites" => {
+                    let (n, dir) = ws.export_favorites_html().map_err(|e| e.to_string())?;
+                    println!("已导出收藏 {n} 篇到 {}", dir.display());
+                }
+                "tag-stats" => {
+                    let mut tags = ws.all_tags();
+                    tags.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+                    for (tag, n) in tags {
+                        println!("#{tag}\t{n} 篇");
+                    }
+                }
+                "restore-all" => {
+                    println!(
+                        "已恢复 {} 篇",
+                        ws.restore_all_trashed().map_err(|e| e.to_string())?
+                    );
                 }
                 "week" => {
                     println!("今日净增 {} 字", ws.written_today_chars());

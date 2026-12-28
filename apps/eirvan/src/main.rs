@@ -1632,6 +1632,17 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_status(format!("本篇已替换 {n} 处（旧版在时光机）").into());
     });
 
+    on!(on_restore_all_trash, |ui, app| {
+        match app.ws.restore_all_trashed() {
+            Ok(n) => {
+                refresh_docs(&ui, &mut app);
+                refresh_history_trash(&ui, &mut app);
+                ui.set_status(format!("回收站已全部恢复 {n} 篇").into());
+            }
+            Err(e) => ui.set_status(format!("恢复失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
