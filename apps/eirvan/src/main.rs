@@ -1202,6 +1202,18 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_status(format!("字号 {}", app.font_size as i32).into());
     });
 
+    on!(on_export_all, |ui, app| {
+        if app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.export_all_html() {
+            Ok((n, path)) => {
+                ui.set_status(format!("已导出 {n} 篇，目录页 {}", path.display()).into())
+            }
+            Err(e) => ui.set_status(format!("导出全部失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {

@@ -91,6 +91,7 @@ export component MainWindow inherits Window {
     callback find-in-doc(string);
     callback open-find-hit(int);
     callback font-delta(int);
+    callback export-all;
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
@@ -150,6 +151,7 @@ export component MainWindow inherits Window {
                     Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
                     Btn { text: "A-"; clicked => { root.font-delta(-1); } }
                     Btn { text: "A+"; clicked => { root.font-delta(1); } }
+                    Btn { text: "导出全部"; clicked => { root.export-all(); } }
                     LineEdit {
                         width: 220px;
                         text <=> root.current-title;

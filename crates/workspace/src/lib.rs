@@ -1536,6 +1536,43 @@ impl Workspace {
         Ok(path)
     }
 
+    /// 导出全部文档为 HTML 并生成目录页 index.html。
+    /// 同名文档在本次导出内加序号；重复导出覆盖同名文件（整站刷新）。
+    pub fn export_all_html(&self) -> Result<(usize, PathBuf)> {
+        let dir = self.root.join("Exports");
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let mut used: std::collections::HashSet<String> = Default::default();
+        let mut links = String::new();
+        let docs = self.list_documents();
+        for doc in &docs {
+            let content = self.read_document(doc.object_id)?;
+            let html = markdown_to_html(&doc.display_name, &content);
+            let stem = sanitize_title(&doc.display_name).unwrap_or_else(|_| "导出".to_owned());
+            let mut name = format!("{stem}.html");
+            let mut n = 2;
+            while used.contains(&name) || name == "index.html" {
+                name = format!("{stem} ({n}).html");
+                n += 1;
+            }
+            used.insert(name.clone());
+            eirvan_storage::atomic_write(&dir.join(&name), html.as_bytes())?;
+            links.push_str(&format!(
+                "<li><a href=\"{}\">{}</a></li>\n",
+                escape_html(&name),
+                escape_html(&doc.display_name)
+            ));
+        }
+        let index = format!(
+            "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
+<title>EIRVAN 导出目录</title></head><body><h1>EIRVAN 导出目录</h1>\
+<p>共 {} 篇文档</p><ul>\n{links}</ul></body></html>\n",
+            docs.len()
+        );
+        let index_path = dir.join("index.html");
+        eirvan_storage::atomic_write(&index_path, index.as_bytes())?;
+        Ok((docs.len(), index_path))
+    }
+
     /// 全空间统计：(文档数, 资源数, 全部文档去空白总字数)。
     /// 会逐篇读文档，大空间请按需调用，不要放在编辑热路径上。
     pub fn workspace_stats(&self) -> (usize, usize, usize) {
@@ -2795,6 +2832,18 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn export_all_html_with_index() {
+        let (_d, mut ws) = fresh();
+        ws.create_document("甲", "# 甲").unwrap();
+        ws.create_document("乙", "正文").unwrap();
+        let (n, index) = ws.export_all_html().unwrap();
+        assert_eq!(n, 3); // 欢迎 + 甲 + 乙
+        let text = std::fs::read_to_string(&index).unwrap();
+        assert!(text.contains("甲.html") && text.contains("乙.html"));
+        assert!(index.parent().unwrap().join("甲.html").exists());
     }
 
     #[test]
