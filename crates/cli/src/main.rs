@@ -127,7 +127,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "check-update"
         | "about"
         | "code-blocks"
-        | "code-stats" => {
+        | "code-stats"
+        | "portable-manifest" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -432,6 +433,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
                 "about" => println!("{}", ws.about_report()),
+                "portable-manifest" => match ws.portable_manifest() {
+                    Ok((path, count)) => {
+                        println!("便携包清单已生成（{count} 个文件）：{}", path.display())
+                    }
+                    Err(e) => println!("生成失败：{e}"),
+                },
                 "code-stats" => {
                     let stats = ws.code_stats();
                     if stats.is_empty() {

@@ -2381,6 +2381,52 @@ impl Workspace {
         out
     }
 
+    /// 便携包清单（手册安装章节第一步）：版本 + 文档/资源文件清单
+    /// （相对路径/大小/SHA-256）写到 Exports/portable-manifest.json。
+    /// 返回 (路径, 文件数)。
+    pub fn portable_manifest(&self) -> Result<(PathBuf, usize)> {
+        let mut files = Vec::new();
+        let mut add = |rel: &str| -> Result<()> {
+            let full = self.root.join(rel);
+            if let Ok(meta) = std::fs::metadata(&full) {
+                files.push(serde_json::json!({
+                    "path": rel,
+                    "size": meta.len(),
+                    "sha256": hash_file(&full)?,
+                }));
+            }
+            Ok(())
+        };
+        for doc in self.list_documents() {
+            add(&doc.relative_path.clone())?;
+        }
+        for asset in self.list_assets() {
+            add(&asset.relative_path.clone())?;
+        }
+        let manifest = serde_json::json!({
+            "schema_version": 1,
+            "product": "EIRVAN",
+            "version": CURRENT_VERSION,
+            "generated_at": now_secs(),
+            "workspace": self.root.display().to_string(),
+            "files": files,
+        });
+        let dir = self.root.join("Exports");
+        std::fs::create_dir_all(&dir).map_err(|e| WorkspaceError::Io {
+            path: dir.clone(),
+            source: e,
+        })?;
+        let path = dir.join("portable-manifest.json");
+        let count = manifest["files"].as_array().map(|a| a.len()).unwrap_or(0);
+        eirvan_storage::atomic_write(
+            &path,
+            serde_json::to_string_pretty(&manifest)
+                .unwrap_or_default()
+                .as_bytes(),
+        )?;
+        Ok((path, count))
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(
