@@ -1773,6 +1773,81 @@ impl Workspace {
         self.export_docs_html(docs, &sub, &format!("标签 #{clean}"))
     }
 
+    /// 内容完全相同的文档分组（每组标题列表）。
+    pub fn duplicate_documents(&self) -> Vec<Vec<String>> {
+        use std::collections::HashMap;
+        let mut by_content: HashMap<String, Vec<String>> = HashMap::new();
+        for doc in self.list_documents() {
+            if let Ok(content) = self.read_document(doc.object_id) {
+                if !content.trim().is_empty() {
+                    by_content
+                        .entry(content)
+                        .or_default()
+                        .push(doc.display_name.clone());
+                }
+            }
+        }
+        let mut groups: Vec<Vec<String>> =
+            by_content.into_values().filter(|g| g.len() > 1).collect();
+        groups.sort();
+        groups
+    }
+
+    /// 失效资源引用：正文引用了 Assets/... 但文件不存在（文档名, 引用路径）。
+    pub fn broken_asset_refs(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for doc in self.list_documents() {
+            let Ok(content) = self.read_document(doc.object_id) else {
+                continue;
+            };
+            for part in content.split("](").skip(1) {
+                if let Some(end) = part.find(')') {
+                    let target = part[..end].trim();
+                    if target.starts_with("Assets/") && !self.root.join(target).exists() {
+                        out.push((doc.display_name.clone(), target.to_owned()));
+                    }
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// 空文档（正文为空或只有标题）标题列表。
+    pub fn empty_documents(&self) -> Vec<String> {
+        self.list_documents()
+            .iter()
+            .filter(|doc| {
+                self.read_document(doc.object_id)
+                    .map(|c| {
+                        c.lines().all(|l| {
+                            let t = l.trim();
+                            t.is_empty() || t.starts_with('#')
+                        })
+                    })
+                    .unwrap_or(false)
+            })
+            .map(|doc| doc.display_name.clone())
+            .collect()
+    }
+
+    /// 把空文档移入回收站，返回篇数。
+    pub fn trash_empty_documents(&mut self) -> Result<usize> {
+        let names = self.empty_documents();
+        let ids: Vec<ObjectId> = self
+            .list_documents()
+            .iter()
+            .filter(|d| names.contains(&d.display_name))
+            .map(|d| d.object_id)
+            .collect();
+        let n = ids.len();
+        for id in ids {
+            self.trash_document(id)?;
+        }
+        Ok(n)
+    }
+
     /// 合并两篇为新文档（原文档保留），返回新 ID。
     pub fn merge_documents(&mut self, a: ObjectId, b: ObjectId) -> Result<ObjectId> {
         let ra = self.record(a)?.clone();
@@ -3200,6 +3275,20 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn duplicates_broken_empty() {
+        let (_t, mut ws) = fresh();
+        ws.create_document("甲", "相同正文 ![图](Assets/Images/no.png)")
+            .unwrap();
+        ws.create_document("乙", "相同正文 ![图](Assets/Images/no.png)")
+            .unwrap();
+        ws.create_document("空", "# 空\n").unwrap();
+        assert_eq!(ws.duplicate_documents().len(), 1);
+        assert_eq!(ws.broken_asset_refs().len(), 2);
+        assert!(ws.empty_documents().contains(&"空".to_owned()));
+        assert_eq!(ws.trash_empty_documents().unwrap(), 1);
     }
 
     #[test]

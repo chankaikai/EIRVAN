@@ -64,7 +64,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "export-tag"
         | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
         | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
-        | "month" => {
+        | "month" | "duplicates" | "broken-refs" | "empty-docs" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -334,6 +334,28 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "clean-orphans" => {
                     let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;
                     println!("已清理 {n} 个未引用资源到回收站");
+                }
+                "duplicates" => {
+                    for group in ws.duplicate_documents() {
+                        println!("{}", group.join(" = "));
+                    }
+                }
+                "broken-refs" => {
+                    for (doc, target) in ws.broken_asset_refs() {
+                        println!("{doc}\t{target}");
+                    }
+                }
+                "empty-docs" => {
+                    if params.iter().any(|p| p == "--trash") {
+                        println!(
+                            "已移入回收站 {} 篇",
+                            ws.trash_empty_documents().map_err(|e| e.to_string())?
+                        );
+                    } else {
+                        for name in ws.empty_documents() {
+                            println!("{name}");
+                        }
+                    }
                 }
                 "merge" => {
                     let a = find(&ws, params.first().ok_or("用法：merge <甲> <乙>")?)?;
