@@ -355,7 +355,9 @@ pub fn list_continuation(prev: &str, new: &str) -> Option<(String, usize)> {
     let indent_len = line.len() - line.trim_start().len();
     let indent = &line[..indent_len];
     let rest = &line[indent_len..];
-    let marker = if let Some(after) = rest
+    let marker = if rest.starts_with("> ") && !rest[2..].trim().is_empty() {
+        "> ".to_string()
+    } else if let Some(after) = rest
         .strip_prefix("- [ ] ")
         .or_else(|| rest.strip_prefix("- [x] "))
         .or_else(|| rest.strip_prefix("- [X] "))
