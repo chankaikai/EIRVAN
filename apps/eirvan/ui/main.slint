@@ -91,6 +91,7 @@ export component MainWindow inherits Window {
     callback escape-views;
     callback nav-back;
     callback nav-forward;
+    callback find-step(int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -205,6 +206,8 @@ export component MainWindow inherits Window {
             if e.modifiers.control && (e.text == "=" || e.text == "+") { root.font-delta(1); return accept; }
             if e.modifiers.control && e.text == "-" { root.font-delta(-1); return accept; }
             if e.modifiers.control && e.text == "0" { root.font-delta(0); return accept; }
+            if e.modifiers.control && e.text == "." { root.find-step(1); return accept; }
+            if e.modifiers.control && e.text == "/" { root.find-step(-1); return accept; }
             reject
         }
 
@@ -740,9 +743,15 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         padding: 6px;
                         spacing: 6px;
-                        find-input := LineEdit {
-                            placeholder-text: "文档内查找 Ctrl+F，回车";
-                            accepted(t) => { root.find-in-doc(t); }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            find-input := LineEdit {
+                                horizontal-stretch: 1;
+                                placeholder-text: "文档内查找 Ctrl+F，回车";
+                                accepted(t) => { root.find-in-doc(t); }
+                            }
+                            Btn { text: "↑"; clicked => { root.find-step(-1); } }
+                            Btn { text: "↓"; clicked => { root.find-step(1); } }
                         }
                         HorizontalLayout {
                             spacing: 4px;

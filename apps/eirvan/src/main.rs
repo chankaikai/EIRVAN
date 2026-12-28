@@ -103,6 +103,7 @@ struct App {
     tasks_mode: bool,
     task_refs: Vec<(ObjectId, usize)>,
     find_lines: Vec<usize>,
+    find_pos: i32,
     pending_empty_trash: bool,
     pending_clean_empty: bool,
     unresolved_mode: bool,
@@ -759,6 +760,7 @@ fn main() -> Result<(), slint::PlatformError> {
         tasks_mode: false,
         task_refs: Vec::new(),
         find_lines: Vec::new(),
+        find_pos: -1,
         pending_empty_trash: false,
         pending_clean_empty: false,
         unresolved_mode: false,
@@ -1427,6 +1429,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let ql = q.to_lowercase();
         let mut rows: Vec<SharedString> = Vec::new();
         app.find_lines.clear();
+        app.find_pos = -1;
         if !q.trim().is_empty() {
             for (i, line) in content.lines().enumerate() {
                 if line.to_lowercase().contains(&ql) {
@@ -1442,7 +1445,31 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_find_rows(ModelRc::new(VecModel::from(rows)));
         ui.set_status(format!("文档内查找「{q}」：{n} 行命中").into());
     });
+    on!(on_find_step, |ui, app, step| {
+        let n = app.find_lines.len() as i32;
+        if n == 0 {
+            ui.set_status("先 Ctrl+F 查找，再用 ↑↓ 跳转命中".into());
+            return;
+        }
+        app.find_pos = if app.find_pos < 0 {
+            if step > 0 {
+                0
+            } else {
+                n - 1
+            }
+        } else {
+            (app.find_pos + step).rem_euclid(n)
+        };
+        let line = app.find_lines[app.find_pos as usize];
+        if app.large {
+            ui.set_lines_viewport_y(-(line as f32) * 22.0);
+        } else {
+            ui.set_editor_scroll_y(-(line as f32) * app.font_size * 1.25);
+        }
+        ui.set_status(format!("第 {}/{} 处命中 · 第 {} 行", app.find_pos + 1, n, line + 1).into());
+    });
     on!(on_open_find_hit, |ui, app, idx| {
+        app.find_pos = idx;
         if let Some(line) = app.find_lines.get(idx as usize).copied() {
             if app.large {
                 ui.set_lines_viewport_y(-(line as f32) * 22.0);
@@ -1759,7 +1786,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_show_help, |ui, app| {
-        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
+        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
         match slint::StyledText::from_markdown(help) {
             Ok(st) => ui.set_preview_text(st),
             Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(help)),
