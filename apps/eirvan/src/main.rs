@@ -32,7 +32,7 @@ struct LineModel {
 }
 
 impl LineModel {
-    fn new(text: String) -> Self {
+    fn new(text: Rc<str>) -> Self {
         let mut offsets = vec![0u32];
         for (i, b) in text.bytes().enumerate() {
             if b == b'\n' && i + 1 < text.len() {
@@ -40,7 +40,7 @@ impl LineModel {
             }
         }
         Self {
-            text: Rc::from(text.as_str()),
+            text,
             offsets: Rc::new(offsets),
             notify: ModelNotify::default(),
         }
@@ -87,6 +87,8 @@ struct App {
     version_ts: Vec<u64>,
     trashed_ids: Vec<ObjectId>,
     asset_refs: Vec<String>,
+    large_text: Rc<str>,
+    edit_line: Option<usize>,
     current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
@@ -322,10 +324,16 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
             app.large = lines > LARGE_LINE_THRESHOLD || content.len() > LARGE_BYTE_THRESHOLD;
             ui.set_current_title(title.into());
             if app.large {
-                ui.set_lines(ModelRc::new(LineModel::new(content)));
+                app.large_text = Rc::from(content.as_str());
+                app.edit_line = None;
+                ui.set_lines(ModelRc::new(LineModel::new(app.large_text.clone())));
                 ui.set_document(SharedString::default());
                 ui.set_large_mode(true);
-                ui.set_status(format!("大文件模式（行虚拟化，只读）：{lines} 行").into());
+                ui.set_edit_line_label("未选中行".into());
+                ui.set_edit_line_text(SharedString::default());
+                ui.set_status(
+                    format!("大文件模式（行虚拟化）：{lines} 行，点一行在底部编辑").into(),
+                );
             } else {
                 let chars = content.chars().count();
                 ui.set_document(content.into());
@@ -359,6 +367,8 @@ fn main() -> Result<(), slint::PlatformError> {
         version_ts: Vec::new(),
         trashed_ids: Vec::new(),
         asset_refs: Vec::new(),
+        large_text: Rc::from(""),
+        edit_line: None,
         current_id: None,
         filter: Filter::All,
         active: None,
@@ -407,7 +417,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_save, |ui, app| {
         if app.large {
-            ui.set_status("大文件模式为只读，未保存".into());
+            ui.set_status("大文件逐行编辑：点一行改完回车即保存".into());
             return;
         }
         let Some(index) = app.active else { return };
@@ -584,6 +594,40 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_document(text.into());
         app.dirty = true;
         ui.set_status("已插入资源引用（Ctrl+S 保存）".into());
+    });
+
+    on!(on_pick_line, |ui, app, i| {
+        let index = i as usize;
+        let line_text = app
+            .large_text
+            .lines()
+            .nth(index)
+            .unwrap_or_default()
+            .to_owned();
+        app.edit_line = Some(index);
+        ui.set_edit_line_label(format!("第 {} 行", index + 1).into());
+        ui.set_edit_line_text(line_text.into());
+    });
+    on!(on_apply_line, |ui, app, text| {
+        let (Some(id), Some(index)) = (app.current_id, app.edit_line) else {
+            ui.set_status("先点选一行再编辑".into());
+            return;
+        };
+        let Some(updated) = eirvan_workspace::replace_line(&app.large_text, index, &text) else {
+            ui.set_status("行号越界，未保存".into());
+            return;
+        };
+        match app.ws.save_document(id, &updated) {
+            Ok(()) => {
+                app.large_text = Rc::from(updated.as_str());
+                ui.set_lines(ModelRc::new(LineModel::new(app.large_text.clone())));
+                refresh_links(&ui, &mut app, id);
+                refresh_outline(&ui, &mut app, id);
+                refresh_history_trash(&ui, &mut app);
+                ui.set_status(format!("第 {} 行已保存（旧版在时光机）", index + 1).into());
+            }
+            Err(e) => ui.set_status(format!("保存失败：{e}").into()),
+        }
     });
 
     ui.run()

@@ -1711,6 +1711,37 @@ impl Workspace {
     }
 }
 
+
+/// 替换指定行（0 起）的内容，保留原换行符；行号越界返回 None。
+/// 大文档逐行编辑用：只动一行，不重排全文。
+pub fn replace_line(content: &str, line_index: usize, new_text: &str) -> Option<String> {
+    let mut out = String::with_capacity(content.len() + new_text.len());
+    for (i, part) in content.split_inclusive('\n').enumerate() {
+        if i == line_index {
+            out.push_str(new_text.trim_end_matches(['\n', '\r']));
+            if part.ends_with("\r\n") {
+                out.push_str("\r\n");
+            } else if part.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(part);
+        }
+    }
+    // 最后一行无换行且正好是目标行时 split_inclusive 已覆盖；
+    // 内容以换行结尾时多出的空行也可编辑（追加行）
+    if line_index == content.matches('\n').count() && content.ends_with('\n') {
+        out.push_str(new_text.trim_end_matches(['\n', '\r']));
+        out.push('\n');
+        return Some(out);
+    }
+    if line_index < content.split_inclusive('\n').count() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
 /// 双链（手册 38.7）：`[[目标]]`、`[[目标|别名]]`、`[[目标#标题]]`、
 /// `[[目标#标题|别名]]`、`[[目标^块ID]]`。`[[#标题]]` 表示本文内跳转。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2080,6 +2111,14 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn replace_line_keeps_newlines_and_bounds() {
+        assert_eq!(replace_line("甲\n乙\n丙", 1, "乙改").unwrap(), "甲\n乙改\n丙");
+        assert_eq!(replace_line("甲\r\n乙\r\n", 0, "甲改").unwrap(), "甲改\r\n乙\r\n");
+        assert_eq!(replace_line("甲\n", 1, "新行").unwrap(), "甲\n新行\n");
+        assert!(replace_line("甲\n乙", 5, "x").is_none());
     }
 
     #[test]

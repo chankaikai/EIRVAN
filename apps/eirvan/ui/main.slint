@@ -58,6 +58,8 @@ export component MainWindow inherits Window {
     in property <[string]> lines;
     in-out property <string> document;
     in-out property <length> lines-viewport-y;
+    in property <string> edit-line-label;
+    in-out property <string> edit-line-text;
 
     callback open-doc(int);
     callback new-doc;
@@ -68,6 +70,8 @@ export component MainWindow inherits Window {
     callback pick-tag(int);
     callback import-asset(string);
     callback insert-asset(int);
+    callback pick-line(int);
+    callback apply-line(string);
     callback clear-filter;
     callback open-heading(int);
     callback open-link(int);
@@ -192,18 +196,41 @@ export component MainWindow inherits Window {
                     wrap: word-wrap;
                     edited(t) => { root.edited(t); }
                 }
-                if root.large-mode: ListView {
+                if root.large-mode: VerticalLayout {
                     horizontal-stretch: 1;
-                    content-y <=> root.lines-viewport-y;
-                    for line in root.lines: Rectangle {
-                        height: 22px;
+                    ListView {
+                        vertical-stretch: 1;
+                        content-y <=> root.lines-viewport-y;
+                        for line[i] in root.lines: Rectangle {
+                            height: 22px;
+                            HorizontalLayout {
+                                padding-left: Theme.space;
+                                Text {
+                                    text: line;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            TouchArea { clicked => { root.pick-line(i); } }
+                        }
+                    }
+                    Rectangle {
+                        height: 40px;
+                        background: Theme.surface;
                         HorizontalLayout {
-                            padding-left: Theme.space;
+                            padding: 4px;
+                            spacing: 6px;
                             Text {
-                                text: line;
-                                color: Theme.text-primary;
+                                text: root.edit-line-label;
+                                color: Theme.text-secondary;
                                 vertical-alignment: center;
-                                overflow: elide;
+                            }
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.edit-line-text;
+                                placeholder-text: "点上面任意一行，在这里改，回车保存";
+                                accepted(t) => { root.apply-line(t); }
                             }
                         }
                     }
