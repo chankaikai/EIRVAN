@@ -120,6 +120,7 @@ export component MainWindow inherits Window {
     in-out property <string> replace-to;
     in property <[TagItem]> templates;
     in property <string> stats-label;
+    in property <float> goal-progress: -1;
     in property <string> theme-label;
     callback clear-filter;
     callback open-heading(int);
@@ -613,6 +614,20 @@ export component MainWindow inherits Window {
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
+                    }
+                    if root.goal-progress >= 0: Rectangle {
+                        width: 120px;
+                        height: 8px;
+                        y: 10px;
+                        background: Theme.elevated;
+                        border-radius: 4px;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * min(root.goal-progress, 1.0);
+                            height: parent.height;
+                            background: Theme.accent;
+                            border-radius: 4px;
+                        }
                     }
                     Text {
                         text: root.stats-label;

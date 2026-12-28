@@ -994,6 +994,11 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_show_stats, |ui, app| {
         let (docs, assets, total) = app.ws.workspace_stats();
         let today = app.ws.written_today_chars();
+        ui.set_goal_progress(if app.daily_goal > 0 {
+            (today.max(0) as f32 / app.daily_goal as f32).min(1.0)
+        } else {
+            -1.0
+        });
         let goal_note = if app.daily_goal > 0 {
             format!(
                 " · 目标 {} 字（{}%）",
