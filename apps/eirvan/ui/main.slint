@@ -157,6 +157,7 @@ export component MainWindow inherits Window {
     callback split-current;
     callback merge-with(string);
     callback show-hot;
+    callback show-plugins;
     callback show-health-detail;
     callback clean-empty-docs;
     callback show-tag-stats;
@@ -282,6 +283,7 @@ export component MainWindow inherits Window {
                         Btn { text: "本周汇总"; clicked => { root.show-week(); } }
                         Btn { text: "按标题拆分"; clicked => { root.split-current(); } }
                         Btn { text: "链接最热榜"; clicked => { root.show-hot(); } }
+                        Btn { text: "插件列表"; clicked => { root.show-plugins(); } }
                         Btn { text: "健康明细"; clicked => { root.show-health-detail(); } }
                         Btn { text: "清理空文档"; clicked => { root.clean-empty-docs(); } }
                         Btn { text: "标签统计"; clicked => { root.show-tag-stats(); } }

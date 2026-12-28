@@ -170,6 +170,19 @@ pub fn sanitize_title(title: &str) -> Result<String> {
     Ok(stem)
 }
 
+#[derive(Debug, Clone)]
+pub struct PluginInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub permissions: Vec<String>,
+    pub commands: Vec<String>,
+    pub valid: bool,
+    pub error: String,
+    pub folder: String,
+}
+
 pub struct Workspace {
     root: PathBuf,
     meta: WorkspaceMeta,
@@ -1796,6 +1809,119 @@ impl Workspace {
     }
 
     /// 健康检查汇总文本。
+
+    /// 插件发现与 Manifest 验证（手册 20.4）：扫描工作空间 Plugins/*/eirvan.plugin.json，
+    /// 校验 schema_version、插件 ID、语义化版本、API 版本与权限声明。
+    /// 未通过验证的插件标记 valid=false 并给出原因，绝不启动。
+    pub fn list_plugins(&self) -> Vec<PluginInfo> {
+        let dir = self.root.join("Plugins");
+        let mut out = Vec::new();
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return out;
+        };
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        for d in dirs {
+            let manifest = d.join("eirvan.plugin.json");
+            let folder = d
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let mut info = PluginInfo {
+                id: String::new(),
+                name: folder.clone(),
+                version: String::new(),
+                author: String::new(),
+                permissions: Vec::new(),
+                commands: Vec::new(),
+                valid: false,
+                error: String::new(),
+                folder,
+            };
+            let raw = match std::fs::read_to_string(&manifest) {
+                Ok(r) => r,
+                Err(_) => {
+                    info.error = "缺少 eirvan.plugin.json".into();
+                    out.push(info);
+                    continue;
+                }
+            };
+            let v: serde_json::Value = match serde_json::from_str(&raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    info.error = format!("Manifest JSON 无效：{e}");
+                    out.push(info);
+                    continue;
+                }
+            };
+            let get = |path: &[&str]| -> String {
+                let mut cur = &v;
+                for k in path {
+                    cur = &cur[*k];
+                }
+                cur.as_str().unwrap_or_default().to_string()
+            };
+            info.id = get(&["plugin", "id"]);
+            let name = get(&["plugin", "name"]);
+            if !name.is_empty() {
+                info.name = name;
+            }
+            info.version = get(&["plugin", "version"]);
+            info.author = get(&["plugin", "author"]);
+            if let Some(arr) = v["permissions"].as_array() {
+                info.permissions = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect();
+            }
+            if let Some(arr) = v["contributions"]["commands"].as_array() {
+                info.commands = arr
+                    .iter()
+                    .filter_map(|x| {
+                        x.as_str()
+                            .map(|s| s.to_string())
+                            .or_else(|| x["id"].as_str().map(|s| s.to_string()))
+                    })
+                    .collect();
+            }
+            let mut problems: Vec<String> = Vec::new();
+            if v["schema_version"].as_u64() != Some(1) {
+                problems.push("schema_version 不是 1".into());
+            }
+            if info.id.is_empty() || !info.id.contains('.') {
+                problems.push("插件 ID 缺失或不是反向域名形式".into());
+            }
+            let ver_ok = {
+                let parts: Vec<&str> = info.version.split('.').collect();
+                parts.len() == 3 && parts.iter().all(|p| p.parse::<u64>().is_ok())
+            };
+            if !ver_ok {
+                problems.push("版本号不是 MAJOR.MINOR.PATCH".into());
+            }
+            let api_ok = v["compatibility"]["api_versions"]
+                .as_array()
+                .map(|a| a.iter().any(|x| x.as_str() == Some("1")))
+                .unwrap_or(false);
+            if !api_ok {
+                problems.push("API 版本不兼容（需要 1）".into());
+            }
+            if info.permissions.iter().any(|p| p == "*" || p == "all") {
+                problems.push("权限声明过宽（不允许 * / all）".into());
+            }
+            if problems.is_empty() {
+                info.valid = true;
+            } else {
+                info.error = problems.join("；");
+            }
+            out.push(info);
+        }
+        out
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(
@@ -3761,5 +3887,28 @@ mod tests {
         let out = ws.outgoing_links(src).unwrap();
         assert_eq!(out[0].target_id, None);
         assert_eq!(out[0].candidates.len(), 2);
+    }
+    #[test]
+    fn plugins_discovery_and_validation() {
+        let (_t, ws) = fresh();
+        assert!(ws.list_plugins().is_empty());
+        let dir = ws.root().join("Plugins/demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("eirvan.plugin.json"), r#"{"schema_version":1,"plugin":{"id":"com.example.demo","name":"Demo","version":"1.2.3","author":"Me"},"compatibility":{"api_versions":["1"]},"runtime":{"type":"wasm","entry":"plugin.wasm"},"permissions":["documents.read"],"contributions":{"commands":[{"id":"demo.hello"}]}}"#).unwrap();
+        let bad = ws.root().join("Plugins/bad");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(
+            bad.join("eirvan.plugin.json"),
+            r#"{"schema_version":2,"plugin":{"id":"bad","version":"x"},"permissions":["*"]}"#,
+        )
+        .unwrap();
+        let list = ws.list_plugins();
+        assert_eq!(list.len(), 2);
+        let demo = list.iter().find(|p| p.folder == "demo").unwrap();
+        assert!(demo.valid);
+        assert_eq!(demo.commands, vec!["demo.hello".to_string()]);
+        let badp = list.iter().find(|p| p.folder == "bad").unwrap();
+        assert!(!badp.valid);
+        assert!(badp.error.contains("schema_version"));
     }
 }

@@ -68,7 +68,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "export-tag"
         | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
         | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
-        | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks" => {
+        | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks"
+        | "plugins" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -372,6 +373,27 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "plugins" => {
+                    let list = ws.list_plugins();
+                    if list.is_empty() {
+                        println!("没有插件（把插件放进工作空间 Plugins/ 文件夹）");
+                    }
+                    for p in list {
+                        if p.valid {
+                            println!(
+                                "{} {} v{} 作者 {} 权限 [{}] 命令 [{}]",
+                                p.id,
+                                p.name,
+                                p.version,
+                                p.author,
+                                p.permissions.join(","),
+                                p.commands.join(",")
+                            );
+                        } else {
+                            println!("{}（{}）未通过验证：{}", p.name, p.folder, p.error);
+                        }
+                    }
+                }
                 "export-tasks" => {
                     let (n, path) = ws.export_open_tasks().map_err(|e| e.to_string())?;
                     println!("已导出未完成待办 {n} 项到 {}", path.display());
