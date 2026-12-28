@@ -97,6 +97,7 @@ export component MainWindow inherits Window {
     callback doc-action(int, int);
     callback tag-action(int, int);
     callback trash-action(int, int);
+    callback version-action(int, int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -875,7 +876,12 @@ export component MainWindow inherits Window {
                         }
                         ListView {
                             height: 120px;
-                            for v[i] in root.versions: Rectangle {
+                            for v[i] in root.versions: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "恢复到此版"; activated => { root.version-action(i, 0); } }
+                                    MenuItem { title: "查看此版内容"; activated => { root.version-action(i, 1); } }
+                                }
+                                Rectangle {
                                 height: 30px;
                                 VerticalLayout {
                                     padding-left: Theme.space;
@@ -883,6 +889,7 @@ export component MainWindow inherits Window {
                                     Text { text: v.note; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
                                 }
                                 TouchArea { clicked => { root.restore-version(i); } }
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }

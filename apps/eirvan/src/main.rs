@@ -1109,6 +1109,34 @@ fn main() -> Result<(), slint::PlatformError> {
             Err(e) => ui.set_status(format!("恢复失败：{e}").into()),
         }
     });
+    on!(on_version_action, |ui, app, i, kind| {
+        let (Some(id), Some(&ts)) = (app.current_id, app.version_ts.get(i as usize)) else {
+            return;
+        };
+        if kind == 0 {
+            match app.ws.restore_version(id, ts) {
+                Ok(()) => {
+                    if let Some(index) = app.doc_ids.iter().position(|&d| d == id) {
+                        open_doc(&ui, &mut app, index);
+                    }
+                    ui.set_status(format!("已恢复到 {} 的版本", fmt_ts_ms(ts)).into());
+                }
+                Err(e) => ui.set_status(format!("恢复失败：{e}").into()),
+            }
+        } else {
+            match app.ws.read_version(id, ts) {
+                Ok(content) => {
+                    let text = format!("# {} 的版本（只读查看）\n\n{content}", fmt_ts_ms(ts));
+                    ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+                    ui.set_has_preview_image(false);
+                    app.preview_mode = true;
+                    ui.set_preview_mode(true);
+                    ui.set_status("正在查看旧版，点「返回编辑」退出，不影响当前内容".into());
+                }
+                Err(e) => ui.set_status(format!("读取失败：{e}").into()),
+            }
+        }
+    });
     on!(on_restore_trashed, |ui, app, i| {
         let Some(&id) = app.trashed_ids.get(i as usize) else {
             return;
