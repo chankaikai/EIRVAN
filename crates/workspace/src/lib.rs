@@ -1267,6 +1267,80 @@ impl Workspace {
     /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
     /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    /// 全空间待办汇总：所有 `- [ ]` / `- [x]` 行（跳过代码块），
+    /// 未完成在前。返回（文档ID, 文档名, 行号0起, 文本, 是否完成）。
+    pub fn all_tasks(&self) -> Vec<(ObjectId, String, usize, String, bool)> {
+        let mut out = Vec::new();
+        for doc in self.list_documents() {
+            let Ok(content) = self.read_document(doc.object_id) else {
+                continue;
+            };
+            let mut in_code = false;
+            for (i, line) in content.lines().enumerate() {
+                let t = line.trim_start();
+                if t.starts_with("```") {
+                    in_code = !in_code;
+                    continue;
+                }
+                if in_code {
+                    continue;
+                }
+                for (mark, done) in [
+                    ("- [ ] ", false),
+                    ("- [x] ", true),
+                    ("- [X] ", true),
+                    ("* [ ] ", false),
+                    ("* [x] ", true),
+                ] {
+                    if let Some(rest) = t.strip_prefix(mark) {
+                        out.push((
+                            doc.object_id,
+                            doc.display_name.clone(),
+                            i,
+                            rest.trim().to_owned(),
+                            done,
+                        ));
+                    }
+                }
+            }
+        }
+        out.sort_by_key(|t| t.4);
+        out
+    }
+
+    /// 切换某行待办的勾选状态，写回原文（进时光机）。
+    pub fn toggle_task(&mut self, id: ObjectId, line_index: usize) -> Result<bool> {
+        let content = self.read_document(id)?;
+        let line = content
+            .lines()
+            .nth(line_index)
+            .ok_or_else(|| WorkspaceError::Invalid("行号超出范围".into()))?;
+        let (from, to, now_done) = if line.contains("- [ ]") {
+            ("- [ ]", "- [x]", true)
+        } else if line.contains("- [x]") || line.contains("- [X]") {
+            (
+                if line.contains("- [x]") {
+                    "- [x]"
+                } else {
+                    "- [X]"
+                },
+                "- [ ]",
+                false,
+            )
+        } else if line.contains("* [ ]") {
+            ("* [ ]", "* [x]", true)
+        } else if line.contains("* [x]") {
+            ("* [x]", "* [ ]", false)
+        } else {
+            return Err(WorkspaceError::Invalid("该行不是待办".into()));
+        };
+        let new_line = line.replacen(from, to, 1);
+        let new_content = replace_line(&content, line_index, &new_line)
+            .ok_or_else(|| WorkspaceError::Invalid("行号超出范围".into()))?;
+        self.save_document(id, &new_content)?;
+        Ok(now_done)
+    }
+
     /// 复制文档：新对象 ID、标题加「副本」后缀（重名自动加序号），
     /// 内容相同，历史从新文档自己的初始版本开始。
     pub fn duplicate_document(&mut self, id: ObjectId) -> Result<ObjectId> {
@@ -2721,6 +2795,24 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn tasks_collect_and_toggle() {
+        let (_d, mut ws) = fresh();
+        let a = ws
+            .create_document(
+                "计划",
+                "- [ ] 写代码\n- [x] 喝水\n```\n- [ ] 代码里不算\n```",
+            )
+            .unwrap();
+        let tasks = ws.all_tasks();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].3, "写代码");
+        assert!(!tasks[0].4 && tasks[1].4);
+        assert!(ws.toggle_task(a, 0).unwrap());
+        assert!(ws.read_document(a).unwrap().contains("- [x] 写代码"));
+        assert!(!ws.toggle_task(a, 0).unwrap());
     }
 
     #[test]

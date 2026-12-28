@@ -85,10 +85,15 @@ export component MainWindow inherits Window {
     callback toggle-favorite;
     callback import-dir(string);
     callback duplicate-doc;
+    callback toggle-tasks;
+    callback toggle-task(int);
+    callback open-task-doc(int);
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
     in property <bool> graph-mode;
+    in property <bool> tasks-mode;
+    in property <[string]> task-rows;
     in property <[GraphNode]> graph-nodes;
     in property <[GraphEdge]> graph-edges;
     in-out property <string> replace-from;
@@ -134,6 +139,7 @@ export component MainWindow inherits Window {
                     Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
                     Btn { text: "导出 HTML Ctrl+E"; clicked => { root.export-html(); } }
                     Btn { text: root.graph-mode ? "返回编辑" : "关系图谱"; clicked => { root.toggle-graph(); } }
+                    Btn { text: root.tasks-mode ? "返回编辑" : "待办汇总"; clicked => { root.toggle-tasks(); } }
                     Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
                     Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
                     LineEdit {
@@ -269,13 +275,13 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { width: 1px; background: Theme.border; }
                 // 编辑区：普通文档可编辑；大文件走行虚拟化
-                if !root.graph-mode && !root.large-mode: editor := TextEdit {
+                if !root.graph-mode && !root.tasks-mode && !root.large-mode: editor := TextEdit {
                     horizontal-stretch: 1;
                     text <=> root.document;
                     wrap: word-wrap;
                     edited(t) => { root.edited(t); }
                 }
-                if !root.graph-mode && root.large-mode: VerticalLayout {
+                if !root.graph-mode && !root.tasks-mode && root.large-mode: VerticalLayout {
                     horizontal-stretch: 1;
                     ListView {
                         vertical-stretch: 1;
@@ -311,6 +317,24 @@ export component MainWindow inherits Window {
                                 placeholder-text: "点上面任意一行，在这里改，回车保存";
                                 accepted(t) => { root.apply-line(t); }
                             }
+                        }
+                    }
+                }
+                if root.tasks-mode && !root.graph-mode: ListView {
+                    horizontal-stretch: 1;
+                    for row[i] in root.task-rows: Rectangle {
+                        height: 30px;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            spacing: 8px;
+                            Text {
+                                text: row;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Btn { text: "勾选/取消"; clicked => { root.toggle-task(i); } }
+                            Btn { text: "打开"; clicked => { root.open-task-doc(i); } }
                         }
                     }
                 }

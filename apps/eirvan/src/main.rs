@@ -93,6 +93,8 @@ struct App {
     template_names: Vec<String>,
     pending_replace: Option<(String, String)>,
     graph_ids: Vec<ObjectId>,
+    tasks_mode: bool,
+    task_refs: Vec<(ObjectId, usize)>,
     graph_mode: bool,
     sort_recent: bool,
     recent: Vec<ObjectId>,
@@ -566,6 +568,8 @@ fn main() -> Result<(), slint::PlatformError> {
         template_names: Vec::new(),
         pending_replace: None,
         graph_ids: Vec::new(),
+        tasks_mode: false,
+        task_refs: Vec::new(),
         graph_mode: false,
         sort_recent: false,
         recent: Vec::new(),
@@ -1086,6 +1090,48 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status("已复制并打开副本".into());
             }
             Err(e) => ui.set_status(format!("复制失败：{e}").into()),
+        }
+    });
+
+    fn refresh_tasks(ui: &MainWindow, app: &mut App) {
+        let tasks = app.ws.all_tasks();
+        let open = tasks.iter().filter(|t| !t.4).count();
+        app.task_refs = tasks.iter().map(|t| (t.0, t.2)).collect();
+        let rows: Vec<SharedString> = tasks
+            .iter()
+            .map(|t| format!("{} {}（{}）", if t.4 { "☑" } else { "☐" }, t.3, t.1).into())
+            .collect();
+        ui.set_task_rows(ModelRc::new(VecModel::from(rows)));
+        ui.set_status(format!("待办汇总：未完成 {open} 项，共 {} 项", tasks.len()).into());
+    }
+    on!(on_toggle_tasks, |ui, app| {
+        app.tasks_mode = !app.tasks_mode;
+        if app.tasks_mode && app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        ui.set_tasks_mode(app.tasks_mode);
+        if app.tasks_mode {
+            refresh_tasks(&ui, &mut app);
+        }
+    });
+    on!(on_toggle_task, |ui, app, idx: i32| {
+        if let Some((id, line)) = app.task_refs.get(idx as usize).copied() {
+            match app.ws.toggle_task(id, line) {
+                Ok(_) => refresh_tasks(&ui, &mut app),
+                Err(e) => ui.set_status(format!("切换失败：{e}").into()),
+            }
+        }
+    });
+    on!(on_open_task_doc, |ui, app, idx: i32| {
+        if let Some((id, _)) = app.task_refs.get(idx as usize).copied() {
+            app.tasks_mode = false;
+            ui.set_tasks_mode(false);
+            app.filter = Filter::All;
+            ui.set_filter_label(SharedString::default());
+            refresh_docs(&ui, &mut app);
+            if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
+                open_doc(&ui, &mut app, pos);
+            }
         }
     });
 
