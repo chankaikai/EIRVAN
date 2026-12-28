@@ -99,6 +99,7 @@ export component MainWindow inherits Window {
     callback trash-action(int, int);
     callback version-action(int, int);
     callback copy-asset-path(int);
+    callback copy-heading-link(int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -816,7 +817,12 @@ export component MainWindow inherits Window {
                         Text { text: "大纲"; color: Theme.text-secondary; }
                         ListView {
                             vertical-stretch: 1;
-                            for h[i] in root.outline: Rectangle {
+                            for h[i] in root.outline: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "跳到该标题"; activated => { root.open-heading(i); } }
+                                    MenuItem { title: "复制标题锚点链接"; activated => { root.copy-heading-link(i); } }
+                                }
+                                Rectangle {
                                 height: 26px;
                                 HorizontalLayout {
                                     padding-left: Theme.space;
@@ -828,6 +834,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 TouchArea { clicked => { root.open-heading(i); } }
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }

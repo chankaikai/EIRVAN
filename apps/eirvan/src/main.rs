@@ -82,6 +82,7 @@ struct App {
     doc_ids: Vec<ObjectId>,
     tag_names: Vec<String>,
     heading_lines: Vec<usize>,
+    heading_texts: Vec<String>,
     link_targets: Vec<Option<ObjectId>>,
     link_names: Vec<String>,
     link_ambiguous: Vec<bool>,
@@ -443,6 +444,7 @@ fn refresh_assets(ui: &MainWindow, app: &mut App) {
 fn refresh_outline(ui: &MainWindow, app: &mut App, id: ObjectId) {
     let outline = app.ws.document_outline(id).unwrap_or_default();
     app.heading_lines = outline.iter().map(|h| h.line).collect();
+    app.heading_texts = outline.iter().map(|h| h.text.clone()).collect();
     let items: Vec<LinkItem> = outline
         .iter()
         .map(|h| LinkItem {
@@ -740,6 +742,7 @@ fn main() -> Result<(), slint::PlatformError> {
         doc_ids: Vec::new(),
         tag_names: Vec::new(),
         heading_lines: Vec::new(),
+        heading_texts: Vec::new(),
         link_targets: Vec::new(),
         link_names: Vec::new(),
         link_ambiguous: Vec::new(),
@@ -2297,6 +2300,27 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_copy_heading_link, |ui, app, i| {
+        let (Some(text), Some(id)) = (app.heading_texts.get(i as usize).cloned(), app.current_id)
+        else {
+            return;
+        };
+        let title = app
+            .ws
+            .list_documents()
+            .into_iter()
+            .find(|d| d.object_id == id)
+            .map(|d| d.display_name.clone())
+            .unwrap_or_default();
+        let link = format!("[[{title}#{text}]]");
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = app.clipboard.as_mut() {
+            let _ = c.set_text(link.clone());
+            ui.set_status(format!("已复制 {link}").into());
+        }
+    });
     on!(on_copy_asset_path, |ui, app, i| {
         let Some(rel) = app.asset_paths.get(i as usize).cloned() else {
             return;
