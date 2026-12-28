@@ -70,7 +70,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
         | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks"
         | "plugins" | "plugin-toggle" | "plugin-sample" | "plugin-commands"
-        | "plugin-permissions" | "plugin-uninstall" => {
+        | "plugin-permissions" | "plugin-uninstall" | "announcements" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -374,6 +374,27 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "announcements" => {
+                    let anns = ws.list_announcements();
+                    if anns.is_empty() {
+                        println!("没有公告（把公告 JSON 放进工作空间 Announcements/ 文件夹）");
+                    }
+                    for a in anns {
+                        println!(
+                            "[{}][{}] {}（{} rev{}）{}",
+                            a.severity,
+                            a.category,
+                            a.title,
+                            a.id,
+                            a.revision,
+                            if a.summary.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" — {}", a.summary)
+                            }
+                        );
+                    }
+                }
                 "plugin-uninstall" => {
                     let id = params
                         .first()

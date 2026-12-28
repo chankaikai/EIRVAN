@@ -184,6 +184,18 @@ pub struct PluginInfo {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct Announcement {
+    pub id: String,
+    pub revision: u64,
+    pub title: String,
+    pub summary: String,
+    pub body: String,
+    pub category: String,
+    pub severity: String,
+    pub published_at: i64,
+}
+
 pub struct Workspace {
     root: PathBuf,
     meta: WorkspaceMeta,
@@ -2075,6 +2087,78 @@ impl Workspace {
         })?;
         let _ = self.set_plugin_enabled(id, true);
         Ok(dest)
+    }
+
+    /// 公告读取（手册 22.3 公告对象模型）：扫描工作空间 Announcements/*.json，
+    /// 每文件一条公告（id/revision/title/summary/body/category/severity/
+    /// published_at/expires_at，时间戳为秒）。过期公告不展示；按严重等级
+    /// Critical>Important>Notice>Info、发布时间新到旧排序。坏文件跳过。
+    pub fn list_announcements(&self) -> Vec<Announcement> {
+        let dir = self.root.join("Announcements");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let now = now_secs();
+        let mut out = Vec::new();
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.extension().map(|x| x != "json").unwrap_or(true) {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let get = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+            let id = get("id");
+            let title = get("title");
+            if id.is_empty() || title.is_empty() {
+                continue;
+            }
+            if let Some(exp) = v["expires_at"].as_i64() {
+                if exp > 0 && exp < now {
+                    continue;
+                }
+            }
+            out.push(Announcement {
+                id,
+                revision: v["revision"].as_u64().unwrap_or(1),
+                title,
+                summary: get("summary"),
+                body: get("body"),
+                category: {
+                    let c = get("category");
+                    if c.is_empty() {
+                        "产品公告".into()
+                    } else {
+                        c
+                    }
+                },
+                severity: {
+                    let sev = get("severity");
+                    if ["Info", "Notice", "Important", "Critical"].contains(&sev.as_str()) {
+                        sev
+                    } else {
+                        "Info".into()
+                    }
+                },
+                published_at: v["published_at"].as_i64().unwrap_or(0),
+            });
+        }
+        let rank = |sev: &str| match sev {
+            "Critical" => 3,
+            "Important" => 2,
+            "Notice" => 1,
+            _ => 0,
+        };
+        out.sort_by(|a, b| {
+            rank(&b.severity)
+                .cmp(&rank(&a.severity))
+                .then(b.published_at.cmp(&a.published_at))
+        });
+        out
     }
 
     pub fn doctor_report(&self) -> String {
