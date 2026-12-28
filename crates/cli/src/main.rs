@@ -125,7 +125,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "announcements-read"
         | "announcement-sample"
         | "check-update"
-        | "about" => {
+        | "about"
+        | "code-blocks" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -430,6 +431,24 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
                 "about" => println!("{}", ws.about_report()),
+                "code-blocks" => {
+                    let key = params.first().map(String::as_str).unwrap_or("");
+                    match find(&ws, key) {
+                        Ok(id) => {
+                            let blocks = ws.code_blocks(id).unwrap_or_default();
+                            if blocks.is_empty() {
+                                println!("这篇文档没有代码块");
+                            }
+                            for (lang, start, lines, first) in blocks {
+                                println!(
+                                    "[{}] 第{start}行起 {lines} 行：{first}",
+                                    if lang.is_empty() { "无语言" } else { &lang }
+                                );
+                            }
+                        }
+                        Err(e) => println!("{e}"),
+                    }
+                }
                 "check-update" => {
                     let u = ws.check_update();
                     println!("当前版本 {}", u.current);

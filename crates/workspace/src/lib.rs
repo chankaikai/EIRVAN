@@ -197,6 +197,37 @@ pub struct Announcement {
     pub read: bool,
 }
 
+/// 解析 Markdown 围栏代码块：(语言, 起始行 1-based, 行数, 首行预览)。
+pub fn parse_code_blocks(content: &str) -> Vec<(String, usize, usize, String)> {
+    let mut out = Vec::new();
+    let mut in_block: Option<(String, usize, Vec<String>)> = None;
+    for (i, line) in content.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if let Some((lang, start, lines)) = &mut in_block {
+            if trimmed.starts_with("```") {
+                let first = lines.first().cloned().unwrap_or_default();
+                out.push((lang.clone(), *start, lines.len(), first));
+                in_block = None;
+            } else {
+                lines.push(line.to_string());
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("```") {
+            let lang = rest
+                .trim()
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            in_block = Some((lang, i + 1, Vec::new()));
+        }
+    }
+    if let Some((lang, start, lines)) = in_block {
+        let first = lines.first().cloned().unwrap_or_default();
+        out.push((lang, start, lines.len(), first));
+    }
+    out
+}
+
 pub const CURRENT_VERSION: &str = "0.1.0";
 
 #[derive(Debug, Clone)]
@@ -2317,6 +2348,13 @@ impl Workspace {
             announcements.len(),
             self.trash_count(),
         )
+    }
+
+    /// 文档代码块清单（手册第 19 章代码运行系统第一步）：只识别不执行。
+    /// 返回 (语言, 起始行(1-based), 行数, 首行预览)。
+    pub fn code_blocks(&self, id: ObjectId) -> Result<Vec<(String, usize, usize, String)>> {
+        let content = self.read_document(id)?;
+        Ok(parse_code_blocks(&content))
     }
 
     pub fn doctor_report(&self) -> String {
