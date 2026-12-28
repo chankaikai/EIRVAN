@@ -123,7 +123,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "plugin-uninstall"
         | "announcements"
         | "announcements-read"
-        | "announcement-sample" => {
+        | "announcement-sample"
+        | "check-update" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -427,6 +428,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "check-update" => {
+                    let u = ws.check_update();
+                    println!("当前版本 {}", u.current);
+                    if !u.error.is_empty() {
+                        println!("{}", u.error);
+                    } else if u.has_update {
+                        println!("有新版本 {}：{}", u.latest, u.notes);
+                        if !u.download_url.is_empty() {
+                            println!("下载：{}", u.download_url);
+                        }
+                    } else {
+                        println!("已是最新版本（清单版本 {}）", u.latest);
+                    }
+                }
                 "announcement-sample" => match ws.create_sample_announcement() {
                     Ok(path) => println!("示例公告已生成：{}", path.display()),
                     Err(e) => println!("{e}"),

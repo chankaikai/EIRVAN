@@ -197,6 +197,18 @@ pub struct Announcement {
     pub read: bool,
 }
 
+pub const CURRENT_VERSION: &str = "0.1.0";
+
+#[derive(Debug, Clone)]
+pub struct UpdateInfo {
+    pub current: String,
+    pub latest: String,
+    pub has_update: bool,
+    pub notes: String,
+    pub download_url: String,
+    pub error: String,
+}
+
 pub struct Workspace {
     root: PathBuf,
     meta: WorkspaceMeta,
@@ -2240,6 +2252,55 @@ impl Workspace {
         );
         eirvan_storage::atomic_write(&path, body.as_bytes())?;
         Ok(path)
+    }
+
+    /// 更新检查（手册第 23 章 / 33.12.2 更新清单）：读工作空间
+    /// Updates/latest.json（version/notes/download_url/sha256/platform），
+    /// 与当前版本做语义化版本比较。只提示，不自动下载安装；
+    /// 清单签名验证是后续步骤，当前结果仅供参考。
+    pub fn check_update(&self) -> UpdateInfo {
+        let mut info = UpdateInfo {
+            current: CURRENT_VERSION.into(),
+            latest: String::new(),
+            has_update: false,
+            notes: String::new(),
+            download_url: String::new(),
+            error: String::new(),
+        };
+        let path = self.root.join("Updates/latest.json");
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(r) => r,
+            Err(_) => {
+                info.error = "没有本地更新清单（Updates/latest.json）".into();
+                return info;
+            }
+        };
+        let v: serde_json::Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                info.error = format!("更新清单 JSON 无效：{e}");
+                return info;
+            }
+        };
+        info.latest = v["version"].as_str().unwrap_or_default().to_string();
+        info.notes = v["notes"].as_str().unwrap_or_default().to_string();
+        info.download_url = v["download_url"].as_str().unwrap_or_default().to_string();
+        let parse = |s: &str| -> Option<(u64, u64, u64)> {
+            let parts: Vec<&str> = s.trim().trim_start_matches('v').split('.').collect();
+            if parts.len() != 3 {
+                return None;
+            }
+            Some((
+                parts[0].parse().ok()?,
+                parts[1].parse().ok()?,
+                parts[2].parse().ok()?,
+            ))
+        };
+        match (parse(&info.latest), parse(CURRENT_VERSION)) {
+            (Some(latest), Some(current)) => info.has_update = latest > current,
+            _ => info.error = "清单版本号不是 MAJOR.MINOR.PATCH".into(),
+        }
+        info
     }
 
     pub fn doctor_report(&self) -> String {

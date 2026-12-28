@@ -3,7 +3,7 @@
 这份文档随功能更新：每完成一个新功能，这里就补一节，写清
 **在哪操作、怎么操作、会发生什么、要注意什么**。
 
-最后更新：2026-12-28（示例公告生成）
+最后更新：2026-12-28（更新系统第一步）
 
 ---
 
@@ -523,3 +523,12 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 orphans
 - 命令行：`eirvan announcements`。
 - 当前只读本地文件；后台推送、签名验证、灰度是后续步骤。公告内容只展示文本，不执行其中任何脚本或命令。
 - 已读状态：未读公告排在前面并标「未读」；在界面打开「公告」看完即自动标记已读（存 `.eirvan/settings/announcements-read.txt`，按 id+revision），公告出新 revision 会重新变未读。命令行 `eirvan announcements-read` 手动全部标记。启动时若有未读公告，状态栏会提示条数（优先于备份提醒）。顶栏「生成示例公告」在 `Announcements/welcome.json` 生成示例（已存在不覆盖），命令行 `eirvan announcement-sample`。
+
+
+## 更新系统（手册第 23 章，第一步）
+
+本地更新清单：把 `latest.json` 放进工作空间 `Updates/`，字段：`version`（语义化版本）、`notes`（更新说明）、`download_url`、`sha256`、`platform`。
+
+- 顶栏第二行「检查更新」：预览区显示当前版本与清单版本对比，有新版显示更新说明和下载地址；只提示，不自动下载安装。
+- 命令行：`eirvan check-update`。
+- 当前只读本地清单；在线获取、签名验证、增量下载与回滚是后续步骤，未签名清单的结果仅供参考。
