@@ -976,6 +976,43 @@ impl Workspace {
         Ok(out)
     }
 
+    /// 回收站里有多少项（文档 + 已清理资源）。
+    pub fn trash_count(&self) -> usize {
+        self.objects
+            .iter()
+            .filter(|o| o.lifecycle_state == LifecycleState::Trashed)
+            .count()
+    }
+
+    /// 清空回收站：真删回收站文档文件与已清理资源文件，并移除注册记录。
+    /// 不可恢复；调用方应先确认。返回删除项数。
+    pub fn empty_trash(&mut self) -> Result<usize> {
+        let trashed: Vec<ObjectId> = self
+            .objects
+            .iter()
+            .filter(|o| o.lifecycle_state == LifecycleState::Trashed)
+            .map(|o| o.object_id)
+            .collect();
+        let trash_dir = self.root.join(TRASH_REL);
+        for id in &trashed {
+            let f = trash_dir.join(format!("{id}.md"));
+            if f.exists() {
+                std::fs::remove_file(&f).map_err(io(&f))?;
+            }
+        }
+        let assets_dir = trash_dir.join("assets");
+        if assets_dir.exists() {
+            std::fs::remove_dir_all(&assets_dir).map_err(io(&assets_dir))?;
+        }
+        let n = trashed.len();
+        self.objects
+            .retain(|o| o.lifecycle_state != LifecycleState::Trashed);
+        if n > 0 {
+            self.save_registry()?;
+        }
+        Ok(n)
+    }
+
     /// 清理孤立资源：文件移到 `.eirvan/trash/assets/`（不真删，可手动找回），
     /// 注册表标记为回收站状态。返回清理个数。被引用的资源绝不动。
     pub fn trash_orphan_assets(&mut self) -> Result<usize> {
@@ -2863,6 +2900,17 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn empty_trash_removes_files_and_records() {
+        let (_d, mut ws) = fresh();
+        let a = ws.create_document("待删", "x").unwrap();
+        ws.trash_document(a).unwrap();
+        assert_eq!(ws.trash_count(), 1);
+        assert_eq!(ws.empty_trash().unwrap(), 1);
+        assert_eq!(ws.trash_count(), 0);
+        assert!(ws.list_trashed().is_empty());
     }
 
     #[test]

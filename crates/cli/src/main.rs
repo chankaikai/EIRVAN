@@ -61,7 +61,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone"
         | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
         | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
-        | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "clean-orphans" => {
+        | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "clean-orphans"
+        | "empty-trash" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -316,6 +317,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     let id = ws.open_or_create_daily(&date).map_err(|e| e.to_string())?;
                     println!("{id}  {date} 每日笔记已就绪");
                     println!("{}", ws.read_document(id).map_err(|e| e.to_string())?);
+                }
+                "empty-trash" => {
+                    if !params.iter().any(|p| p == "--yes") {
+                        println!(
+                            "回收站有 {} 项。确认清空（不可恢复）请加 --yes",
+                            ws.trash_count()
+                        );
+                    } else {
+                        let n = ws.empty_trash().map_err(|e| e.to_string())?;
+                        println!("回收站已清空，删除 {n} 项");
+                    }
                 }
                 "clean-orphans" => {
                     let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;

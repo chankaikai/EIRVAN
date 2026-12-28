@@ -96,6 +96,7 @@ export component MainWindow inherits Window {
     callback milestone(string);
     callback rename-tag(string);
     callback clean-orphans;
+    callback empty-trash;
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
@@ -517,7 +518,11 @@ export component MainWindow inherits Window {
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }
-                        Text { text: "回收站（点击恢复）"; color: Theme.text-secondary; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Text { text: "回收站（点击恢复）"; color: Theme.text-secondary; vertical-alignment: center; }
+                            Btn { text: "清空"; clicked => { root.empty-trash(); } }
+                        }
                         ListView {
                             height: 90px;
                             for t[i] in root.trashed: Rectangle {

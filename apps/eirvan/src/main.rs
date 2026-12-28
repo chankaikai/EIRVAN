@@ -98,6 +98,7 @@ struct App {
     tasks_mode: bool,
     task_refs: Vec<(ObjectId, usize)>,
     find_lines: Vec<usize>,
+    pending_empty_trash: bool,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -626,6 +627,7 @@ fn main() -> Result<(), slint::PlatformError> {
         tasks_mode: false,
         task_refs: Vec::new(),
         find_lines: Vec::new(),
+        pending_empty_trash: false,
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -1350,6 +1352,28 @@ fn main() -> Result<(), slint::PlatformError> {
                 );
             }
             Err(e) => ui.set_status(format!("清理失败：{e}").into()),
+        }
+    });
+
+    on!(on_empty_trash, |ui, app| {
+        let n = app.ws.trash_count();
+        if n == 0 {
+            app.pending_empty_trash = false;
+            ui.set_status("回收站是空的".into());
+            return;
+        }
+        if !app.pending_empty_trash {
+            app.pending_empty_trash = true;
+            ui.set_status(format!("回收站有 {n} 项，清空后不可恢复。再点一次「清空」确认").into());
+            return;
+        }
+        app.pending_empty_trash = false;
+        match app.ws.empty_trash() {
+            Ok(n) => {
+                refresh_history_trash(&ui, &mut app);
+                ui.set_status(format!("回收站已清空，删除 {n} 项").into());
+            }
+            Err(e) => ui.set_status(format!("清空失败：{e}").into()),
         }
     });
 
