@@ -142,6 +142,7 @@ export component MainWindow inherits Window {
     callback toggle-unresolved;
     callback toggle-palette;
     callback paste-image() -> bool;
+    callback files-dropped(data-transfer);
     callback palette-filter(string);
     callback run-command(int);
     callback random-doc;
@@ -1107,6 +1108,15 @@ export component MainWindow inherits Window {
                     Btn { text: "选区字数"; clicked => { root.count-selection(); } }
                     Btn { text: "全空间统计"; clicked => { root.show-stats(); } }
                 }
+            }
+        }
+
+        // 拖拽文件导入：拖 .md/图片等文件进窗口
+        DropArea {
+            can-drop(event) => { return DragAction.copy; }
+            dropped(event) => {
+                root.files-dropped(event.data);
+                return DragAction.copy;
             }
         }
     }
