@@ -181,6 +181,7 @@ pub struct PluginInfo {
     pub valid: bool,
     pub error: String,
     pub folder: String,
+    pub enabled: bool,
 }
 
 pub struct Workspace {
@@ -1814,6 +1815,15 @@ impl Workspace {
     /// 校验 schema_version、插件 ID、语义化版本、API 版本与权限声明。
     /// 未通过验证的插件标记 valid=false 并给出原因，绝不启动。
     pub fn list_plugins(&self) -> Vec<PluginInfo> {
+        let disabled: std::collections::HashSet<String> =
+            std::fs::read_to_string(self.root.join(".eirvan/settings/plugins-disabled.txt"))
+                .map(|t| {
+                    t.lines()
+                        .map(|l| l.trim().to_string())
+                        .filter(|l| !l.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
         let dir = self.root.join("Plugins");
         let mut out = Vec::new();
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -1841,6 +1851,7 @@ impl Workspace {
                 valid: false,
                 error: String::new(),
                 folder,
+                enabled: true,
             };
             let raw = match std::fs::read_to_string(&manifest) {
                 Ok(r) => r,
@@ -1917,9 +1928,38 @@ impl Workspace {
             } else {
                 info.error = problems.join("；");
             }
+            info.enabled = info.valid && !disabled.contains(&info.id);
             out.push(info);
         }
         out
+    }
+
+    /// 插件启用/禁用（手册 20.5 生命周期 Disabled）：状态存
+    /// .eirvan/settings/plugins-disabled.txt（每行一个插件 ID）。返回切换后是否启用。
+    pub fn set_plugin_enabled(&self, id: &str, enabled: bool) -> Result<bool> {
+        let path = self.root.join(".eirvan/settings/plugins-disabled.txt");
+        let mut set: std::collections::BTreeSet<String> = std::fs::read_to_string(&path)
+            .map(|t| {
+                t.lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if enabled {
+            set.remove(id);
+        } else {
+            set.insert(id.to_string());
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| WorkspaceError::Io {
+                path: parent.to_path_buf(),
+                source: e,
+            })?;
+        }
+        let body = set.iter().cloned().collect::<Vec<_>>().join("\n");
+        eirvan_storage::atomic_write(&path, body.as_bytes())?;
+        Ok(enabled)
     }
 
     pub fn doctor_report(&self) -> String {
@@ -3910,5 +3950,17 @@ mod tests {
         let badp = list.iter().find(|p| p.folder == "bad").unwrap();
         assert!(!badp.valid);
         assert!(badp.error.contains("schema_version"));
+        assert!(demo.enabled);
+        ws.set_plugin_enabled("com.example.demo", false).unwrap();
+        let list2 = ws.list_plugins();
+        assert!(!list2.iter().find(|p| p.folder == "demo").unwrap().enabled);
+        ws.set_plugin_enabled("com.example.demo", true).unwrap();
+        assert!(
+            ws.list_plugins()
+                .iter()
+                .find(|p| p.folder == "demo")
+                .unwrap()
+                .enabled
+        );
     }
 }

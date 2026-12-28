@@ -69,7 +69,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" | "export-favorites"
         | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
         | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks"
-        | "plugins" => {
+        | "plugins" | "plugin-toggle" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -373,6 +373,22 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "plugin-toggle" => {
+                    let id = params
+                        .first()
+                        .ok_or("用法：eirvan plugin-toggle <插件ID>")?;
+                    let cur = ws.list_plugins().into_iter().find(|p| &p.id == id);
+                    match cur {
+                        Some(p) if p.valid => {
+                            let now = ws
+                                .set_plugin_enabled(id, !p.enabled)
+                                .map_err(|e| e.to_string())?;
+                            println!("插件 {id} 已{}", if now { "启用" } else { "禁用" });
+                        }
+                        Some(_) => println!("插件 {id} 未通过验证，不能启用"),
+                        None => println!("找不到插件 {id}"),
+                    }
+                }
                 "plugins" => {
                     let list = ws.list_plugins();
                     if list.is_empty() {

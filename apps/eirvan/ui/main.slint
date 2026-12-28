@@ -158,6 +158,7 @@ export component MainWindow inherits Window {
     callback merge-with(string);
     callback show-hot;
     callback show-plugins;
+    callback plugin-toggle(string);
     callback show-health-detail;
     callback clean-empty-docs;
     callback show-tag-stats;
@@ -366,6 +367,10 @@ export component MainWindow inherits Window {
                         LineEdit {
                             placeholder-text: "与本文合并：输入另一篇标题回车";
                             accepted(t) => { root.merge-with(t); self.text = ""; }
+                        }
+                        LineEdit {
+                            placeholder-text: "插件启用/禁用：输入插件ID回车切换";
+                            accepted(t) => { root.plugin-toggle(t); self.text = ""; }
                         }
                         HorizontalLayout {
                             spacing: 4px;
