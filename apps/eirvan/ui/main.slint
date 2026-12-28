@@ -84,6 +84,7 @@ export component MainWindow inherits Window {
     callback toggle-wrap;
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
+    in-out property <string> cursor-label;
     in-out property <float> drag-last-x;
     in-out property <float> drag-last-y;
     callback pick-line(int);
@@ -470,6 +471,7 @@ export component MainWindow inherits Window {
                                 edited => { root.edited(self.text); }
                                 cursor-position-changed(cpos) => {
                                     root.cursor-y = cpos.y;
+                                    root.cursor-label = "第 " + (floor(cpos.y / (root.editor-font-size * 1.25)) + 1) + " 行 第 " + (floor(cpos.x / (root.editor-font-size * 0.6)) + 1) + " 列";
                                     if cpos.y + root.editor-scroll-y < 0px {
                                         root.editor-scroll-y = -cpos.y;
                                     } else if cpos.y + root.editor-scroll-y > editor-scroll.visible-height - root.editor-font-size * 1.5 {
@@ -861,6 +863,11 @@ export component MainWindow inherits Window {
                             background: Theme.accent;
                             border-radius: 4px;
                         }
+                    }
+                    Text {
+                        text: root.cursor-label;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
                     }
                     Text {
                         text: root.stats-label;
