@@ -1530,9 +1530,18 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status("先打开一篇可编辑文档再插入".into());
             return;
         }
+        let owned;
         let snippet = match kind {
             0 => "| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n",
             1 => "```\n\n```\n",
+            3 => {
+                let ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                owned = format!("{} \n", &fmt_ts_ms(ms)[..16]);
+                &owned
+            }
             _ => "- [] 待办事项\n",
         };
         let mut text = ui.get_document().to_string();
