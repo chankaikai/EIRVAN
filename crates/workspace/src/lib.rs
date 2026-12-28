@@ -444,6 +444,20 @@ impl Workspace {
         self.save_registry()
     }
 
+    /// 回收站里的文档（可恢复）。
+    pub fn list_trashed(&self) -> Vec<&ObjectRecord> {
+        let mut docs: Vec<_> = self
+            .objects
+            .iter()
+            .filter(|o| {
+                o.lifecycle_state == LifecycleState::Trashed
+                    && o.object_type == ObjectType::DocumentMarkdown
+            })
+            .collect();
+        docs.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        docs
+    }
+
     pub fn list_documents(&self) -> Vec<&ObjectRecord> {
         let mut docs: Vec<_> = self
             .objects
@@ -1511,6 +1525,7 @@ mod tests {
         assert!(ws.root().join("Documents/改名后的笔记 (2).md").is_file());
         // 删除进回收站，可恢复，身份不变
         ws.trash_document(id).unwrap();
+        assert_eq!(ws.list_trashed().len(), 1);
         assert!(ws.read_document(id).is_err());
         ws.restore_document(id).unwrap();
         assert_eq!(ws.read_document(id).unwrap(), "第二版");

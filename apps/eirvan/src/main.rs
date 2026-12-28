@@ -82,6 +82,9 @@ struct App {
     heading_lines: Vec<usize>,
     link_targets: Vec<Option<ObjectId>>,
     backlink_sources: Vec<ObjectId>,
+    version_ts: Vec<u64>,
+    trashed_ids: Vec<ObjectId>,
+    current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
     dirty: bool,
@@ -215,6 +218,62 @@ fn jump_to(ui: &MainWindow, app: &mut App, id: ObjectId) {
     }
 }
 
+/// 毫秒时间戳 -> 北京时间字符串（无第三方日期库，手算历法）。
+fn fmt_ts_ms(ts: u64) -> String {
+    let secs = (ts / 1000) as i64 + 8 * 3600;
+    let days = secs.div_euclid(86400);
+    let tod = secs.rem_euclid(86400);
+    // civil-from-days 算法（Howard Hinnant）
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!(
+        "{y}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        tod / 3600,
+        (tod % 3600) / 60,
+        tod % 60
+    )
+}
+
+fn refresh_history_trash(ui: &MainWindow, app: &mut App) {
+    let versions = app
+        .current_id
+        .and_then(|id| app.ws.history(id).ok())
+        .unwrap_or_default();
+    // 最新在前
+    let versions: Vec<_> = versions.into_iter().rev().collect();
+    app.version_ts = versions.iter().map(|v| v.ts).collect();
+    let items: Vec<LinkItem> = versions
+        .iter()
+        .map(|v| LinkItem {
+            label: match &v.tag {
+                Some(tag) => format!("★ {tag}").as_str().into(),
+                None => fmt_ts_ms(v.ts).as_str().into(),
+            },
+            note: format!("{} 字节", v.size).as_str().into(),
+        })
+        .collect();
+    ui.set_versions(ModelRc::new(VecModel::from(items)));
+
+    let trashed = app.ws.list_trashed();
+    app.trashed_ids = trashed.iter().map(|d| d.object_id).collect();
+    let items: Vec<LinkItem> = trashed
+        .iter()
+        .map(|d| LinkItem {
+            label: d.display_name.as_str().into(),
+            note: SharedString::default(),
+        })
+        .collect();
+    ui.set_trashed(ModelRc::new(VecModel::from(items)));
+}
+
 fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
     let Some(&id) = app.doc_ids.get(index) else {
         return;
@@ -230,6 +289,7 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
         Ok(content) => {
             let lines = content.matches('\n').count() + 1;
             app.active = Some(index);
+            app.current_id = Some(id);
             app.dirty = false;
             app.large = lines > LARGE_LINE_THRESHOLD || content.len() > LARGE_BYTE_THRESHOLD;
             ui.set_current_title(title.into());
@@ -249,6 +309,7 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
             ui.set_active(index as i32);
             refresh_links(ui, app, id);
             refresh_outline(ui, app, id);
+            refresh_history_trash(ui, app);
         }
         Err(e) => ui.set_status(format!("打开失败：{e}").into()),
     }
@@ -269,6 +330,9 @@ fn main() -> Result<(), slint::PlatformError> {
         heading_lines: Vec::new(),
         link_targets: Vec::new(),
         backlink_sources: Vec::new(),
+        version_ts: Vec::new(),
+        trashed_ids: Vec::new(),
+        current_id: None,
         filter: Filter::All,
         active: None,
         dirty: false,
@@ -327,6 +391,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 refresh_tags(&ui, &mut app);
                 refresh_links(&ui, &mut app, id);
                 refresh_outline(&ui, &mut app, id);
+                refresh_history_trash(&ui, &mut app);
                 let lines = text.matches('\n').count() + 1;
                 ui.set_status(
                     format!("已保存（旧版在时光机）· {lines} 行 · {} 字", text.chars().count())
@@ -389,5 +454,63 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_trash_current, |ui, app| {
+        let Some(id) = app.current_id else { return };
+        match app.ws.trash_document(id) {
+            Ok(()) => {
+                app.current_id = None;
+                app.active = None;
+                refresh_docs(&ui, &mut app);
+                refresh_tags(&ui, &mut app);
+                refresh_history_trash(&ui, &mut app);
+                ui.set_document(SharedString::default());
+                ui.set_current_title(SharedString::default());
+                ui.set_status("已移到回收站（右侧栏可恢复）".into());
+                if !app.doc_ids.is_empty() {
+                    open_doc(&ui, &mut app, 0);
+                }
+            }
+            Err(e) => ui.set_status(format!("删除失败：{e}").into()),
+        }
+    });
+    on!(on_restore_version, |ui, app, i| {
+        let (Some(id), Some(&ts)) = (app.current_id, app.version_ts.get(i as usize)) else {
+            return;
+        };
+        match app.ws.restore_version(id, ts) {
+            Ok(()) => {
+                // 恢复前当前版已自动留档，恢复本身可撤销
+                if let Some(index) = app.doc_ids.iter().position(|&d| d == id) {
+                    open_doc(&ui, &mut app, index);
+                }
+                ui.set_status(format!("已恢复到 {} 的版本", fmt_ts_ms(ts)).into());
+            }
+            Err(e) => ui.set_status(format!("恢复失败：{e}").into()),
+        }
+    });
+    on!(on_restore_trashed, |ui, app, i| {
+        let Some(&id) = app.trashed_ids.get(i as usize) else { return };
+        match app.ws.restore_document(id) {
+            Ok(()) => {
+                refresh_history_trash(&ui, &mut app);
+                jump_to(&ui, &mut app, id);
+                ui.set_status("已从回收站恢复".into());
+            }
+            Err(e) => ui.set_status(format!("恢复失败：{e}").into()),
+        }
+    });
+
     ui.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fmt_ts_ms;
+
+    #[test]
+    fn fmt_ts_beijing_time() {
+        // 2026-12-28T02:14:09Z = 北京时间 10:14:09
+        assert_eq!(fmt_ts_ms(1798424049000), "2026-12-28 10:14:09");
+        assert_eq!(fmt_ts_ms(0), "1970-01-01 08:00:00");
+    }
 }
