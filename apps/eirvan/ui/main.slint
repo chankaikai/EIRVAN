@@ -13,6 +13,7 @@ export global Theme {
     in property <length> radius;
     in property <length> space;
     in property <duration> motion;
+    in property <length> btn-h: 32px;
 }
 
 export struct DocItem { title: string, date: string, snippet: string }
@@ -25,7 +26,7 @@ component Btn inherits Rectangle {
     in property <string> text;
     in property <bool> on;
     callback clicked;
-    height: 32px;
+    height: Theme.btn-h;
     min-width: label.preferred-width + 2 * Theme.space;
     border-radius: Theme.radius;
     background: on ? Theme.accent.with-alpha(0.25) : touch.has-hover ? Theme.elevated : transparent;
@@ -132,6 +133,8 @@ export component MainWindow inherits Window {
     in-out property <length> right-w: 240px;
     callback save-layout(length, length);
     callback tab-action(int, int);
+    callback cycle-density();
+    in property <string> density-label: "平衡";
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
     in-out property <int> cursor-line;
@@ -381,6 +384,8 @@ export component MainWindow inherits Window {
                         if root.toolbar-cat == 4 : Btn { text: "A+"; clicked => { root.font-delta(1); } }
                         if root.toolbar-cat == 4 : Btn { text: root.settings-mode ? "返回编辑" : "设置"; clicked => { root.toggle-settings(); } }
                         if root.toolbar-cat == 4 : Btn { text: "帮助"; clicked => { root.show-help(); } }
+                        if root.toolbar-cat == 4 : Btn { text: "底部面板"; on: root.show-bottom; clicked => { root.toggle-bottom(); } }
+                        if root.toolbar-cat == 4 : Btn { text: "密度：" + root.density-label; clicked => { root.cycle-density(); } }
                         if root.toolbar-cat == 4 : Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
                     }
                 }
