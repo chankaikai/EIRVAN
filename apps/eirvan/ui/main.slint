@@ -226,6 +226,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "m" { root.insert-snippet(3); return accept; }
             if e.modifiers.control && e.text == "u" { root.insert-snippet(2); return accept; }
             if e.modifiers.control && e.text == "h" { root.toggle-favorite(); return accept; }
+            if e.modifiers.control && e.text == "r" { root.random-doc(); return accept; }
             reject
         }
 
