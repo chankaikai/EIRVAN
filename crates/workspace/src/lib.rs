@@ -2205,6 +2205,11 @@ impl Workspace {
         Ok(set.len() - before)
     }
 
+    /// 未读公告条数（启动提醒用）。
+    pub fn unread_announcements_count(&self) -> usize {
+        self.list_announcements().iter().filter(|a| !a.read).count()
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(
