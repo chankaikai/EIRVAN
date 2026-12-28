@@ -240,6 +240,7 @@ export component MainWindow inherits Window {
     callback show-month;
     callback verify-backup(string);
     callback scan-legacy-workspace(string);
+    callback import-legacy-workspace(string);
     callback replace-in-doc(string, string);
     callback create-unresolved(int);
     in property <string> favorite-label;
@@ -503,6 +504,10 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
                         if root.show-tools : LineEdit {
                             placeholder-text: "旧 Flowriter 预检：粘贴旧工作空间目录回车（只读）";
                             accepted(t) => { root.scan-legacy-workspace(t); self.text = ""; }
+                        }
+                        if root.show-tools : LineEdit {
+                            placeholder-text: "旧 Flowriter 导入：粘贴旧目录回车确认导入（源只读）";
+                            accepted(t) => { root.import-legacy-workspace(t); self.text = ""; }
                         }
                         if root.show-tools : LineEdit {
                             placeholder-text: "与本文合并：输入另一篇标题回车";

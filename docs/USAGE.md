@@ -335,7 +335,19 @@
   `.inkwell/` 旁档、媒体附件、`history/` 历史快照、设置/主题等，
   每项给出无损 / 需转换 / 暂不支持但保全三档判定、大小与 SHA-256，
   并列出断链与暂不支持清单。无法识别的文件也登记保全，不会静默
-  丢失；源目录不做任何修改，本步不导入数据（实际导入在后续批次）。
+  丢失；源目录不做任何修改。
+- **旧 Flowriter 工作空间导入落位**：预检无误后，左侧栏「更多工具」
+  「旧 Flowriter 导入」输入框粘贴同一旧目录按回车确认导入，或命令行
+  `cargo run -p eirvan-cli -- -w <工作空间> legacy-import <旧目录>`。
+  无损项（普通 Markdown、Bundle 正文与 `resource/`、媒体附件）保留
+  相对结构落位到 `Documents/`，Bundle 资源引用不断；需转换与暂不
+  支持保全项原样归档到 `.eirvan/legacy-import-archive/` 并登记
+  （路径/哈希/原因），不静默丢弃。导入先写暂存区逐项校验 SHA-256
+  与扫描清单一致才原子落位，校验失败整批中止不留半成品；同名不同
+  内容先备份到 `.eirvan/legacy-import-backups/` 不覆盖丢失；重复
+  导入内容一致的跳过（幂等）。导入报告（导入/跳过/归档/失败计数
+  与明细）显示在预览面板并落盘 `.eirvan/legacy-import-reports/`
+  （Markdown + JSON，可按记录撤销）。源目录全程只读。
 
 ## 17. 资源（图片等附件）导入与插入
 
@@ -474,6 +486,7 @@ cargo run -p eirvan-cli -- -w D:\我的笔记 list
 | `history <文档>` / `show-version` / `restore-version` / `milestone <文档> <名字>` | 时光机 |
 | `backup <目录>` / `verify-backup <目录>` / `restore-backup <备份> <目标>` | 备份 / 校验 / 恢复 |
 | `legacy-scan <旧目录>` | 旧 Flowriter 工作空间只读预检（导入清单/三档判定/断链） |
+| `-w <目录> legacy-import <旧目录>` | 旧 Flowriter 导入落位（暂存校验/冲突备份/归档登记/幂等） |
 | `outline <文档>` / `today [日期]` / `stats` / `tasks` | 大纲 / 每日笔记 / 统计 / 待办汇总 |
 | `export <文档>` / `export-all` | 导出单篇 / 全部 HTML |
 | `templates` / `new-from <模板> [标题]` | 模板列表 / 按模板新建 |

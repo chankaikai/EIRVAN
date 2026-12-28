@@ -18,7 +18,9 @@ use sha2::{Digest, Sha256};
 
 pub mod legacy_import;
 pub use legacy_import::{
-    scan_legacy_workspace, BrokenLink, LegacyItem, LegacyKind, LegacyScanReport, LegacyTier,
+    import_legacy_workspace, scan_legacy_workspace, undo_legacy_import, BrokenLink,
+    LegacyImportAction, LegacyImportEntry, LegacyImportReport, LegacyItem, LegacyKind,
+    LegacyScanReport, LegacyTier,
 };
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -2023,6 +2025,16 @@ impl Workspace {
     /// 导入 Markdown 文件夹：递归收集 .md/.markdown，标题取文件名，
     /// 同名同内容跳过（重复导入不产生副本），同名不同内容加序号。
     /// 跳过隐藏目录与 .eirvan。返回 (导入数, 跳过数)。
+    /// B1 旧数据保全导入落位：按扫描清单暂存校验后原子落位，
+    /// 无损项进 Documents/，需转换/保全项归档登记；落位后重建注册表
+    /// 使导入文档立即可见。源目录只读，重复导入幂等。
+    pub fn import_legacy(&mut self, scan: &LegacyScanReport) -> Result<LegacyImportReport> {
+        let report = import_legacy_workspace(scan, &self.root)?;
+        self.rebuild_registry()?;
+        self.search_index.borrow_mut().take();
+        Ok(report)
+    }
+
     pub fn import_markdown_dir(&mut self, dir: &Path) -> Result<(usize, usize)> {
         if !dir.is_dir() {
             return Err(WorkspaceError::Invalid(format!(
@@ -2781,17 +2793,11 @@ impl Workspace {
 
     /// 运行代码块的函数层守卫：开关关闭时直接拒绝，不启动任何子进程。
     /// UI 入口提示只是第一层，这里是第二层，任何调用方都绕不过。
-    pub fn run_code_block(
-        &self,
-        lang: &str,
-        code: &str,
-    ) -> std::result::Result<String, String> {
+    pub fn run_code_block(&self, lang: &str, code: &str) -> std::result::Result<String, String> {
         if !self.code_execution_enabled() {
-            return Err(
-                "代码执行已关闭（默认关闭）：当前执行无操作系统级隔离，\
+            return Err("代码执行已关闭（默认关闭）：当前执行无操作系统级隔离，\
                  请先在「设置」里显式开启「代码块执行」再运行。"
-                    .to_string(),
-            );
+                .to_string());
         }
         run_code(lang, code)
     }

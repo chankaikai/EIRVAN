@@ -3,7 +3,7 @@
 //! 只读扫描源目录，生成导入清单与预检报告：每项登记相对路径、类型、
 //! 三档判定（无损 / 需转换 / 暂不支持但保全）、大小、SHA-256。
 //! 不写源目录、不写目标数据；无法识别的文件也登记为保全项，
-//! 绝不静默丢弃。实际导入（暂存区转换、原子落位）在后续批次。
+//! 绝不静默丢弃。导入落位见文件后半 import_legacy_workspace（暂存校验→原子落位→归档登记）。
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -548,6 +548,504 @@ pub fn scan_legacy_workspace(root: &Path) -> Result<LegacyScanReport> {
     })
 }
 
+// B1 第二步：暂存区导入落位。
+//
+// 基于扫描清单把无损项导入 EIRVAN 工作空间 `Documents/`（保留相对
+// 结构，Bundle 的 resource 相对引用不断）；需转换与暂不支持保全项
+// 原样归档到 `.eirvan/legacy-import-archive/` 并登记，绝不静默丢弃。
+// 流程：源只读复制到暂存区 → 逐项校验 SHA-256 与清单一致 →
+// 原子落位（同名不同内容先备份到 `.eirvan/legacy-import-backups/`，
+// 不覆盖丢失）。已导入且哈希一致的跳过（幂等）；任一项校验失败
+// 整批中止并清理暂存区，不落位半成品；已落位批次可按导入记录撤销。
+
+/// 导入动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyImportAction {
+    /// 无损项已落位到 Documents/。
+    Imported,
+    /// 目标已存在且哈希一致，跳过（幂等）。
+    SkippedIdentical,
+    /// 需转换/暂不支持项已原样归档登记。
+    Archived,
+    /// 失败（校验不一致等），整批中止。
+    Failed,
+}
+
+impl LegacyImportAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            LegacyImportAction::Imported => "已导入",
+            LegacyImportAction::SkippedIdentical => "已跳过（内容一致）",
+            LegacyImportAction::Archived => "已归档保全",
+            LegacyImportAction::Failed => "失败",
+        }
+    }
+}
+
+/// 导入记录一项（落盘 JSON，可据此撤销）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LegacyImportEntry {
+    pub relative_path: String,
+    pub kind: LegacyKind,
+    pub tier: LegacyTier,
+    pub action: LegacyImportAction,
+    /// 落位/归档目标（相对目标工作空间根，`/` 分隔）；跳过时为已存在目标。
+    pub destination: Option<String>,
+    /// 同名冲突时原目标的备份位置（相对目标根）。
+    pub backup: Option<String>,
+    pub sha256: String,
+    pub note: String,
+}
+
+/// 导入报告。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LegacyImportReport {
+    pub source_root: PathBuf,
+    pub target_root: PathBuf,
+    pub imported_at: i64,
+    pub entries: Vec<LegacyImportEntry>,
+    /// 报告落盘位置（Markdown 与同名 JSON），相对目标根。
+    pub report_path: Option<String>,
+}
+
+impl LegacyImportReport {
+    pub fn count(&self, action: LegacyImportAction) -> usize {
+        self.entries.iter().filter(|e| e.action == action).count()
+    }
+
+    pub fn backed_up(&self) -> usize {
+        self.entries.iter().filter(|e| e.backup.is_some()).count()
+    }
+
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        out.push_str("# 旧 Flowriter 工作空间导入报告\n\n");
+        out.push_str(&format!(
+            "源目录：{}（只读，未修改）\n",
+            self.source_root.display()
+        ));
+        out.push_str(&format!("目标工作空间：{}\n\n", self.target_root.display()));
+        out.push_str(&format!(
+            "- 已导入：{} 项\n- 已跳过（内容一致，幂等）：{} 项\n- 已归档保全（需转换/暂不支持，原样登记）：{} 项\n- 失败：{} 项\n- 同名冲突备份：{} 项\n",
+            self.count(LegacyImportAction::Imported),
+            self.count(LegacyImportAction::SkippedIdentical),
+            self.count(LegacyImportAction::Archived),
+            self.count(LegacyImportAction::Failed),
+            self.backed_up(),
+        ));
+        if let Some(p) = &self.report_path {
+            out.push_str(&format!("- 报告文件：{p}\n"));
+        }
+        out.push_str("\n## 明细\n\n");
+        for e in &self.entries {
+            out.push_str(&format!(
+                "- [{}] {}（{}，{}）",
+                e.action.label(),
+                e.relative_path,
+                e.kind.label(),
+                e.tier.label()
+            ));
+            if let Some(d) = &e.destination {
+                out.push_str(&format!(" -> {d}"));
+            }
+            if let Some(b) = &e.backup {
+                out.push_str(&format!("（原文件备份：{b}）"));
+            }
+            if !e.note.is_empty() {
+                out.push_str(&format!(" — {}", e.note));
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn join_rel(root: &Path, rel: &str) -> PathBuf {
+    rel.split('/')
+        .fold(root.to_path_buf(), |p, part| p.join(part))
+}
+
+fn unique_stamp_dir(parent: &Path, stamp: i64) -> PathBuf {
+    let mut candidate = parent.join(stamp.to_string());
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = parent.join(format!("{stamp}-{n}"));
+        n += 1;
+    }
+    candidate
+}
+
+/// 目标相对路径：无损项进 Documents/ 保留相对结构；
+/// Git 内部文件与需转换/保全项进归档区原样登记。
+fn destination_rel(item: &LegacyItem, archive_stamp: &str) -> (String, bool) {
+    let archive = item.tier != LegacyTier::Lossless
+        || matches!(item.kind, LegacyKind::GitInternal | LegacyKind::Symlink);
+    if archive {
+        let name = if item.kind == LegacyKind::Symlink {
+            format!("{}.symlink.txt", item.relative_path)
+        } else {
+            item.relative_path.clone()
+        };
+        (
+            format!(".eirvan/legacy-import-archive/{archive_stamp}/files/{name}"),
+            true,
+        )
+    } else {
+        (format!("Documents/{}", item.relative_path), false)
+    }
+}
+
+/// 基于扫描清单执行导入落位。源目录全程只读。
+pub fn import_legacy_workspace(
+    scan: &LegacyScanReport,
+    target_root: &Path,
+) -> Result<LegacyImportReport> {
+    if !target_root.join(".eirvan/workspace.json").is_file() {
+        return Err(WorkspaceError::NotAWorkspace(target_root.to_path_buf()));
+    }
+    let source = scan.root.clone();
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let (src_c, tgt_c) = (canon(&source), canon(target_root));
+    if src_c == tgt_c || tgt_c.starts_with(&src_c) || src_c.starts_with(&tgt_c) {
+        return Err(WorkspaceError::Invalid(
+            "源目录与目标工作空间不能相同或互相嵌套，避免导入递归".into(),
+        ));
+    }
+
+    let stamp = now_secs();
+    let staging_root = unique_stamp_dir(&target_root.join(".eirvan/legacy-import-staging"), stamp);
+    let archive_dir = unique_stamp_dir(&target_root.join(".eirvan/legacy-import-archive"), stamp);
+    let archive_stamp = archive_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| stamp.to_string());
+    let backup_dir = unique_stamp_dir(&target_root.join(".eirvan/legacy-import-backups"), stamp);
+
+    let mut report = LegacyImportReport {
+        source_root: source.clone(),
+        target_root: target_root.to_path_buf(),
+        imported_at: stamp,
+        entries: Vec::new(),
+        report_path: None,
+    };
+
+    // 第一阶段：暂存 + 逐项校验。任一失败整批中止，不落位。
+    struct Planned {
+        item: LegacyItem,
+        dest_rel: String,
+        archived: bool,
+        staged: Option<PathBuf>,
+        backup_rel: Option<String>,
+        skip: bool,
+    }
+    let mut planned: Vec<Planned> = Vec::new();
+    let mut failure: Option<String> = None;
+
+    for item in &scan.items {
+        let (dest_rel, archived) = destination_rel(item, &archive_stamp);
+        let dest_abs = join_rel(target_root, &dest_rel);
+        // 幂等：目标已存在且哈希一致则跳过（归档区按 stamp 分目录，
+        // 重复导入时查已有归档登记，避免重复归档）。
+        let mut skip = dest_abs.is_file()
+            && sha256_file(&dest_abs)
+                .map(|h| h == item.sha256)
+                .unwrap_or(false);
+        if !skip && archived {
+            skip = already_archived(target_root, item);
+        }
+        if skip {
+            planned.push(Planned {
+                item: item.clone(),
+                dest_rel,
+                archived,
+                staged: None,
+                backup_rel: None,
+                skip: true,
+            });
+            continue;
+        }
+        // 复制到暂存区（符号链接写目标路径文本，不跟随）
+        let staged = join_rel(&staging_root, &dest_rel);
+        let stage_result = (|| -> std::io::Result<String> {
+            if let Some(parent) = staged.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            if item.kind == LegacyKind::Symlink {
+                let target = fs::read_link(join_rel(&source, &item.relative_path))
+                    .map(|t| t.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let body = format!("符号链接（原样保全登记，未跟随）\n目标：{target}\n");
+                fs::write(&staged, &body)?;
+                // 校验链接目标哈希与清单一致
+                Ok(sha256_bytes(target.as_bytes()))
+            } else {
+                fs::copy(join_rel(&source, &item.relative_path), &staged)?;
+                sha256_file(&staged)
+            }
+        })();
+        match stage_result {
+            Ok(hash) if hash == item.sha256 => {
+                let backup_rel = if dest_abs.exists() {
+                    Some(format!(
+                        ".eirvan/legacy-import-backups/{}/{}",
+                        backup_dir
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default(),
+                        dest_rel
+                    ))
+                } else {
+                    None
+                };
+                planned.push(Planned {
+                    item: item.clone(),
+                    dest_rel,
+                    archived,
+                    staged: Some(staged),
+                    backup_rel,
+                    skip: false,
+                });
+            }
+            Ok(_) => {
+                failure = Some(format!(
+                    "{} 校验失败：源文件在扫描后已变化（哈希与清单不一致），整批中止未落位",
+                    item.relative_path
+                ));
+                report.entries.push(LegacyImportEntry {
+                    relative_path: item.relative_path.clone(),
+                    kind: item.kind,
+                    tier: item.tier,
+                    action: LegacyImportAction::Failed,
+                    destination: None,
+                    backup: None,
+                    sha256: item.sha256.clone(),
+                    note: "哈希与扫描清单不一致".into(),
+                });
+                break;
+            }
+            Err(e) => {
+                failure = Some(format!(
+                    "{} 暂存失败：{e}，整批中止未落位",
+                    item.relative_path
+                ));
+                report.entries.push(LegacyImportEntry {
+                    relative_path: item.relative_path.clone(),
+                    kind: item.kind,
+                    tier: item.tier,
+                    action: LegacyImportAction::Failed,
+                    destination: None,
+                    backup: None,
+                    sha256: item.sha256.clone(),
+                    note: e.to_string(),
+                });
+                break;
+            }
+        }
+    }
+
+    if let Some(message) = failure {
+        let _ = fs::remove_dir_all(&staging_root);
+        write_import_report(&mut report, target_root, stamp);
+        return Err(WorkspaceError::Invalid(message));
+    }
+
+    // 第二阶段：原子落位（同文件系统 rename）；中途失败按记录回滚。
+    let mut landed: Vec<usize> = Vec::new();
+    let mut land_error: Option<String> = None;
+    for (idx, plan) in planned.iter().enumerate() {
+        if plan.skip {
+            report.entries.push(LegacyImportEntry {
+                relative_path: plan.item.relative_path.clone(),
+                kind: plan.item.kind,
+                tier: plan.item.tier,
+                action: LegacyImportAction::SkippedIdentical,
+                destination: Some(plan.dest_rel.clone()),
+                backup: None,
+                sha256: plan.item.sha256.clone(),
+                note: plan.item.note.clone(),
+            });
+            continue;
+        }
+        let dest_abs = join_rel(target_root, &plan.dest_rel);
+        let result = (|| -> std::io::Result<()> {
+            if let Some(parent) = dest_abs.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            if let Some(backup_rel) = &plan.backup_rel {
+                let backup_abs = join_rel(target_root, backup_rel);
+                if let Some(parent) = backup_abs.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::copy(&dest_abs, &backup_abs)?;
+            }
+            let staged = plan.staged.as_ref().expect("staged");
+            fs::rename(staged, &dest_abs).or_else(|_| {
+                fs::copy(staged, &dest_abs)?;
+                fs::remove_file(staged)
+            })?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                landed.push(idx);
+                report.entries.push(LegacyImportEntry {
+                    relative_path: plan.item.relative_path.clone(),
+                    kind: plan.item.kind,
+                    tier: plan.item.tier,
+                    action: if plan.archived {
+                        LegacyImportAction::Archived
+                    } else {
+                        LegacyImportAction::Imported
+                    },
+                    destination: Some(plan.dest_rel.clone()),
+                    backup: plan.backup_rel.clone(),
+                    sha256: plan.item.sha256.clone(),
+                    note: plan.item.note.clone(),
+                });
+            }
+            Err(e) => {
+                land_error = Some(format!("{} 落位失败：{e}", plan.item.relative_path));
+                break;
+            }
+        }
+    }
+
+    let _ = fs::remove_dir_all(&staging_root);
+
+    if let Some(message) = land_error {
+        // 回滚已落位项：删新文件、恢复备份
+        for &idx in landed.iter().rev() {
+            let plan = &planned[idx];
+            let dest_abs = join_rel(target_root, &plan.dest_rel);
+            let _ = fs::remove_file(&dest_abs);
+            if let Some(backup_rel) = &plan.backup_rel {
+                let backup_abs = join_rel(target_root, backup_rel);
+                if let Some(parent) = dest_abs.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::copy(&backup_abs, &dest_abs);
+            }
+        }
+        write_import_report(&mut report, target_root, stamp);
+        return Err(WorkspaceError::Invalid(format!(
+            "{message}；已落位项已按记录回滚"
+        )));
+    }
+
+    // 归档登记：本批归档项清单落盘可查
+    let archived_entries: Vec<&LegacyImportEntry> = report
+        .entries
+        .iter()
+        .filter(|e| e.action == LegacyImportAction::Archived)
+        .collect();
+    if !archived_entries.is_empty() {
+        let registry = archive_dir.join("archive-registry.json");
+        if let Some(parent) = registry.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_vec_pretty(&archived_entries) {
+            let _ = fs::write(&registry, json);
+        }
+    }
+
+    write_import_report(&mut report, target_root, stamp);
+    Ok(report)
+}
+
+/// 已有归档登记中是否已有同路径同哈希项（重复导入幂等）。
+fn already_archived(target_root: &Path, item: &LegacyItem) -> bool {
+    let archive_root = target_root.join(".eirvan/legacy-import-archive");
+    let Ok(batches) = fs::read_dir(&archive_root) else {
+        return false;
+    };
+    for batch in batches.flatten() {
+        let registry = batch.path().join("archive-registry.json");
+        let Ok(raw) = fs::read(&registry) else {
+            continue;
+        };
+        let Ok(entries) = serde_json::from_slice::<Vec<LegacyImportEntry>>(&raw) else {
+            continue;
+        };
+        if entries
+            .iter()
+            .any(|e| e.relative_path == item.relative_path && e.sha256 == item.sha256)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn write_import_report(report: &mut LegacyImportReport, target_root: &Path, stamp: i64) {
+    let dir = target_root.join(".eirvan/legacy-import-reports");
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let base = unique_stamp_dir(&dir, stamp);
+    let md_path = base.with_extension("md");
+    let json_path = base.with_extension("json");
+    report.report_path = Some(format!(
+        ".eirvan/legacy-import-reports/{}",
+        md_path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let _ = fs::write(&md_path, report.render());
+    if let Ok(json) = serde_json::to_vec_pretty(&*report) {
+        let _ = fs::write(&json_path, json);
+    }
+}
+
+/// 按导入记录撤销一批导入：删除本批落位/归档文件（当前哈希与记录
+/// 一致才删，用户后来改过的不动并报告），恢复同名冲突备份。
+/// 返回（已撤销数, 因内容已变化保留数）。
+pub fn undo_legacy_import(target_root: &Path, report_json: &Path) -> Result<(usize, usize)> {
+    let raw = fs::read(report_json).map_err(|e| WorkspaceError::Invalid(e.to_string()))?;
+    let report: LegacyImportReport =
+        serde_json::from_slice(&raw).map_err(|e| WorkspaceError::Invalid(e.to_string()))?;
+    let mut undone = 0;
+    let mut kept = 0;
+    for entry in report.entries.iter().rev() {
+        if !matches!(
+            entry.action,
+            LegacyImportAction::Imported | LegacyImportAction::Archived
+        ) {
+            continue;
+        }
+        let Some(dest_rel) = &entry.destination else {
+            continue;
+        };
+        let dest_abs = join_rel(target_root, dest_rel);
+        if dest_abs.is_file() {
+            let current = sha256_file(&dest_abs).unwrap_or_default();
+            // 符号链接归档文件是登记文本，哈希口径不同，直接删登记文件
+            if current == entry.sha256 || entry.kind == LegacyKind::Symlink {
+                let _ = fs::remove_file(&dest_abs);
+                undone += 1;
+            } else {
+                kept += 1;
+                continue;
+            }
+        }
+        if let Some(backup_rel) = &entry.backup {
+            let backup_abs = join_rel(target_root, backup_rel);
+            if backup_abs.is_file() {
+                if let Some(parent) = dest_abs.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::copy(&backup_abs, &dest_abs);
+            }
+        }
+    }
+    Ok((undone, kept))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -742,5 +1240,136 @@ mod tests {
         let report = scan_legacy_workspace(dir.path()).unwrap();
         assert!(report.items.is_empty());
         assert!(report.broken_links.is_empty());
+    }
+
+    fn target_workspace() -> (tempfile::TempDir, crate::Workspace) {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = crate::Workspace::create(dir.path().join("ws"), "测试").unwrap();
+        (dir, ws)
+    }
+
+    #[test]
+    fn import_lands_lossless_archives_rest_and_is_idempotent() {
+        let src = fixture();
+        let before = snapshot(src.path());
+        let (_tdir, mut ws) = target_workspace();
+        let scan = scan_legacy_workspace(src.path()).unwrap();
+        let report = ws.import_legacy(&scan).unwrap();
+        // 源目录未修改
+        assert_eq!(before, snapshot(src.path()));
+        // 无损项落位 Documents/ 保留相对结构，Bundle 资源相对引用不断
+        let root = ws.root().to_path_buf();
+        assert!(root.join("Documents/普通笔记.md").is_file());
+        assert!(root.join("Documents/我的文档/我的文档.md").is_file());
+        assert!(root.join("Documents/我的文档/resource/pic/a.png").is_file());
+        assert!(root.join("Documents/图片.png").is_file());
+        assert!(root.join("Documents/音乐/song.mp3").is_file());
+        assert!(root.join("Documents/附件/report.pdf").is_file());
+        // 内容与哈希一致
+        assert_eq!(
+            sha256_file(&root.join("Documents/我的文档/resource/pic/a.png")).unwrap(),
+            sha256_bytes(b"png-a")
+        );
+        // 需转换/保全项归档登记，不进 Documents
+        assert!(!root.join("Documents/.inkwell/locks.json").exists());
+        assert!(!root.join("Documents/神秘文件.xyzq").exists());
+        let archived = report.count(LegacyImportAction::Archived);
+        assert!(archived >= 5, "归档数 {archived}");
+        let locks = report
+            .entries
+            .iter()
+            .find(|e| e.relative_path == ".inkwell/locks.json")
+            .unwrap();
+        assert_eq!(locks.action, LegacyImportAction::Archived);
+        assert!(join_rel(&root, locks.destination.as_ref().unwrap()).is_file());
+        // 导入报告落盘可查
+        let report_rel = report.report_path.clone().unwrap();
+        assert!(join_rel(&root, &report_rel).is_file());
+        assert!(join_rel(&root, &report_rel.replace(".md", ".json")).is_file());
+        assert!(report.render().contains("已归档保全"));
+        // 重开工作空间：导入文档可见、内容完整
+        let ws2 = crate::Workspace::open(&root).unwrap();
+        let names: Vec<&str> = ws2
+            .list_documents()
+            .iter()
+            .map(|d| d.display_name.as_str())
+            .collect();
+        assert!(names.contains(&"普通笔记"), "{names:?}");
+        assert!(names.contains(&"我的文档"), "{names:?}");
+        // 重复导入幂等：全部跳过，不产生新文件
+        let scan2 = scan_legacy_workspace(src.path()).unwrap();
+        let mut ws3 = crate::Workspace::open(&root).unwrap();
+        let report2 = ws3.import_legacy(&scan2).unwrap();
+        assert_eq!(report2.count(LegacyImportAction::Imported), 0);
+        assert_eq!(report2.count(LegacyImportAction::Archived), 0);
+        assert_eq!(
+            report2.count(LegacyImportAction::SkippedIdentical),
+            scan2.items.len()
+        );
+        assert_eq!(before, snapshot(src.path()));
+    }
+
+    #[test]
+    fn import_conflict_backs_up_existing_and_undo_restores() {
+        let src = fixture();
+        let (_tdir, mut ws) = target_workspace();
+        let root = ws.root().to_path_buf();
+        // 目标已有同名不同内容
+        write(&root, "Documents/普通笔记.md", "我原来的笔记".as_bytes());
+        let scan = scan_legacy_workspace(src.path()).unwrap();
+        let report = ws.import_legacy(&scan).unwrap();
+        assert_eq!(report.backed_up(), 1);
+        let entry = report
+            .entries
+            .iter()
+            .find(|e| e.relative_path == "普通笔记.md")
+            .unwrap();
+        let backup_abs = join_rel(&root, entry.backup.as_ref().unwrap());
+        assert_eq!(fs::read_to_string(&backup_abs).unwrap(), "我原来的笔记");
+        assert!(fs::read_to_string(root.join("Documents/普通笔记.md"))
+            .unwrap()
+            .contains("# 标题"));
+        // 按导入记录撤销：导入文件删除、备份恢复
+        let report_json = join_rel(
+            &root,
+            &report.report_path.clone().unwrap().replace(".md", ".json"),
+        );
+        let (undone, kept) = undo_legacy_import(&root, &report_json).unwrap();
+        assert!(undone > 0);
+        assert_eq!(kept, 0);
+        assert_eq!(
+            fs::read_to_string(root.join("Documents/普通笔记.md")).unwrap(),
+            "我原来的笔记"
+        );
+        assert!(!root.join("Documents/我的文档/我的文档.md").exists());
+    }
+
+    #[test]
+    fn import_hash_mismatch_aborts_without_landing() {
+        let src = fixture();
+        let (_tdir, mut ws) = target_workspace();
+        let root = ws.root().to_path_buf();
+        let scan = scan_legacy_workspace(src.path()).unwrap();
+        // 扫描后源文件被改：校验失败整批中止
+        write(src.path(), "普通笔记.md", "改过了".as_bytes());
+        let err = ws.import_legacy(&scan).unwrap_err();
+        assert!(err.to_string().contains("校验失败"), "{err}");
+        // 没有半成品落位，暂存区已清理
+        assert!(!root.join("Documents/普通笔记.md").exists());
+        assert!(!root.join("Documents/我的文档").exists());
+        let staging = root.join(".eirvan/legacy-import-staging");
+        let leftovers = fs::read_dir(&staging).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn import_rejects_non_workspace_and_nested_dirs() {
+        let src = fixture();
+        let scan = scan_legacy_workspace(src.path()).unwrap();
+        let plain = tempfile::tempdir().unwrap();
+        assert!(import_legacy_workspace(&scan, plain.path()).is_err());
+        let (_tdir, ws) = target_workspace();
+        let nested_scan = scan_legacy_workspace(ws.root()).unwrap();
+        assert!(import_legacy_workspace(&nested_scan, ws.root()).is_err());
     }
 }
