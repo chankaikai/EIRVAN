@@ -774,6 +774,7 @@ fn palette_commands() -> Vec<(&'static str, fn(&MainWindow))> {
         ("生成示例插件", |ui| ui.invoke_plugin_sample()),
         ("插件命令", |ui| ui.invoke_show_plugin_commands()),
         ("插件权限", |ui| ui.invoke_show_plugin_permissions()),
+        ("插件市场", |ui| ui.invoke_show_plugin_catalog()),
         ("公告", |ui| ui.invoke_show_announcements()),
         ("生成示例公告", |ui| ui.invoke_announcement_sample()),
         ("检查更新", |ui| ui.invoke_check_update()),
@@ -2486,6 +2487,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = app.ws.mark_announcements_read();
     });
 
+    on!(on_show_plugin_catalog, |ui, app| {
+        let cat = app.ws.plugin_catalog();
+        let mut lines = vec!["# 插件市场".to_string(), String::new()];
+        if cat.is_empty() {
+            lines.push("暂无市场清单（Plugins/catalog.json）。".to_string());
+        }
+        for (id, name, version, desc, installed) in cat {
+            lines.push(format!(
+                "- {name} {version}（{id}）{} {desc}",
+                if installed { "[已安装]" } else { "" }
+            ));
+        }
+        ui.set_has_preview_image(false);
+        ui.set_preview_text(slint::StyledText::from_plain_text(&lines.join("\n")));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
     on!(on_show_plugin_permissions, |ui, app| {
         let perms = app.ws.plugin_permissions();
         let text = if perms.is_empty() {

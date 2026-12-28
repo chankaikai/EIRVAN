@@ -2476,6 +2476,35 @@ impl Workspace {
 
     /// 插件权限清单（手册 3.26/20.4 权限声明）：只汇总已启用且验证通过的
     /// 插件声明的权限。返回 (权限, 插件ID, 插件名)，按权限排序。
+    /// 插件市场清单：Plugins/catalog.json（本地），标记是否已安装
+    pub fn plugin_catalog(&self) -> Vec<(String, String, String, String, bool)> {
+        let installed: std::collections::HashSet<String> =
+            self.list_plugins().iter().map(|p| p.id.clone()).collect();
+        let Ok(text) = std::fs::read_to_string(self.root.join("Plugins/catalog.json")) else {
+            return Vec::new();
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Some(arr) = v.as_array() {
+            for item in arr {
+                let id = item["id"].as_str().unwrap_or("").to_string();
+                if id.is_empty() {
+                    continue;
+                }
+                out.push((
+                    id.clone(),
+                    item["name"].as_str().unwrap_or("").to_string(),
+                    item["version"].as_str().unwrap_or("").to_string(),
+                    item["description"].as_str().unwrap_or("").to_string(),
+                    installed.contains(&id),
+                ));
+            }
+        }
+        out
+    }
+
     pub fn plugin_permissions(&self) -> Vec<(String, String, String)> {
         let mut out = Vec::new();
         for p in self.list_plugins() {

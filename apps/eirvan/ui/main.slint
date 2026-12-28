@@ -177,6 +177,7 @@ export component MainWindow inherits Window {
     callback plugin-sample;
     callback show-plugin-commands;
     callback show-plugin-permissions;
+    callback show-plugin-catalog;
     callback show-announcements;
     callback announcement-sample;
     callback check-update;
@@ -336,6 +337,7 @@ export component MainWindow inherits Window {
                         Btn { text: "生成示例插件"; clicked => { root.plugin-sample(); } }
                         Btn { text: "插件命令"; clicked => { root.show-plugin-commands(); } }
                         Btn { text: "插件权限"; clicked => { root.show-plugin-permissions(); } }
+                        Btn { text: "插件市场"; clicked => { root.show-plugin-catalog(); } }
                         Btn { text: "公告"; clicked => { root.show-announcements(); } }
                         Btn { text: "生成示例公告"; clicked => { root.announcement-sample(); } }
                         Btn { text: "检查更新"; clicked => { root.check-update(); } }
