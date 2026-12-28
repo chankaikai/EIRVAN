@@ -108,6 +108,7 @@ export component MainWindow inherits Window {
     in property <bool> graph-mode;
     in property <bool> tasks-mode;
     in property <bool> unresolved-mode;
+    in-out property <bool> focus-mode;
     in property <[string]> unresolved-rows;
     in property <[string]> task-rows;
     in property <[string]> find-rows;
@@ -161,6 +162,7 @@ export component MainWindow inherits Window {
                     Btn { text: root.tasks-mode ? "返回编辑" : "待办汇总"; clicked => { root.toggle-tasks(); } }
                     Btn { text: root.unresolved-mode ? "返回编辑" : "未解析清单"; clicked => { root.toggle-unresolved(); } }
                     Btn { text: "随机一篇"; clicked => { root.random-doc(); } }
+                    Btn { text: root.focus-mode ? "退出专注" : "专注模式"; clicked => { root.focus-mode = !root.focus-mode; } }
                     Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
                     Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
                     Btn { text: "A-"; clicked => { root.font-delta(-1); } }
@@ -178,7 +180,8 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
                 // 左侧栏：搜索 + 文档列表 + 标签面板（列表均虚拟化）
                 Rectangle {
-                    width: 240px;
+                    width: root.focus-mode ? 0px : 240px;
+                    visible: !root.focus-mode;
                     background: Theme.surface;
                     VerticalLayout {
                         padding: 6px;
@@ -458,7 +461,8 @@ export component MainWindow inherits Window {
                 Rectangle { width: 1px; background: Theme.border; }
                 // 右侧栏：双链与反向链接（手册 38.10）
                 Rectangle {
-                    width: 240px;
+                    width: root.focus-mode ? 0px : 240px;
+                    visible: !root.focus-mode;
                     background: Theme.surface;
                     VerticalLayout {
                         padding: 6px;
