@@ -2858,6 +2858,99 @@ impl Workspace {
         Ok((path, count))
     }
 
+    /// 便携包打包：文档+资源+清单打成 zip（stored 无压缩，标准格式）
+    /// 写到 Exports/eirvan-portable-<日期>.zip，返回 (路径, 文件数)。
+    pub fn portable_zip(&self) -> Result<(PathBuf, usize)> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFFu32;
+            for &b in data {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            !crc
+        }
+        let (manifest_path, _) = self.portable_manifest()?;
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        for doc in self.list_documents() {
+            if let Ok(data) = std::fs::read(self.root.join(&doc.relative_path)) {
+                entries.push((doc.relative_path.replace('\\', "/"), data));
+            }
+        }
+        for asset in self.list_assets() {
+            if let Ok(data) = std::fs::read(self.root.join(&asset.relative_path)) {
+                entries.push((asset.relative_path.replace('\\', "/"), data));
+            }
+        }
+        if let Ok(data) = std::fs::read(&manifest_path) {
+            entries.push(("portable-manifest.json".into(), data));
+        }
+        let mut zip: Vec<u8> = Vec::new();
+        let mut central: Vec<u8> = Vec::new();
+        for (name, data) in &entries {
+            let offset = zip.len() as u32;
+            let crc = crc32(data);
+            let name_b = name.as_bytes();
+            let size = data.len() as u32;
+            // local file header
+            zip.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            zip.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            zip.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 flag
+            zip.extend_from_slice(&0u16.to_le_bytes()); // stored
+            zip.extend_from_slice(&0u16.to_le_bytes()); // time
+            zip.extend_from_slice(&0x21u16.to_le_bytes()); // date 1980-01-01
+            zip.extend_from_slice(&crc.to_le_bytes());
+            zip.extend_from_slice(&size.to_le_bytes());
+            zip.extend_from_slice(&size.to_le_bytes());
+            zip.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
+            zip.extend_from_slice(&0u16.to_le_bytes());
+            zip.extend_from_slice(name_b);
+            zip.extend_from_slice(data);
+            // central directory
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0x0800u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0x21u16.to_le_bytes());
+            central.extend_from_slice(&crc.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes()); // extra
+            central.extend_from_slice(&0u16.to_le_bytes()); // comment
+            central.extend_from_slice(&0u16.to_le_bytes()); // disk
+            central.extend_from_slice(&0u16.to_le_bytes()); // int attr
+            central.extend_from_slice(&0u32.to_le_bytes()); // ext attr
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name_b);
+        }
+        let central_offset = zip.len() as u32;
+        zip.extend_from_slice(&central);
+        zip.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&(central.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&central_offset.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        let dir = self.root.join("Exports");
+        std::fs::create_dir_all(&dir).map_err(|e| WorkspaceError::Io {
+            path: dir.clone(),
+            source: e,
+        })?;
+        let path = dir.join(format!("eirvan-portable-{}.zip", today_beijing()));
+        eirvan_storage::atomic_write(&path, &zip)?;
+        Ok((path, entries.len()))
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(

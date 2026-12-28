@@ -184,6 +184,7 @@ export component MainWindow inherits Window {
     callback show-code-blocks;
     callback show-code-stats;
     callback portable-manifest;
+    callback portable-zip;
     callback show-health-detail;
     callback clean-empty-docs;
     callback show-tag-stats;
@@ -319,6 +320,7 @@ export component MainWindow inherits Window {
                         Btn { text: "搜索历史"; clicked => { root.show-search-history(); } }
                         Btn { text: "复制路径"; clicked => { root.copy-path(); } }
                         Btn { text: "便携包清单"; clicked => { root.portable-manifest(); } }
+                        Btn { text: "便携包打包"; clicked => { root.portable-zip(); } }
                         Rectangle { width: 1px; height: 20px; background: Theme.border; }
                         Btn { text: "本周汇总"; clicked => { root.show-week(); } }
                         Btn { text: "月度汇总"; clicked => { root.show-month(); } }

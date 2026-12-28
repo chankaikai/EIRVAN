@@ -3072,6 +3072,15 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_portable_zip, |ui, app| {
+        match app.ws.portable_zip() {
+            Ok((path, n)) => {
+                ui.set_status(format!("便携包已打包 {n} 个文件：{}", path.display()).into())
+            }
+            Err(e) => ui.set_status(format!("打包失败：{e}").into()),
+        }
+    });
+
     on!(on_run_code, |ui, app| {
         if app.current_id.is_none() {
             ui.set_status("先打开一篇文档".into());
