@@ -110,6 +110,11 @@ export component MainWindow inherits Window {
         capture-key-pressed(e) => {
             if e.modifiers.control && e.text == "s" { root.save(); return accept; }
             if e.modifiers.control && e.text == "n" { root.new-doc(); return accept; }
+            if e.modifiers.control && e.text == "d" { root.duplicate-doc(); return accept; }
+            if e.modifiers.control && e.text == "g" { root.toggle-graph(); return accept; }
+            if e.modifiers.control && e.text == "t" { root.today(); return accept; }
+            if e.modifiers.control && e.text == "e" { root.export-html(); return accept; }
+            if e.modifiers.control && e.text == "l" { root.toggle-theme(); return accept; }
             reject
         }
 
@@ -123,14 +128,14 @@ export component MainWindow inherits Window {
                     spacing: Theme.space;
                     alignment: start;
                     Btn { text: "新建文档  Ctrl+N"; clicked => { root.new-doc(); } }
-                    Btn { text: "今日笔记"; clicked => { root.today(); } }
+                    Btn { text: "今日笔记 Ctrl+T"; clicked => { root.today(); } }
                     Btn { text: "保存  Ctrl+S"; clicked => { root.save(); } }
                     Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
                     Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
-                    Btn { text: "导出 HTML"; clicked => { root.export-html(); } }
+                    Btn { text: "导出 HTML Ctrl+E"; clicked => { root.export-html(); } }
                     Btn { text: root.graph-mode ? "返回编辑" : "关系图谱"; clicked => { root.toggle-graph(); } }
                     Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
-                    Btn { text: "复制文档"; clicked => { root.duplicate-doc(); } }
+                    Btn { text: "复制文档 Ctrl+D"; clicked => { root.duplicate-doc(); } }
                     LineEdit {
                         width: 220px;
                         text <=> root.current-title;
