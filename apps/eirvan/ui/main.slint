@@ -143,6 +143,7 @@ export component MainWindow inherits Window {
     callback toggle-palette;
     callback paste-image() -> bool;
     callback files-dropped(data-transfer);
+    callback switch-recent;
     callback palette-filter(string);
     callback run-command(int);
     callback random-doc;
@@ -255,6 +256,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.modifiers.shift && e.text == "C" { root.copy-path(); return accept; }
                         if e.modifiers.control && e.modifiers.shift && e.text == "P" { root.toggle-palette(); return accept; }
                         if e.modifiers.control && e.text == "v" && root.paste-image() { return accept; }
+                        if e.modifiers.control && e.text == "\u{9}" { root.switch-recent(); return accept; }
             reject
         }
 
