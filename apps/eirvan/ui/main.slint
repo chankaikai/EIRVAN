@@ -197,6 +197,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "j" { root.focus-mode = !root.focus-mode; return accept; }
             if e.modifiers.control && e.text == "," { root.toggle-settings(); return accept; }
             if e.text == "\u{1b}" { root.escape-views(); return accept; }
+            if e.modifiers.control && e.text == "o" { root.focus-mode = false; search-input.focus(); return accept; }
             reject
         }
 
@@ -273,7 +274,7 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         padding: 6px;
                         spacing: 6px;
-                        LineEdit {
+                        search-input := LineEdit {
                             placeholder-text: "搜索标题或正文，回车确认";
                             accepted(t) => { root.search(t); }
                         }
