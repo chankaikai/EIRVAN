@@ -73,6 +73,8 @@ export component MainWindow inherits Window {
     callback pick-line(int);
     callback apply-line(string);
     callback toggle-theme;
+    callback show-stats;
+    in property <string> stats-label;
     in property <string> theme-label;
     callback clear-filter;
     callback open-heading(int);
@@ -348,12 +350,23 @@ export component MainWindow inherits Window {
             Rectangle {
                 height: 28px;
                 background: Theme.surface;
-                Text {
-                    x: Theme.space;
-                    text: root.status;
-                    color: Theme.text-secondary;
-                    height: parent.height;
-                    vertical-alignment: center;
+                HorizontalLayout {
+                    padding-left: Theme.space;
+                    padding-right: Theme.space;
+                    spacing: Theme.space;
+                    Text {
+                        text: root.status;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.stats-label;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                    Btn { text: "全空间统计"; clicked => { root.show-stats(); } }
                 }
             }
         }

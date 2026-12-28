@@ -60,7 +60,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks"
         | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone"
         | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
-        | "outline" | "today" => {
+        | "outline" | "today" | "stats" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -315,6 +315,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     let id = ws.open_or_create_daily(&date).map_err(|e| e.to_string())?;
                     println!("{id}  {date} 每日笔记已就绪");
                     println!("{}", ws.read_document(id).map_err(|e| e.to_string())?);
+                }
+                "stats" => {
+                    let (docs, assets, total) = ws.workspace_stats();
+                    println!("{docs} 篇文档 · {assets} 个资源 · 共 {total} 字");
                 }
                 _ => unreachable!(),
             }

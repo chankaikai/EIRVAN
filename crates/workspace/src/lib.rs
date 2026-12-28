@@ -1267,6 +1267,18 @@ impl Workspace {
     /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
     /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    /// 全空间统计：(文档数, 资源数, 全部文档去空白总字数)。
+    /// 会逐篇读文档，大空间请按需调用，不要放在编辑热路径上。
+    pub fn workspace_stats(&self) -> (usize, usize, usize) {
+        let docs = self.list_documents();
+        let total: usize = docs
+            .iter()
+            .filter_map(|d| self.read_document(d.object_id).ok())
+            .map(|c| text_stats(&c).non_space_chars)
+            .sum();
+        (docs.len(), self.list_assets().len(), total)
+    }
+
     pub fn backup_to(&self, dest: &Path) -> Result<BackupReport> {
         if dest.exists()
             && fs::read_dir(dest)
@@ -1711,6 +1723,47 @@ impl Workspace {
     }
 }
 
+/// 写作统计：字数口径为去空白字符数，阅读时长按 400 字/分钟估算。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextStats {
+    pub chars: usize,
+    pub non_space_chars: usize,
+    pub cjk_chars: usize,
+    pub lines: usize,
+    pub paragraphs: usize,
+    pub reading_minutes: usize,
+}
+
+pub fn text_stats(content: &str) -> TextStats {
+    let mut st = TextStats {
+        lines: if content.is_empty() {
+            0
+        } else {
+            content.matches('\n').count() + 1
+        },
+        ..Default::default()
+    };
+    let mut in_paragraph = false;
+    for line in content.lines() {
+        if line.trim().is_empty() {
+            in_paragraph = false;
+        } else if !in_paragraph {
+            st.paragraphs += 1;
+            in_paragraph = true;
+        }
+    }
+    for c in content.chars() {
+        st.chars += 1;
+        if !c.is_whitespace() {
+            st.non_space_chars += 1;
+        }
+        if ('\u{3400}'..='\u{4dbf}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c) {
+            st.cjk_chars += 1;
+        }
+    }
+    st.reading_minutes = st.non_space_chars.div_ceil(400);
+    st
+}
 
 /// 替换指定行（0 起）的内容，保留原换行符；行号越界返回 None。
 /// 大文档逐行编辑用：只动一行，不重排全文。
@@ -2114,9 +2167,26 @@ mod tests {
     }
 
     #[test]
+    fn text_stats_counts() {
+        let st = text_stats("# 标题\n\n第一段文字。\n第二行。\n\n新段落 abc");
+        assert_eq!(st.lines, 6);
+        assert_eq!(st.paragraphs, 3);
+        assert_eq!(st.cjk_chars, 13);
+        assert!(st.non_space_chars > st.cjk_chars);
+        assert_eq!(text_stats("").lines, 0);
+        assert_eq!(text_stats(&"字".repeat(801)).reading_minutes, 3);
+    }
+
+    #[test]
     fn replace_line_keeps_newlines_and_bounds() {
-        assert_eq!(replace_line("甲\n乙\n丙", 1, "乙改").unwrap(), "甲\n乙改\n丙");
-        assert_eq!(replace_line("甲\r\n乙\r\n", 0, "甲改").unwrap(), "甲改\r\n乙\r\n");
+        assert_eq!(
+            replace_line("甲\n乙\n丙", 1, "乙改").unwrap(),
+            "甲\n乙改\n丙"
+        );
+        assert_eq!(
+            replace_line("甲\r\n乙\r\n", 0, "甲改").unwrap(),
+            "甲改\r\n乙\r\n"
+        );
         assert_eq!(replace_line("甲\n", 1, "新行").unwrap(), "甲\n新行\n");
         assert!(replace_line("甲\n乙", 5, "x").is_none());
     }

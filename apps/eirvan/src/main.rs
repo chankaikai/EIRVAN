@@ -115,6 +115,17 @@ fn apply_theme(ui: &MainWindow, t: &Tokens) {
     g.set_motion(i64::from(t.motion.normal_ms));
 }
 
+fn set_stats(ui: &MainWindow, content: &str) {
+    let st = eirvan_workspace::text_stats(content);
+    ui.set_stats_label(
+        format!(
+            "{} 字 · {} 段 · 约 {} 分钟",
+            st.non_space_chars, st.paragraphs, st.reading_minutes
+        )
+        .into(),
+    );
+}
+
 fn refresh_docs(ui: &MainWindow, app: &mut App) {
     let all = app.ws.list_documents();
     let title_of = |id: ObjectId| {
@@ -324,6 +335,7 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
             app.dirty = false;
             app.large = lines > LARGE_LINE_THRESHOLD || content.len() > LARGE_BYTE_THRESHOLD;
             ui.set_current_title(title.into());
+            set_stats(ui, &content);
             if app.large {
                 app.large_text = Rc::from(content.as_str());
                 app.edit_line = None;
@@ -465,7 +477,8 @@ fn main() -> Result<(), slint::PlatformError> {
             Err(e) => ui.set_status(format!("保存失败：{e}").into()),
         }
     });
-    on!(on_edited, |ui, app, _text| {
+    on!(on_edited, |ui, app, text| {
+        set_stats(&ui, &text);
         if !app.dirty {
             app.dirty = true;
             ui.set_status("未保存（Ctrl+S 保存）".into());
@@ -676,6 +689,11 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             .into(),
         );
+    });
+
+    on!(on_show_stats, |ui, app| {
+        let (docs, assets, total) = app.ws.workspace_stats();
+        ui.set_status(format!("全空间：{docs} 篇文档 · {assets} 个资源 · 共 {total} 字").into());
     });
 
     ui.run()
