@@ -90,6 +90,7 @@ struct App {
     large_text: Rc<str>,
     edit_line: Option<usize>,
     dark: bool,
+    template_names: Vec<String>,
     current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
@@ -124,6 +125,18 @@ fn set_stats(ui: &MainWindow, content: &str) {
         )
         .into(),
     );
+}
+
+fn refresh_templates(ui: &MainWindow, app: &mut App) {
+    let templates = app.ws.list_templates();
+    app.template_names = templates.iter().map(|(n, _)| n.clone()).collect();
+    let items: Vec<TagItem> = templates
+        .iter()
+        .map(|(n, _)| TagItem {
+            label: n.as_str().into(),
+        })
+        .collect();
+    ui.set_templates(ModelRc::new(VecModel::from(items)));
 }
 
 fn refresh_docs(ui: &MainWindow, app: &mut App) {
@@ -383,6 +396,7 @@ fn main() -> Result<(), slint::PlatformError> {
         large_text: Rc::from(""),
         edit_line: None,
         dark: true,
+        template_names: Vec::new(),
         current_id: None,
         filter: Filter::All,
         active: None,
@@ -415,6 +429,7 @@ fn main() -> Result<(), slint::PlatformError> {
         refresh_docs(&ui, &mut app);
         refresh_tags(&ui, &mut app);
         refresh_assets(&ui, &mut app);
+        refresh_templates(&ui, &mut app);
         if !app.doc_ids.is_empty() {
             open_doc(&ui, &mut app, 0);
         }
@@ -731,6 +746,25 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status(format!("已重命名为《{name}》（ID 与双链不变）").into());
             }
             Err(e) => ui.set_status(format!("重命名失败：{e}").into()),
+        }
+    });
+
+    on!(on_pick_template, |ui, app, i| {
+        let Some(name) = app.template_names.get(i as usize).cloned() else {
+            return;
+        };
+        match app.ws.create_from_template(&name, "") {
+            Ok(id) => {
+                app.filter = Filter::All;
+                ui.set_filter_label(SharedString::default());
+                refresh_docs(&ui, &mut app);
+                refresh_tags(&ui, &mut app);
+                if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
+                    open_doc(&ui, &mut app, pos);
+                }
+                ui.set_status(format!("已按模板《{name}》新建，顶栏可改标题").into());
+            }
+            Err(e) => ui.set_status(format!("模板新建失败：{e}").into()),
         }
     });
 

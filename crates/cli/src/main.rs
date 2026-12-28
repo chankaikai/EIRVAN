@@ -60,7 +60,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks"
         | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone"
         | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
-        | "outline" | "today" | "stats" | "export" | "rename" => {
+        | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -315,6 +315,21 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     let id = ws.open_or_create_daily(&date).map_err(|e| e.to_string())?;
                     println!("{id}  {date} 每日笔记已就绪");
                     println!("{}", ws.read_document(id).map_err(|e| e.to_string())?);
+                }
+                "templates" => {
+                    for (name, _) in ws.list_templates() {
+                        println!("{name}");
+                    }
+                }
+                "new-from" => {
+                    let tpl = params
+                        .first()
+                        .ok_or("用法：eirvan new-from <模板名> [标题]")?;
+                    let title = params.get(1).map(String::as_str).unwrap_or("");
+                    let id = ws
+                        .create_from_template(tpl, title)
+                        .map_err(|e| e.to_string())?;
+                    println!("{id}  已按模板《{tpl}》新建");
                 }
                 "rename" => {
                     let key = params

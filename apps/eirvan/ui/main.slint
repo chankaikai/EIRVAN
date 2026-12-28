@@ -76,6 +76,8 @@ export component MainWindow inherits Window {
     callback show-stats;
     callback export-html;
     callback rename(string);
+    callback pick-template(int);
+    in property <[TagItem]> templates;
     in property <string> stats-label;
     in property <string> theme-label;
     callback clear-filter;
@@ -193,6 +195,19 @@ export component MainWindow inherits Window {
                                     Text { text: asset.note; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
                                 }
                                 TouchArea { clicked => { root.insert-asset(i); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        Text { text: "模板（点击新建）"; color: Theme.text-secondary; }
+                        ListView {
+                            height: 84px;
+                            for tpl[i] in root.templates: Rectangle {
+                                height: 26px;
+                                HorizontalLayout {
+                                    padding-left: Theme.space;
+                                    Text { text: tpl.label; color: Theme.text-primary; vertical-alignment: center; }
+                                }
+                                TouchArea { clicked => { root.pick-template(i); } }
                             }
                         }
                     }

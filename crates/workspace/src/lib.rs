@@ -1267,6 +1267,48 @@ impl Workspace {
     /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
     /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    /// 全部模板：内置 + 工作空间 Templates/ 目录下的 .md 文件（同名时用户模板优先）。
+    pub fn list_templates(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        let dir = self.root.join("Templates");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            files.sort();
+            for path in files {
+                if path.extension().and_then(|e| e.to_str()) == Some("md") {
+                    if let (Some(stem), Ok(content)) = (
+                        path.file_stem().and_then(|s| s.to_str()),
+                        std::fs::read_to_string(&path),
+                    ) {
+                        out.push((stem.to_owned(), content));
+                    }
+                }
+            }
+        }
+        for (name, content) in builtin_templates() {
+            if !out.iter().any(|(n, _)| n == name) {
+                out.push((name.to_owned(), content.to_owned()));
+            }
+        }
+        out
+    }
+
+    /// 按模板新建文档，标题为空时用「模板名 日期」。
+    pub fn create_from_template(&mut self, template_name: &str, title: &str) -> Result<ObjectId> {
+        let templates = self.list_templates();
+        let (_, content) = templates
+            .iter()
+            .find(|(n, _)| n == template_name)
+            .ok_or_else(|| WorkspaceError::Invalid(format!("模板不存在：{template_name}")))?;
+        let title = if title.trim().is_empty() {
+            format!("{template_name} {}", today_beijing())
+        } else {
+            title.trim().to_owned()
+        };
+        let rendered = render_template(content, &title);
+        self.create_document(&title, &rendered)
+    }
+
     /// 导出文档为独立 HTML 到 Exports/，同名自动加序号不覆盖。
     pub fn export_html(&self, id: ObjectId) -> Result<PathBuf> {
         let record = self.record(id)?.clone();
@@ -1739,6 +1781,38 @@ impl Workspace {
             format!("# {date} {weekday}\n\n## 今日计划\n\n- [ ] \n\n## 记录\n\n\n#日记\n");
         self.create_document(date, &content)
     }
+}
+
+/// 内置模板（名称, 正文）。占位符：{{title}} {{date}} {{weekday}}。
+pub fn builtin_templates() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "会议记录",
+            "# {{title}}\n\n- 日期：{{date}} {{weekday}}\n- 参会人：\n\n## 议题\n\n1. \n\n## 结论\n\n- \n\n## 待办\n\n- [ ] \n\n#会议\n",
+        ),
+        (
+            "读书笔记",
+            "# {{title}}\n\n- 作者：\n- 开始日期：{{date}}\n\n## 摘录\n\n> \n\n## 想法\n\n\n## 评分\n\n⭐⭐⭐⭐⭐\n\n#读书\n",
+        ),
+        (
+            "周报",
+            "# {{title}}\n\n周期：{{date}} 起\n\n## 本周完成\n\n- \n\n## 下周计划\n\n- [ ] \n\n## 问题与风险\n\n- \n\n#周报\n",
+        ),
+        (
+            "项目计划",
+            "# {{title}}\n\n- 创建：{{date}} {{weekday}}\n- 目标：\n\n## 里程碑\n\n- [ ] \n\n## 任务拆解\n\n- [ ] \n\n## 风险\n\n- \n\n#项目\n",
+        ),
+    ]
+}
+
+/// 渲染模板占位符。
+pub fn render_template(template: &str, title: &str) -> String {
+    let date = today_beijing();
+    let weekday = weekday_zh(&date).unwrap_or("");
+    template
+        .replace("{{title}}", title)
+        .replace("{{date}}", &date)
+        .replace("{{weekday}}", weekday)
 }
 
 /// HTML 转义（正文与属性共用）。
@@ -2492,6 +2566,25 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn templates_render_and_create() {
+        let (d, mut ws) = fresh();
+        let dir = d.path().join("ws");
+        let names: Vec<_> = ws.list_templates().into_iter().map(|(n, _)| n).collect();
+        assert!(names.contains(&"会议记录".to_owned()));
+        let id = ws.create_from_template("会议记录", "周会").unwrap();
+        let content = ws.read_document(id).unwrap();
+        assert!(content.starts_with("# 周会"));
+        assert!(content.contains(&today_beijing()));
+        assert!(!content.contains("{{"));
+        // 用户模板覆盖内置同名
+        std::fs::create_dir_all(dir.join("Templates")).unwrap();
+        std::fs::write(dir.join("Templates/会议记录.md"), "# 自定义 {{title}}\n").unwrap();
+        let id2 = ws.create_from_template("会议记录", "例会").unwrap();
+        assert_eq!(ws.read_document(id2).unwrap(), "# 自定义 例会\n");
+        assert!(ws.create_from_template("不存在", "x").is_err());
     }
 
     #[test]
