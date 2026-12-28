@@ -79,6 +79,8 @@ struct App {
     /// 当前列表里显示的文档（受搜索/标签筛选影响）
     doc_ids: Vec<ObjectId>,
     tag_names: Vec<String>,
+    link_targets: Vec<Option<ObjectId>>,
+    backlink_sources: Vec<ObjectId>,
     filter: Filter,
     active: Option<usize>,
     dirty: bool,
@@ -145,6 +147,58 @@ fn refresh_tags(ui: &MainWindow, app: &mut App) {
     ui.set_tags(ModelRc::new(VecModel::from(items)));
 }
 
+fn refresh_links(ui: &MainWindow, app: &mut App, id: ObjectId) {
+    let outgoing = app.ws.outgoing_links(id).unwrap_or_default();
+    app.link_targets = outgoing.iter().map(|l| l.target_id).collect();
+    let out_items: Vec<LinkItem> = outgoing
+        .iter()
+        .map(|l| {
+            let label = l
+                .link
+                .alias
+                .clone()
+                .unwrap_or_else(|| {
+                    if l.link.target.is_empty() {
+                        "本文".to_owned()
+                    } else {
+                        l.link.target.clone()
+                    }
+                });
+            let note = if l.target_id.is_some() {
+                "点击打开".to_owned()
+            } else if l.candidates.len() > 1 {
+                format!("同名歧义（{} 篇）", l.candidates.len())
+            } else {
+                "未解析：目标不存在".to_owned()
+            };
+            LinkItem {
+                label: label.as_str().into(),
+                note: note.as_str().into(),
+            }
+        })
+        .collect();
+    ui.set_out_links(ModelRc::new(VecModel::from(out_items)));
+
+    let backlinks = app.ws.backlinks(id).unwrap_or_default();
+    app.backlink_sources = backlinks.iter().map(|b| b.source_id).collect();
+    let back_items: Vec<LinkItem> = backlinks
+        .iter()
+        .map(|b| LinkItem {
+            label: b.source_name.as_str().into(),
+            note: b.link.raw.as_str().into(),
+        })
+        .collect();
+    ui.set_back_links(ModelRc::new(VecModel::from(back_items)));
+}
+
+fn jump_to(ui: &MainWindow, app: &mut App, id: ObjectId) {
+    app.filter = Filter::All;
+    refresh_docs(ui, app);
+    if let Some(index) = app.doc_ids.iter().position(|&d| d == id) {
+        open_doc(ui, app, index);
+    }
+}
+
 fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
     let Some(&id) = app.doc_ids.get(index) else {
         return;
@@ -177,6 +231,7 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
                 ui.set_status(format!("{lines} 行 · {chars} 字").into());
             }
             ui.set_active(index as i32);
+            refresh_links(ui, app, id);
         }
         Err(e) => ui.set_status(format!("打开失败：{e}").into()),
     }
@@ -193,6 +248,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ws,
         doc_ids: Vec::new(),
         tag_names: Vec::new(),
+        link_targets: Vec::new(),
+        backlink_sources: Vec::new(),
         filter: Filter::All,
         active: None,
         dirty: false,
@@ -249,6 +306,7 @@ fn main() -> Result<(), slint::PlatformError> {
             Ok(()) => {
                 app.dirty = false;
                 refresh_tags(&ui, &mut app);
+                refresh_links(&ui, &mut app, id);
                 let lines = text.matches('\n').count() + 1;
                 ui.set_status(
                     format!("已保存（旧版在时光机）· {lines} 行 · {} 字", text.chars().count())
@@ -286,6 +344,18 @@ fn main() -> Result<(), slint::PlatformError> {
         app.filter = Filter::All;
         app.active = None;
         refresh_docs(&ui, &mut app);
+    });
+
+    on!(on_open_link, |ui, app, i| {
+        match app.link_targets.get(i as usize).copied().flatten() {
+            Some(id) => jump_to(&ui, &mut app, id),
+            None => ui.set_status("这个链接还没解析到文档（目标不存在或同名歧义）".into()),
+        }
+    });
+    on!(on_open_backlink, |ui, app, i| {
+        if let Some(&id) = app.backlink_sources.get(i as usize) {
+            jump_to(&ui, &mut app, id);
+        }
     });
 
     ui.run()

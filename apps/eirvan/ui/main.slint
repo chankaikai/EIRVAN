@@ -15,6 +15,7 @@ export global Theme {
 
 export struct DocItem { title: string }
 export struct TagItem { label: string }
+export struct LinkItem { label: string, note: string }
 
 component Btn inherits Rectangle {
     in property <string> text;
@@ -42,6 +43,8 @@ export component MainWindow inherits Window {
 
     in property <[DocItem]> docs;
     in property <[TagItem]> tags;
+    in property <[LinkItem]> out-links;
+    in property <[LinkItem]> back-links;
     in property <string> filter-label;
     in property <int> active: -1;
     in property <string> status;
@@ -58,6 +61,8 @@ export component MainWindow inherits Window {
     callback search(string);
     callback pick-tag(int);
     callback clear-filter;
+    callback open-link(int);
+    callback open-backlink(int);
 
     init => { Palette.color-scheme = ColorScheme.dark; }
     forward-focus: keys;
@@ -166,6 +171,61 @@ export component MainWindow inherits Window {
                                 color: Theme.text-primary;
                                 vertical-alignment: center;
                                 overflow: elide;
+                            }
+                        }
+                    }
+                }
+                Rectangle { width: 1px; background: Theme.border; }
+                // 右侧栏：双链与反向链接（手册 38.10）
+                Rectangle {
+                    width: 240px;
+                    background: Theme.surface;
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 6px;
+                        Text { text: "本文链接"; color: Theme.text-secondary; }
+                        ListView {
+                            vertical-stretch: 1;
+                            for link[i] in root.out-links: Rectangle {
+                                height: 34px;
+                                VerticalLayout {
+                                    padding-left: Theme.space;
+                                    Text {
+                                        text: link.label;
+                                        color: Theme.accent;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: link.note;
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                }
+                                TouchArea { clicked => { root.open-link(i); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        Text { text: "反向链接"; color: Theme.text-secondary; }
+                        ListView {
+                            vertical-stretch: 1;
+                            for link[i] in root.back-links: Rectangle {
+                                height: 34px;
+                                VerticalLayout {
+                                    padding-left: Theme.space;
+                                    Text {
+                                        text: link.label;
+                                        color: Theme.text-primary;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: link.note;
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                }
+                                TouchArea { clicked => { root.open-backlink(i); } }
                             }
                         }
                     }
