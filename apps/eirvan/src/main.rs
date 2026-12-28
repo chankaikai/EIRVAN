@@ -83,6 +83,8 @@ struct App {
     tag_names: Vec<String>,
     heading_lines: Vec<usize>,
     link_targets: Vec<Option<ObjectId>>,
+    link_names: Vec<String>,
+    link_ambiguous: Vec<bool>,
     backlink_sources: Vec<ObjectId>,
     version_ts: Vec<u64>,
     trashed_ids: Vec<ObjectId>,
@@ -361,6 +363,8 @@ fn refresh_outline(ui: &MainWindow, app: &mut App, id: ObjectId) {
 fn refresh_links(ui: &MainWindow, app: &mut App, id: ObjectId) {
     let outgoing = app.ws.outgoing_links(id).unwrap_or_default();
     app.link_targets = outgoing.iter().map(|l| l.target_id).collect();
+    app.link_names = outgoing.iter().map(|l| l.link.target.clone()).collect();
+    app.link_ambiguous = outgoing.iter().map(|l| l.candidates.len() > 1).collect();
     let out_items: Vec<LinkItem> = outgoing
         .iter()
         .map(|l| {
@@ -376,7 +380,7 @@ fn refresh_links(ui: &MainWindow, app: &mut App, id: ObjectId) {
             } else if l.candidates.len() > 1 {
                 format!("同名歧义（{} 篇）", l.candidates.len())
             } else {
-                "未解析：目标不存在".to_owned()
+                "未解析：点击新建这篇".to_owned()
             };
             LinkItem {
                 label: label.as_str().into(),
@@ -577,6 +581,8 @@ fn main() -> Result<(), slint::PlatformError> {
         tag_names: Vec::new(),
         heading_lines: Vec::new(),
         link_targets: Vec::new(),
+        link_names: Vec::new(),
+        link_ambiguous: Vec::new(),
         backlink_sources: Vec::new(),
         version_ts: Vec::new(),
         trashed_ids: Vec::new(),
@@ -721,9 +727,29 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_open_link, |ui, app, i| {
-        match app.link_targets.get(i as usize).copied().flatten() {
+        let idx = i as usize;
+        match app.link_targets.get(idx).copied().flatten() {
             Some(id) => jump_to(&ui, &mut app, id),
-            None => ui.set_status("这个链接还没解析到文档（目标不存在或同名歧义）".into()),
+            None => {
+                if app.link_ambiguous.get(idx).copied().unwrap_or(false) {
+                    ui.set_status("同名歧义：有多篇同名文档，先改名消歧".into());
+                    return;
+                }
+                let name = app.link_names.get(idx).cloned().unwrap_or_default();
+                if name.is_empty() {
+                    return;
+                }
+                if app.dirty {
+                    save_current(&ui, &mut app, true);
+                }
+                match app.ws.create_document(&name, &format!("# {name}\n\n")) {
+                    Ok(id) => {
+                        jump_to(&ui, &mut app, id);
+                        ui.set_status(format!("已新建「{name}」，链接已解析").into());
+                    }
+                    Err(e) => ui.set_status(format!("新建失败：{e}").into()),
+                }
+            }
         }
     });
     on!(on_open_backlink, |ui, app, i| {
