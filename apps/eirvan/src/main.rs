@@ -296,15 +296,13 @@ fn refresh_docs(ui: &MainWindow, app: &mut App) {
             }
             .as_str()
             .into(),
-            date: fmt_ts_ms(
-                (all.iter()
+            date: relative_day(
+                all.iter()
                     .find(|d| d.object_id == id)
                     .map(|d| d.modified_at)
-                    .unwrap_or(0)
-                    .max(0) as u64)
-                    * 1000,
-            )[5..10]
-                .into(),
+                    .unwrap_or(0),
+            )
+            .into(),
             snippet: match &app.filter {
                 Filter::Search(q) => app
                     .ws
@@ -445,6 +443,21 @@ fn jump_to(ui: &MainWindow, app: &mut App, id: ObjectId) {
 }
 
 /// 毫秒时间戳 -> 北京时间字符串（无第三方日期库，手算历法）。
+/// 文档列表日期：今天/昨天/6 天内显示天数、更早显示月-日（北京时间）。
+fn relative_day(modified_at: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let day = |t: i64| (t + 8 * 3600).div_euclid(86400);
+    match day(now) - day(modified_at.max(0)) {
+        0 => "今天".to_owned(),
+        1 => "昨天".to_owned(),
+        d @ 2..=6 => format!("{d}天前"),
+        _ => fmt_ts_ms((modified_at.max(0) as u64) * 1000)[5..10].to_owned(),
+    }
+}
+
 fn fmt_ts_ms(ts: u64) -> String {
     let secs = (ts / 1000) as i64 + 8 * 3600;
     let days = secs.div_euclid(86400);
