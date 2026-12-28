@@ -60,7 +60,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks"
         | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone"
         | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
-        | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from" => {
+        | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
+        | "replace" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -315,6 +316,22 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     let id = ws.open_or_create_daily(&date).map_err(|e| e.to_string())?;
                     println!("{id}  {date} 每日笔记已就绪");
                     println!("{}", ws.read_document(id).map_err(|e| e.to_string())?);
+                }
+                "replace" => {
+                    let from = params
+                        .first()
+                        .ok_or("用法：eirvan replace <查找> <替换为> [--yes]")?;
+                    let to = params
+                        .get(1)
+                        .ok_or("用法：eirvan replace <查找> <替换为> [--yes]")?;
+                    let (docs, hits) = ws.preview_replace(from);
+                    println!("预览：「{from}」在 {docs} 篇中共 {hits} 处");
+                    if params.iter().any(|p| p == "--yes") {
+                        let (docs, hits) = ws.replace_all(from, to).map_err(|e| e.to_string())?;
+                        println!("已替换 {docs} 篇共 {hits} 处（旧版在时光机）");
+                    } else {
+                        println!("未执行；确认无误后加 --yes 再运行");
+                    }
                 }
                 "templates" => {
                     for (name, _) in ws.list_templates() {

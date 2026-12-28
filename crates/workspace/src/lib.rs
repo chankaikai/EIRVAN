@@ -1267,6 +1267,46 @@ impl Workspace {
     /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
     /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    /// 全文替换预览：(命中文档数, 命中处数)，只数正文不改文件。
+    pub fn preview_replace(&self, from: &str) -> (usize, usize) {
+        if from.is_empty() {
+            return (0, 0);
+        }
+        let mut docs = 0;
+        let mut hits = 0;
+        for doc in self.list_documents() {
+            if let Ok(content) = self.read_document(doc.object_id) {
+                let n = content.matches(from).count();
+                if n > 0 {
+                    docs += 1;
+                    hits += n;
+                }
+            }
+        }
+        (docs, hits)
+    }
+
+    /// 全空间全文替换：逐篇走正常保存（旧版进时光机，可回滚）。
+    /// 返回 (改动文档数, 替换处数)。
+    pub fn replace_all(&mut self, from: &str, to: &str) -> Result<(usize, usize)> {
+        if from.is_empty() || from == to {
+            return Ok((0, 0));
+        }
+        let ids: Vec<ObjectId> = self.list_documents().iter().map(|d| d.object_id).collect();
+        let mut docs = 0;
+        let mut hits = 0;
+        for id in ids {
+            let content = self.read_document(id)?;
+            let n = content.matches(from).count();
+            if n > 0 {
+                self.save_document(id, &content.replace(from, to))?;
+                docs += 1;
+                hits += n;
+            }
+        }
+        Ok((docs, hits))
+    }
+
     /// 全部模板：内置 + 工作空间 Templates/ 目录下的 .md 文件（同名时用户模板优先）。
     pub fn list_templates(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
@@ -2566,6 +2606,20 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn replace_all_with_preview_and_history() {
+        let (_d, mut ws) = fresh();
+        let a = ws.create_document("甲", "苹果和苹果").unwrap();
+        ws.create_document("乙", "香蕉").unwrap();
+        assert_eq!(ws.preview_replace("苹果"), (1, 2));
+        assert_eq!(ws.replace_all("苹果", "梨").unwrap(), (1, 2));
+        assert_eq!(ws.read_document(a).unwrap(), "梨和梨");
+        assert_eq!(ws.preview_replace("苹果"), (0, 0));
+        // 旧版在时光机里可恢复
+        assert!(ws.history(a).unwrap().len() >= 2);
+        assert_eq!(ws.replace_all("", "x").unwrap(), (0, 0));
     }
 
     #[test]

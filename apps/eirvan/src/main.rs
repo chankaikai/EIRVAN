@@ -91,6 +91,7 @@ struct App {
     edit_line: Option<usize>,
     dark: bool,
     template_names: Vec<String>,
+    pending_replace: Option<(String, String)>,
     current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
@@ -397,6 +398,7 @@ fn main() -> Result<(), slint::PlatformError> {
         edit_line: None,
         dark: true,
         template_names: Vec::new(),
+        pending_replace: None,
         current_id: None,
         filter: Filter::All,
         active: None,
@@ -765,6 +767,38 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status(format!("已按模板《{name}》新建，顶栏可改标题").into());
             }
             Err(e) => ui.set_status(format!("模板新建失败：{e}").into()),
+        }
+    });
+
+    on!(on_replace_all, |ui, app, from, to| {
+        let from = from.to_string();
+        let to = to.to_string();
+        if from.is_empty() {
+            ui.set_status("先输入要查找的词".into());
+            return;
+        }
+        // 两段式：第一次点只预览，内容不变再点一次才执行
+        if app.pending_replace.as_ref() == Some(&(from.clone(), to.clone())) {
+            app.pending_replace = None;
+            match app.ws.replace_all(&from, &to) {
+                Ok((docs, hits)) => {
+                    refresh_docs(&ui, &mut app);
+                    refresh_tags(&ui, &mut app);
+                    if let Some(pos) = app.active {
+                        if pos < app.doc_ids.len() {
+                            open_doc(&ui, &mut app, pos);
+                        }
+                    }
+                    ui.set_status(format!("已替换 {docs} 篇共 {hits} 处（旧版在时光机）").into());
+                }
+                Err(e) => ui.set_status(format!("替换失败：{e}").into()),
+            }
+        } else {
+            let (docs, hits) = app.ws.preview_replace(&from);
+            app.pending_replace = Some((from.clone(), to.clone()));
+            ui.set_status(
+                format!("预览：「{from}」在 {docs} 篇中共 {hits} 处，再点一次替换执行").into(),
+            );
         }
     });
 

@@ -77,6 +77,9 @@ export component MainWindow inherits Window {
     callback export-html;
     callback rename(string);
     callback pick-template(int);
+    callback replace-all(string, string);
+    in-out property <string> replace-from;
+    in-out property <string> replace-to;
     in property <[TagItem]> templates;
     in property <string> stats-label;
     in property <string> theme-label;
@@ -132,6 +135,23 @@ export component MainWindow inherits Window {
                         LineEdit {
                             placeholder-text: "搜索标题或正文，回车确认";
                             accepted(t) => { root.search(t); }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.replace-from;
+                                placeholder-text: "全文替换：查找";
+                            }
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.replace-to;
+                                placeholder-text: "替换为";
+                            }
+                            Btn {
+                                text: "替换";
+                                clicked => { root.replace-all(root.replace-from, root.replace-to); }
+                            }
                         }
                         if root.filter-label != "": HorizontalLayout {
                             spacing: 4px;
