@@ -1,0 +1,137 @@
+//! EIRVAN 命令行入口：在原生 UI 定版前，先让核心引擎能被真实使用和验证。
+//!
+//! 用法：
+//!   eirvan init <目录> [工作空间名]
+//!   eirvan -w <目录> new <标题> [正文...]
+//!   eirvan -w <目录> list
+//!   eirvan -w <目录> show <标题或ID>
+//!   eirvan -w <目录> search <关键词>
+//!   eirvan -w <目录> trash <标题或ID>
+//!   eirvan -w <目录> restore <ID>
+//! 不带 -w 时读环境变量 EIRVAN_WORKSPACE，再没有则用当前目录。
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::str::FromStr;
+
+use eirvan_domain::ObjectId;
+use eirvan_workspace::Workspace;
+
+fn main() -> ExitCode {
+    match run(std::env::args().skip(1).collect()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(msg) => {
+            eprintln!("错误：{msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: Vec<String>) -> Result<(), String> {
+    let mut workspace_path: Option<PathBuf> = None;
+    let mut rest: Vec<String> = Vec::new();
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        if arg == "-w" || arg == "--workspace" {
+            workspace_path = it.next().map(PathBuf::from);
+            if workspace_path.is_none() {
+                return Err("-w 后面要跟工作空间目录".into());
+            }
+        } else {
+            rest.push(arg);
+            rest.extend(it.by_ref());
+            break;
+        }
+    }
+    let (cmd, params) = rest
+        .split_first()
+        .ok_or_else(|| usage().to_owned())?;
+    match cmd.as_str() {
+        "init" => {
+            let path = params.first().ok_or("用法：eirvan init <目录> [名称]")?;
+            let name = params.get(1).map(String::as_str).unwrap_or("我的工作空间");
+            let ws = Workspace::create(path, name).map_err(|e| e.to_string())?;
+            println!(
+                "工作空间「{}」已就绪：{}（{} 篇文档）",
+                ws.meta().name,
+                ws.root().display(),
+                ws.list_documents().len()
+            );
+            Ok(())
+        }
+        "new" | "list" | "show" | "search" | "trash" | "restore" => {
+            let root = workspace_path
+                .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
+                .unwrap_or_else(|| PathBuf::from("."));
+            let mut ws = Workspace::open(&root).map_err(|e| e.to_string())?;
+            match cmd.as_str() {
+                "new" => {
+                    let title = params.first().ok_or("用法：eirvan new <标题> [正文...]")?;
+                    let content = if params.len() > 1 {
+                        params[1..].join(" ")
+                    } else {
+                        format!("# {title}\n")
+                    };
+                    let id = ws
+                        .create_document(title, &content)
+                        .map_err(|e| e.to_string())?;
+                    println!("已创建《{title}》 {id}");
+                }
+                "list" => {
+                    for doc in ws.list_documents() {
+                        println!("{}  {}", doc.object_id, doc.display_name);
+                    }
+                }
+                "show" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan show <标题或ID>")?)?;
+                    print!("{}", ws.read_document(id).map_err(|e| e.to_string())?);
+                }
+                "search" => {
+                    let q = params.first().ok_or("用法：eirvan search <关键词>")?;
+                    let hits = ws.search(q);
+                    if hits.is_empty() {
+                        println!("没有找到包含「{q}」的文档");
+                    }
+                    for hit in hits {
+                        println!("{}  {}（正文命中 {} 次）", hit.object_id, hit.display_name, hit.matches);
+                    }
+                }
+                "trash" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan trash <标题或ID>")?)?;
+                    ws.trash_document(id).map_err(|e| e.to_string())?;
+                    println!("已移入回收站 {id}（可用 restore 恢复）");
+                }
+                "restore" => {
+                    let key = params.first().ok_or("用法：eirvan restore <ID>")?;
+                    let id = ObjectId::from_str(key)
+                        .map_err(|_| format!("restore 需要完整的文档 ID，收到的是 {key}"))?;
+                    ws.restore_document(id).map_err(|e| e.to_string())?;
+                    println!("已恢复 {id}");
+                }
+                _ => unreachable!(),
+            }
+            Ok(())
+        }
+        "-h" | "--help" | "help" => {
+            println!("{}", usage());
+            Ok(())
+        }
+        other => Err(format!("未知命令 {other}\n{}", usage())),
+    }
+}
+
+/// 按完整 ID 或精确标题找文档。
+fn find(ws: &Workspace, key: &str) -> Result<ObjectId, String> {
+    if let Ok(id) = ObjectId::from_str(key) {
+        return Ok(id);
+    }
+    ws.list_documents()
+        .iter()
+        .find(|d| d.display_name == key)
+        .map(|d| d.object_id)
+        .ok_or_else(|| format!("找不到文档《{key}》，先用 list 看看有哪些"))
+}
+
+fn usage() -> &'static str {
+    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>"
+}

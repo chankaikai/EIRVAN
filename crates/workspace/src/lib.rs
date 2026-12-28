@@ -1,0 +1,565 @@
+//! 工作空间与文档仓库：手册 5.3（统一对象模型）、5.4（目录规范）、
+//! 第 51 章（本地优先）的第一块可运行实现。
+//!
+//! 原则：
+//! - 用户内容是普通 `.md` 文件，放在 `Documents/`，不进专有格式（5.5.1）。
+//! - 对象身份（UUIDv7）与文件名、路径无关，重命名/移动不改变（5.3.3）。
+//! - `.eirvan/` 只存身份、注册表、索引等管理数据；注册表丢失或损坏时
+//!   可以扫描内容文件重建，原始文档不因此丢失（5.4.2）。
+//! - 所有写入走存储层的原子写入（8.12.3），同名文件不静默覆盖（5.4.3）。
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use eirvan_domain::{ObjectId, ObjectType};
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+const META_REL: &str = ".eirvan/workspace.json";
+const REGISTRY_REL: &str = ".eirvan/database/objects.json";
+const TRASH_REL: &str = ".eirvan/trash";
+const DOCUMENTS_REL: &str = "Documents";
+
+/// 手册 5.4.1 的默认目录结构（逻辑职责固定，名称后续可配置）。
+const WORKSPACE_DIRS: &[&str] = &[
+    ".eirvan/database",
+    ".eirvan/indexes",
+    ".eirvan/cache",
+    ".eirvan/recovery",
+    ".eirvan/history",
+    ".eirvan/logs",
+    ".eirvan/settings",
+    TRASH_REL,
+    DOCUMENTS_REL,
+    "Assets/Images",
+    "Assets/Audio",
+    "Assets/Video",
+    "Assets/Attachments",
+    "Assets/Scores",
+    "Assets/Previews",
+    "Native/Workbooks",
+    "Native/Capsules",
+    "Native/Replays",
+    "Native/ComplexDocuments",
+    "Archive",
+    "Exports",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceMeta {
+    pub workspace_id: String,
+    pub name: String,
+    pub schema_version: u32,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LifecycleState {
+    Active,
+    Trashed,
+}
+
+/// 对象注册记录（手册 5.3.2 的逻辑字段子集；其余字段随模块接入再补）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObjectRecord {
+    pub object_id: ObjectId,
+    pub object_type: ObjectType,
+    pub schema_version: u32,
+    pub created_at: i64,
+    pub modified_at: i64,
+    pub display_name: String,
+    /// 相对工作空间根的路径，统一用 `/` 分隔，与磁盘位置无关（5.4.4）。
+    pub relative_path: String,
+    pub workspace_id: String,
+    pub lifecycle_state: LifecycleState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    pub object_id: ObjectId,
+    pub display_name: String,
+    /// 正文中的命中次数（标题命中记 0 次但仍返回）。
+    pub matches: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkspaceError {
+    #[error("路径 {path} 操作失败：{source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{0} 不是 EIRVAN 工作空间（缺少 .eirvan/workspace.json）")]
+    NotAWorkspace(PathBuf),
+    #[error("工作空间元数据损坏：{path}（{message}）")]
+    Corrupt { path: PathBuf, message: String },
+    #[error("对象不存在或已删除：{0}")]
+    ObjectNotFound(ObjectId),
+    #[error("标题无效：{0:?}")]
+    InvalidTitle(String),
+    #[error(transparent)]
+    Storage(#[from] eirvan_storage::StorageError),
+}
+
+type Result<T> = std::result::Result<T, WorkspaceError>;
+
+fn io(path: &Path) -> impl Fn(std::io::Error) -> WorkspaceError + '_ {
+    move |source| WorkspaceError::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// 把用户标题变成 Windows 兼容的文件名主干（手册 5.4.3）：
+/// 支持中文/空格/Unicode；非法字符替换为 `-`；保留名加后缀；不静默截断身份。
+pub fn sanitize_title(title: &str) -> Result<String> {
+    let mut stem: String = title
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    stem = stem.trim().trim_end_matches(['.', ' ']).to_owned();
+    if stem.chars().count() > 100 {
+        stem = stem.chars().take(100).collect::<String>().trim_end().to_owned();
+    }
+    if stem.is_empty() || stem.chars().all(|c| c == '-' || c == '.') {
+        return Err(WorkspaceError::InvalidTitle(title.to_owned()));
+    }
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if RESERVED.contains(&stem.to_ascii_uppercase().as_str()) {
+        stem.push('_');
+    }
+    Ok(stem)
+}
+
+pub struct Workspace {
+    root: PathBuf,
+    meta: WorkspaceMeta,
+    objects: Vec<ObjectRecord>,
+}
+
+impl Workspace {
+    /// 在 `root` 创建工作空间；若已是工作空间则直接打开（幂等）。
+    /// 目录里已有 `.md` 文件时一并登记，不动原文件。
+    pub fn create(root: impl Into<PathBuf>, name: &str) -> Result<Self> {
+        let root = root.into();
+        if root.join(META_REL).is_file() {
+            return Self::open(root);
+        }
+        for dir in WORKSPACE_DIRS {
+            let p = root.join(dir);
+            std::fs::create_dir_all(&p).map_err(io(&p))?;
+        }
+        let meta = WorkspaceMeta {
+            workspace_id: uuid::Uuid::now_v7().to_string(),
+            name: name.to_owned(),
+            schema_version: SCHEMA_VERSION,
+            created_at: now_secs(),
+        };
+        let meta_path = root.join(META_REL);
+        let json = serde_json::to_vec_pretty(&meta).expect("meta serializes");
+        eirvan_storage::atomic_write(&meta_path, &json)?;
+        let mut ws = Self {
+            root,
+            meta,
+            objects: Vec::new(),
+        };
+        ws.rebuild_registry()?;
+        if ws.list_documents().is_empty() {
+            ws.create_document(
+                "Welcome",
+                "# Welcome\n\n这是你的 EIRVAN 工作空间。文档就是普通的 Markdown 文件，\n放在 Documents 文件夹里，随时可以用任何编辑器打开。\n",
+            )?;
+        }
+        Ok(ws)
+    }
+
+    /// 打开已有工作空间。注册表缺失/损坏时扫描内容文件重建（5.4.2）。
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        let meta_path = root.join(META_REL);
+        if !meta_path.is_file() {
+            return Err(WorkspaceError::NotAWorkspace(root));
+        }
+        let raw = std::fs::read(&meta_path).map_err(io(&meta_path))?;
+        let meta: WorkspaceMeta =
+            serde_json::from_slice(&raw).map_err(|e| WorkspaceError::Corrupt {
+                path: meta_path.clone(),
+                message: e.to_string(),
+            })?;
+        let registry_path = root.join(REGISTRY_REL);
+        let objects = std::fs::read(&registry_path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<Vec<ObjectRecord>>(&raw).ok());
+        let mut ws = Self {
+            root,
+            meta,
+            objects: objects.unwrap_or_default(),
+        };
+        // 注册表不可用或有未登记文件时修复；已有记录的身份保持不变。
+        ws.rebuild_registry()?;
+        Ok(ws)
+    }
+
+    pub fn meta(&self) -> &WorkspaceMeta {
+        &self.meta
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn save_registry(&self) -> Result<()> {
+        let path = self.root.join(REGISTRY_REL);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(io(dir))?;
+        }
+        let json = serde_json::to_vec_pretty(&self.objects).expect("registry serializes");
+        eirvan_storage::atomic_write(&path, &json)?;
+        Ok(())
+    }
+
+    fn record(&self, id: ObjectId) -> Result<&ObjectRecord> {
+        self.objects
+            .iter()
+            .find(|o| o.object_id == id && o.lifecycle_state == LifecycleState::Active)
+            .ok_or(WorkspaceError::ObjectNotFound(id))
+    }
+
+    fn record_mut(&mut self, id: ObjectId) -> Result<&mut ObjectRecord> {
+        self.objects
+            .iter_mut()
+            .find(|o| o.object_id == id)
+            .ok_or(WorkspaceError::ObjectNotFound(id))
+    }
+
+    fn abs(&self, relative_path: &str) -> PathBuf {
+        relative_path
+            .split('/')
+            .fold(self.root.clone(), |p, part| p.join(part))
+    }
+
+    /// 在 Documents 里找一个不冲突的文件名：`标题.md`、`标题 (2).md`……
+    fn unique_document_name(&self, stem: &str) -> String {
+        let dir = self.root.join(DOCUMENTS_REL);
+        let mut candidate = format!("{stem}.md");
+        let mut n = 2;
+        while dir.join(&candidate).exists() {
+            candidate = format!("{stem} ({n}).md");
+            n += 1;
+        }
+        candidate
+    }
+
+    pub fn create_document(&mut self, title: &str, content: &str) -> Result<ObjectId> {
+        let stem = sanitize_title(title)?;
+        let file_name = self.unique_document_name(&stem);
+        let relative_path = format!("{DOCUMENTS_REL}/{file_name}");
+        let abs = self.abs(&relative_path);
+        eirvan_storage::atomic_write(&abs, content.as_bytes())?;
+        let now = now_secs();
+        let record = ObjectRecord {
+            object_id: ObjectId::new(),
+            object_type: ObjectType::DocumentMarkdown,
+            schema_version: SCHEMA_VERSION,
+            created_at: now,
+            modified_at: now,
+            display_name: stem,
+            relative_path,
+            workspace_id: self.meta.workspace_id.clone(),
+            lifecycle_state: LifecycleState::Active,
+        };
+        let id = record.object_id;
+        self.objects.push(record);
+        if let Err(e) = self.save_registry() {
+            // 注册失败则回滚文件，避免留下无身份的孤儿文档。
+            self.objects.retain(|o| o.object_id != id);
+            let _ = std::fs::remove_file(&abs);
+            return Err(e);
+        }
+        Ok(id)
+    }
+
+    pub fn read_document(&self, id: ObjectId) -> Result<String> {
+        let path = self.abs(&self.record(id)?.relative_path);
+        std::fs::read_to_string(&path).map_err(io(&path))
+    }
+
+    pub fn save_document(&mut self, id: ObjectId, content: &str) -> Result<()> {
+        let path = self.abs(&self.record(id)?.relative_path);
+        eirvan_storage::atomic_write(&path, content.as_bytes())?;
+        self.record_mut(id)?.modified_at = now_secs();
+        self.save_registry()
+    }
+
+    /// 重命名只改文件名与显示名，对象 ID 不变（5.3.3）。
+    pub fn rename_document(&mut self, id: ObjectId, new_title: &str) -> Result<()> {
+        let stem = sanitize_title(new_title)?;
+        let old_rel = self.record(id)?.relative_path.clone();
+        if self.record(id)?.display_name == stem {
+            return Ok(());
+        }
+        let file_name = self.unique_document_name(&stem);
+        let new_rel = format!("{DOCUMENTS_REL}/{file_name}");
+        let (old_abs, new_abs) = (self.abs(&old_rel), self.abs(&new_rel));
+        std::fs::rename(&old_abs, &new_abs).map_err(io(&old_abs))?;
+        let record = self.record_mut(id)?;
+        record.display_name = stem;
+        record.relative_path = new_rel;
+        record.modified_at = now_secs();
+        self.save_registry()
+    }
+
+    /// 删除先进回收站（`.eirvan/trash/<id>.md`），可恢复，不直接抹掉。
+    pub fn trash_document(&mut self, id: ObjectId) -> Result<()> {
+        let rel = self.record(id)?.relative_path.clone();
+        let trash_dir = self.root.join(TRASH_REL);
+        std::fs::create_dir_all(&trash_dir).map_err(io(&trash_dir))?;
+        let from = self.abs(&rel);
+        let to = trash_dir.join(format!("{id}.md"));
+        std::fs::rename(&from, &to).map_err(io(&from))?;
+        let record = self.record_mut(id)?;
+        record.lifecycle_state = LifecycleState::Trashed;
+        record.modified_at = now_secs();
+        self.save_registry()
+    }
+
+    pub fn restore_document(&mut self, id: ObjectId) -> Result<()> {
+        let record = self
+            .objects
+            .iter()
+            .find(|o| o.object_id == id && o.lifecycle_state == LifecycleState::Trashed)
+            .ok_or(WorkspaceError::ObjectNotFound(id))?;
+        let (stem, old_rel) = (record.display_name.clone(), record.relative_path.clone());
+        let rel = if self.abs(&old_rel).exists() {
+            format!("{DOCUMENTS_REL}/{}", self.unique_document_name(&stem))
+        } else {
+            old_rel
+        };
+        let from = self.root.join(TRASH_REL).join(format!("{id}.md"));
+        let to = self.abs(&rel);
+        std::fs::rename(&from, &to).map_err(io(&from))?;
+        let record = self.record_mut(id)?;
+        record.relative_path = rel;
+        record.lifecycle_state = LifecycleState::Active;
+        record.modified_at = now_secs();
+        self.save_registry()
+    }
+
+    pub fn list_documents(&self) -> Vec<&ObjectRecord> {
+        let mut docs: Vec<_> = self
+            .objects
+            .iter()
+            .filter(|o| {
+                o.lifecycle_state == LifecycleState::Active
+                    && o.object_type == ObjectType::DocumentMarkdown
+            })
+            .collect();
+        docs.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        docs
+    }
+
+    /// 标题 + 正文子串搜索（大小写不敏感）。正式索引引擎见手册第 35 章，
+    /// 这里先保证功能闭环，接口保持不变、内部实现后续替换。
+    pub fn search(&self, query: &str) -> Vec<SearchHit> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut hits = Vec::new();
+        for doc in self.list_documents() {
+            let title_hit = doc.display_name.to_lowercase().contains(&q);
+            let matches = self
+                .read_document(doc.object_id)
+                .map(|text| text.to_lowercase().matches(&q).count())
+                .unwrap_or(0);
+            if title_hit || matches > 0 {
+                hits.push(SearchHit {
+                    object_id: doc.object_id,
+                    display_name: doc.display_name.clone(),
+                    matches,
+                });
+            }
+        }
+        hits.sort_by(|a, b| b.matches.cmp(&a.matches));
+        hits
+    }
+
+    /// 扫描 Documents 下的 `.md` 文件，把未登记的补进注册表。
+    /// 返回新增数量；已有记录（含回收站）一律保留原身份。
+    pub fn rebuild_registry(&mut self) -> Result<usize> {
+        let docs_dir = self.root.join(DOCUMENTS_REL);
+        let mut files = Vec::new();
+        collect_markdown(&docs_dir, &mut files);
+        let known: std::collections::HashSet<String> = self
+            .objects
+            .iter()
+            .filter(|o| o.lifecycle_state == LifecycleState::Active)
+            .map(|o| o.relative_path.clone())
+            .collect();
+        let mut added = 0;
+        for abs in files {
+            let rel = abs
+                .strip_prefix(&self.root)
+                .unwrap_or(&abs)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if known.contains(rel.as_str()) {
+                continue;
+            }
+            let modified = std::fs::metadata(&abs)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or_else(now_secs);
+            let display_name = abs
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "未命名".to_owned());
+            self.objects.push(ObjectRecord {
+                object_id: ObjectId::new(),
+                object_type: ObjectType::DocumentMarkdown,
+                schema_version: SCHEMA_VERSION,
+                created_at: modified,
+                modified_at: modified,
+                display_name,
+                relative_path: rel,
+                workspace_id: self.meta.workspace_id.clone(),
+                lifecycle_state: LifecycleState::Active,
+            });
+            added += 1;
+        }
+        if added > 0 || !self.root.join(REGISTRY_REL).exists() {
+            self.save_registry()?;
+        }
+        Ok(added)
+    }
+}
+
+fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_markdown(&path, out);
+        } else if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fresh() -> (tempfile::TempDir, Workspace) {
+        let d = tempfile::tempdir().unwrap();
+        let ws = Workspace::create(d.path().join("ws"), "测试空间").unwrap();
+        (d, ws)
+    }
+
+    #[test]
+    fn create_makes_handbook_layout_and_welcome() {
+        let (_d, ws) = fresh();
+        for dir in [".eirvan/database", ".eirvan/history", "Documents", "Assets/Images", "Native/Workbooks"] {
+            assert!(ws.root().join(dir).is_dir(), "缺目录 {dir}");
+        }
+        assert!(ws.root().join(META_REL).is_file());
+        assert_eq!(ws.list_documents().len(), 1);
+        assert_eq!(ws.list_documents()[0].display_name, "Welcome");
+    }
+
+    #[test]
+    fn document_lifecycle_keeps_identity() {
+        let (_d, mut ws) = fresh();
+        let id = ws.create_document("我的 笔记", "第一版").unwrap();
+        assert_eq!(ws.read_document(id).unwrap(), "第一版");
+        ws.save_document(id, "第二版").unwrap();
+        ws.rename_document(id, "改名后的笔记").unwrap();
+        assert_eq!(ws.read_document(id).unwrap(), "第二版");
+        assert!(ws.root().join("Documents/改名后的笔记.md").is_file());
+        // 同名不覆盖：自动加序号
+        let other = ws.create_document("改名后的笔记", "另一篇").unwrap();
+        assert_ne!(id, other);
+        assert!(ws.root().join("Documents/改名后的笔记 (2).md").is_file());
+        // 删除进回收站，可恢复，身份不变
+        ws.trash_document(id).unwrap();
+        assert!(ws.read_document(id).is_err());
+        ws.restore_document(id).unwrap();
+        assert_eq!(ws.read_document(id).unwrap(), "第二版");
+    }
+
+    #[test]
+    fn sanitize_follows_windows_rules() {
+        assert_eq!(sanitize_title("a/b:c*?").unwrap(), "a-b-c--");
+        assert_eq!(sanitize_title("CON").unwrap(), "CON_");
+        assert_eq!(sanitize_title("  标题.  ").unwrap(), "标题");
+        assert!(sanitize_title("   ").is_err());
+        assert!(sanitize_title("...").is_err());
+    }
+
+    #[test]
+    fn search_hits_title_and_body() {
+        let (_d, mut ws) = fresh();
+        ws.create_document("Rust 学习", "所有权 所有权 借用").unwrap();
+        ws.create_document("随笔", "今天天气不错").unwrap();
+        let hits = ws.search("所有权");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matches, 2);
+        assert_eq!(ws.search("rust").len(), 1);
+        assert!(ws.search("不存在的词").is_empty());
+    }
+
+    #[test]
+    fn reopen_preserves_ids_and_registers_external_files() {
+        let (d, mut ws) = fresh();
+        let id = ws.create_document("重要文档", "内容").unwrap();
+        let root = ws.root().to_owned();
+        drop(ws);
+        // 模拟用户在外部放进一篇文档，并删掉注册表（5.4.2 修复场景）
+        std::fs::write(root.join("Documents/外部文档.md"), "外部").unwrap();
+        let ws2 = Workspace::open(&root).unwrap();
+        assert_eq!(ws2.read_document(id).unwrap(), "内容");
+        assert_eq!(ws2.list_documents().len(), 3);
+        std::fs::remove_file(root.join(REGISTRY_REL)).unwrap();
+        let ws3 = Workspace::open(&root).unwrap();
+        assert_eq!(ws3.list_documents().len(), 3);
+        drop(d);
+    }
+
+    #[test]
+    fn open_rejects_non_workspace() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            Workspace::open(d.path()),
+            Err(WorkspaceError::NotAWorkspace(_))
+        ));
+    }
+}

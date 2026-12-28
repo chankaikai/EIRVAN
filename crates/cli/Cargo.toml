@@ -1,0 +1,13 @@
+[package]
+name = "eirvan-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "eirvan"
+path = "src/main.rs"
+
+[dependencies]
+eirvan-domain = { path = "../domain" }
+eirvan-workspace = { path = "../workspace" }
