@@ -1612,6 +1612,25 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_preview_mode(true);
     });
 
+    on!(on_replace_in_doc, |ui, app, from, to| {
+        let from = from.to_string();
+        let to = to.to_string();
+        if from.is_empty() || app.large || app.current_id.is_none() {
+            ui.set_status("先在查找框填要找的词（大文档模式不支持本篇替换）".into());
+            return;
+        }
+        let text = ui.get_document().to_string();
+        let n = text.matches(&from).count();
+        if n == 0 {
+            ui.set_status(format!("本篇没有「{from}」").into());
+            return;
+        }
+        ui.set_document(text.replace(&from, &to).into());
+        app.dirty = true;
+        save_current(&ui, &mut app, true);
+        ui.set_status(format!("本篇已替换 {n} 处（旧版在时光机）").into());
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {

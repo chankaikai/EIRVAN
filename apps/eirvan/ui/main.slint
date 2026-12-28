@@ -105,6 +105,7 @@ export component MainWindow inherits Window {
     callback toggle-preview;
     callback diff-previous;
     callback show-help;
+    callback replace-in-doc(string, string);
     callback create-unresolved(int);
     in property <string> favorite-label;
     in property <string> sort-label;
@@ -495,6 +496,14 @@ export component MainWindow inherits Window {
                         find-input := LineEdit {
                             placeholder-text: "文档内查找 Ctrl+F，回车";
                             accepted(t) => { root.find-in-doc(t); }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            replace-input := LineEdit {
+                                placeholder-text: "替换为（回车替换本篇）";
+                                horizontal-stretch: 1;
+                                accepted(t) => { root.replace-in-doc(find-input.text, t); }
+                            }
                         }
                         ListView {
                             height: 110px;
