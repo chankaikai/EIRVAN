@@ -231,6 +231,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "?" { root.show-help(); return accept; }
             if e.modifiers.control && e.text == "y" { root.toggle-unresolved(); return accept; }
             if e.modifiers.control && e.text == "q" { root.diff-previous(); return accept; }
+            if e.modifiers.control && e.modifiers.shift && e.text == "E" { root.export-all(); return accept; }
             reject
         }
 
