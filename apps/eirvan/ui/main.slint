@@ -159,6 +159,7 @@ export component MainWindow inherits Window {
     callback show-hot;
     callback show-plugins;
     callback plugin-toggle(string);
+    callback plugin-uninstall(string);
     callback plugin-sample;
     callback show-plugin-commands;
     callback show-plugin-permissions;
@@ -377,6 +378,10 @@ export component MainWindow inherits Window {
                         LineEdit {
                             placeholder-text: "插件启用/禁用：输入插件ID回车切换";
                             accepted(t) => { root.plugin-toggle(t); self.text = ""; }
+                        }
+                        LineEdit {
+                            placeholder-text: "卸载插件：输入插件ID回车（移入回收站）";
+                            accepted(t) => { root.plugin-uninstall(t); self.text = ""; }
                         }
                         HorizontalLayout {
                             spacing: 4px;

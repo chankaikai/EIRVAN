@@ -2048,6 +2048,35 @@ impl Workspace {
         out
     }
 
+    /// 插件卸载（手册 3.26：卸载不能自动删除用户内容）：把插件文件夹移入
+    /// .eirvan/trash/plugins/（同名加后缀），不直接删除，可手动找回。
+    /// 同时清掉禁用名单里的记录。返回移入后的路径。
+    pub fn uninstall_plugin(&self, id: &str) -> Result<PathBuf> {
+        let info = self
+            .list_plugins()
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| WorkspaceError::Invalid(format!("找不到插件 {id}")))?;
+        let src = self.root.join("Plugins").join(&info.folder);
+        let trash = self.root.join(".eirvan/trash/plugins");
+        std::fs::create_dir_all(&trash).map_err(|e| WorkspaceError::Io {
+            path: trash.clone(),
+            source: e,
+        })?;
+        let mut dest = trash.join(&info.folder);
+        let mut k = 2;
+        while dest.exists() {
+            dest = trash.join(format!("{} ({k})", info.folder));
+            k += 1;
+        }
+        std::fs::rename(&src, &dest).map_err(|e| WorkspaceError::Io {
+            path: src.clone(),
+            source: e,
+        })?;
+        let _ = self.set_plugin_enabled(id, true);
+        Ok(dest)
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(

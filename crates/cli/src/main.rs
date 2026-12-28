@@ -70,7 +70,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "tag-stats" | "restore-all" | "orphan-docs" | "hot" | "weekly" | "merge" | "split"
         | "month" | "duplicates" | "broken-refs" | "empty-docs" | "doctor" | "export-tasks"
         | "plugins" | "plugin-toggle" | "plugin-sample" | "plugin-commands"
-        | "plugin-permissions" => {
+        | "plugin-permissions" | "plugin-uninstall" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -374,6 +374,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "doctor" => print!("{}", ws.doctor_report()),
+                "plugin-uninstall" => {
+                    let id = params
+                        .first()
+                        .ok_or("用法：eirvan plugin-uninstall <插件ID>")?;
+                    match ws.uninstall_plugin(id) {
+                        Ok(dest) => println!("插件 {id} 已卸载，移入 {}", dest.display()),
+                        Err(e) => println!("{e}"),
+                    }
+                }
                 "plugin-permissions" => {
                     let perms = ws.plugin_permissions();
                     if perms.is_empty() {
