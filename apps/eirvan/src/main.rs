@@ -707,6 +707,33 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_rename, |ui, app, title| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档再重命名".into());
+            return;
+        };
+        match app.ws.rename_document(id, &title) {
+            Ok(()) => {
+                refresh_docs(&ui, &mut app);
+                // 刷新后重新定位当前文档的选中行
+                if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
+                    app.active = Some(pos);
+                    ui.set_active(pos as i32);
+                }
+                let name = app
+                    .ws
+                    .list_documents()
+                    .iter()
+                    .find(|d| d.object_id == id)
+                    .map(|d| d.display_name.clone())
+                    .unwrap_or_default();
+                ui.set_current_title(name.clone().into());
+                ui.set_status(format!("已重命名为《{name}》（ID 与双链不变）").into());
+            }
+            Err(e) => ui.set_status(format!("重命名失败：{e}").into()),
+        }
+    });
+
     ui.run()
 }
 

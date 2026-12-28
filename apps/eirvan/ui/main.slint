@@ -52,7 +52,7 @@ export component MainWindow inherits Window {
     in property <string> filter-label;
     in property <int> active: -1;
     in property <string> status;
-    in property <string> current-title;
+    in-out property <string> current-title;
     // 大文件模式：行虚拟化只读视图，只渲染可见行，10 万行也不卡
     in property <bool> large-mode;
     in property <[string]> lines;
@@ -75,6 +75,7 @@ export component MainWindow inherits Window {
     callback toggle-theme;
     callback show-stats;
     callback export-html;
+    callback rename(string);
     in property <string> stats-label;
     in property <string> theme-label;
     callback clear-filter;
@@ -109,10 +110,11 @@ export component MainWindow inherits Window {
                     Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
                     Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
                     Btn { text: "导出 HTML"; clicked => { root.export-html(); } }
-                    Text {
-                        text: root.current-title;
-                        color: Theme.text-primary;
-                        vertical-alignment: center;
+                    LineEdit {
+                        width: 220px;
+                        text <=> root.current-title;
+                        placeholder-text: "文档标题，回车重命名";
+                        accepted(t) => { root.rename(t); }
                     }
                 }
             }
