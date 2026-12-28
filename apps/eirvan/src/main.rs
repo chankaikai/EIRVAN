@@ -344,13 +344,22 @@ fn refresh_docs(ui: &MainWindow, app: &mut App) {
             }
             .as_str()
             .into(),
-            date: relative_day(
-                all.iter()
-                    .find(|d| d.object_id == id)
-                    .map(|d| d.modified_at)
-                    .unwrap_or(0),
-            )
-            .into(),
+            date: {
+                let rec = all.iter().find(|d| d.object_id == id);
+                let day = relative_day(rec.map(|d| d.modified_at).unwrap_or(0));
+                let size = rec
+                    .and_then(|d| std::fs::metadata(app.ws.root().join(&d.relative_path)).ok())
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                let size_label = if size >= 1024 * 1024 {
+                    format!("{:.1}MB", size as f64 / 1048576.0)
+                } else if size >= 1024 {
+                    format!("{:.1}KB", size as f64 / 1024.0)
+                } else {
+                    format!("{size}B")
+                };
+                format!("{day} · {size_label}").as_str().into()
+            },
             snippet: match &app.filter {
                 Filter::Search(q) => app
                     .ws
