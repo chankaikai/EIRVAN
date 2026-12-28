@@ -128,6 +128,7 @@ struct App {
     palette_plugin: Vec<(String, String, String)>,
     prev_text: String,
     tabs: Vec<ObjectId>,
+    pinned: std::collections::HashSet<ObjectId>,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -630,11 +631,18 @@ fn refresh_tabs(ui: &MainWindow, app: &App) {
         .tabs
         .iter()
         .map(|id| {
-            docs.iter()
+            let mut name = docs
+                .iter()
                 .find(|d| d.object_id == *id)
                 .map(|d| d.display_name.clone())
-                .unwrap_or_else(|| "(已删除)".to_string())
-                .into()
+                .unwrap_or_else(|| "(已删除)".to_string());
+            if app.pinned.contains(id) {
+                name = format!("★ {name}");
+            }
+            if app.dirty && app.current_id == Some(*id) {
+                name = format!("{name} ●");
+            }
+            name.into()
         })
         .collect();
     ui.set_tabs(slint::ModelRc::new(slint::VecModel::from(names)));
@@ -904,6 +912,7 @@ fn main() -> Result<(), slint::PlatformError> {
         palette_plugin: Vec::new(),
         prev_text: String::new(),
         tabs: Vec::new(),
+        pinned: std::collections::HashSet::new(),
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -1043,6 +1052,7 @@ fn main() -> Result<(), slint::PlatformError> {
         set_line_numbers(&ui, &text);
         if !app.dirty {
             app.dirty = true;
+            refresh_tabs(&ui, &app);
             ui.set_status("编辑中…（3 秒后自动保存）".into());
         }
     });
@@ -2185,7 +2195,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_show_help, |ui, app| {
-        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行，插件命令在 WASM 沙箱真执行）\n- Ctrl+Tab 切到最近打开的上一篇文档（再按切回来）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 粘贴图片：Ctrl+V 粘贴图片自动存入 Assets 并插入文末（文字粘贴不受影响）\n- 拖拽导入：把 .md/图片等文件拖进窗口，文档建档、其余进 Assets\n- 表格对齐：顶栏「表格对齐」把本文 Markdown 表格列宽对齐\n- 列表续行：列表/引用行尾回车自动续下一项（数字递增、待办续空框）\n- Ctrl+1/2/3 当前行设为一/二/三级标题，再按一次取消\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏双层（手册4.3.4/7.10）：第一层点分类（编辑/导出/统计/系统/视图），第二层只显示该类操作；左栏/右栏按钮可隐藏侧栏；左侧栏「更多工具」展开低频输入框；打开的文档在顶栏下成标签栏，点标签切换、× 关闭；视图分类「底部面板」看输出汇总，状态栏只显示当前上下文；侧栏边缘可拖拽调宽，尺寸自动记忆\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
+        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML / Ctrl+Shift+E 导出全部\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n- Ctrl+P 预览/编辑切换\n- Ctrl+B 选中文字加粗 / Ctrl+I 斜体 / Ctrl+K 双链\n- Ctrl+J 专注模式 / Ctrl+, 设置 / Esc 返回编辑\n- Ctrl+O 跳到搜索框\n- Ctrl+[ 后退 / Ctrl+] 前进（文档浏览历史）\n- Ctrl+= 放大字号 / Ctrl+- 缩小 / Ctrl+0 恢复默认\n- Ctrl+. 下一处命中 / Ctrl+/ 上一处命中\n- Ctrl+; 跳到指定行\n- Ctrl+M 在文末插入当前时间 / Ctrl+U 插入待办\n- Ctrl+H 收藏/取消收藏当前文档 / Ctrl+R 随机一篇\n- Ctrl+W 待办汇总开关 / Ctrl+? 帮助\n- Ctrl+Y 未解析清单开关 / Ctrl+Q 对比上一版\n- Ctrl+Shift+P 命令面板（搜功能名执行，插件命令在 WASM 沙箱真执行）\n- Ctrl+Tab 切到最近打开的上一篇文档（再按切回来）\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n- 右键菜单：文档/标签/资源/模板/大纲/链接/历史版本/回收站/待办/未解析/查找命中都有\n- 选区字数：选中文字状态栏实时显示已选字数\n- 粘贴图片：Ctrl+V 粘贴图片自动存入 Assets 并插入文末（文字粘贴不受影响）\n- 拖拽导入：把 .md/图片等文件拖进窗口，文档建档、其余进 Assets\n- 表格对齐：顶栏「表格对齐」把本文 Markdown 表格列宽对齐\n- 列表续行：列表/引用行尾回车自动续下一项（数字递增、待办续空框）\n- Ctrl+1/2/3 当前行设为一/二/三级标题，再按一次取消\n- 复制路径：顶栏第二行或 Ctrl+Shift+C，当前文档完整路径进剪贴板\n- 顶栏双层（手册4.3.4/7.10）：第一层点分类（编辑/导出/统计/系统/视图），第二层只显示该类操作；左栏/右栏按钮可隐藏侧栏；左侧栏「更多工具」展开低频输入框；打开的文档在顶栏下成标签栏，点标签切换、× 关闭；视图分类「底部面板」看输出汇总，状态栏只显示当前上下文；侧栏边缘可拖拽调宽，尺寸自动记忆；标签右键可固定（★靠前、不能误关）/关闭其他/关闭右侧，未保存标签带 ●\n- 公告：顶栏「公告」看本地公告，未读在前，看完自动标记已读；启动时状态栏提醒未读条数，「生成示例公告」一键生成示例；顶栏「检查更新」看本地更新清单，「关于」看版本与数据目录，「代码块清单」列本文代码块，「代码统计」按语言汇总，「便携包清单」生成文件清单与哈希\n- 插件：放进工作空间 Plugins/ 文件夹，顶栏「插件列表」看验证结果，「生成示例插件」一键生成示例，「插件命令」看已注册命令，「插件权限」看权限清单，左侧栏输入插件ID回车切换启用/禁用，卸载框输入ID移入回收站\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
         match slint::StyledText::from_markdown(help) {
             Ok(st) => ui.set_preview_text(st),
             Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(help)),
@@ -3255,6 +3265,10 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_close_tab, |ui, app, idx| {
         let i = idx as usize;
         if i < app.tabs.len() {
+            if app.pinned.contains(&app.tabs[i]) {
+                ui.set_status("固定标签不能直接关闭，先右键取消固定".into());
+                return;
+            }
             let closed = app.tabs.remove(i);
             if app.current_id == Some(closed) {
                 if let Some(&next) = app.tabs.get(i).or_else(|| app.tabs.last()) {
@@ -3288,6 +3302,40 @@ fn main() -> Result<(), slint::PlatformError> {
             format!("{} {}", left as i32, right as i32),
         );
         let _ = &ui;
+    });
+    on!(on_tab_action, |ui, app, idx, act| {
+        let i = idx as usize;
+        let Some(&id) = app.tabs.get(i) else { return };
+        match act {
+            0 => {
+                if !app.pinned.remove(&id) {
+                    app.pinned.insert(id);
+                    // 固定标签移到最前（手册 7.10.4）
+                    app.tabs.retain(|t| *t != id);
+                    let pos = app
+                        .tabs
+                        .iter()
+                        .take_while(|t| app.pinned.contains(t))
+                        .count();
+                    app.tabs.insert(pos, id);
+                }
+            }
+            1 => {
+                let pinned = app.pinned.clone();
+                app.tabs.retain(|t| *t == id || pinned.contains(t));
+            }
+            _ => {
+                let keep: Vec<ObjectId> = app
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, t)| *j <= i || app.pinned.contains(t))
+                    .map(|(_, t)| *t)
+                    .collect();
+                app.tabs = keep;
+            }
+        }
+        refresh_tabs(&ui, &app);
     });
     on!(on_run_command, |ui, app, idx| {
         let Some(&ci) = app.palette_idx.get(idx as usize) else {

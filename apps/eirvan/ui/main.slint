@@ -131,6 +131,7 @@ export component MainWindow inherits Window {
     in-out property <length> left-w: 240px;
     in-out property <length> right-w: 240px;
     callback save-layout(length, length);
+    callback tab-action(int, int);
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
     in-out property <int> cursor-line;
@@ -392,10 +393,17 @@ export component MainWindow inherits Window {
                     padding: 4px;
                     spacing: 4px;
                     alignment: start;
-                    for t[i] in root.tabs : HorizontalLayout {
-                        spacing: 0px;
-                        Btn { text: t; on: i == root.tab-active; clicked => { root.pick-tab(i); } }
-                        Btn { text: "×"; clicked => { root.close-tab(i); } }
+                    for t[i] in root.tabs : ContextMenuArea {
+                        Menu {
+                            MenuItem { title: "固定/取消固定"; activated => { root.tab-action(i, 0); } }
+                            MenuItem { title: "关闭其他标签"; activated => { root.tab-action(i, 1); } }
+                            MenuItem { title: "关闭右侧标签"; activated => { root.tab-action(i, 2); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 0px;
+                            Btn { text: t; on: i == root.tab-active; clicked => { root.pick-tab(i); } }
+                            Btn { text: "×"; clicked => { root.close-tab(i); } }
+                        }
                     }
                 }
             }
