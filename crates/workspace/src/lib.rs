@@ -2444,6 +2444,9 @@ impl Workspace {
     /// 验证通过的插件声明的命令。返回 (命令ID, 插件ID, 插件名)，按命令ID排序；
     /// 同名命令冲突时保留先到者，后到者不注册。
     pub fn plugin_commands(&self) -> Vec<(String, String, String)> {
+        if !self.feature_enabled("plugins") {
+            return Vec::new();
+        }
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for p in self.list_plugins() {
@@ -2510,7 +2513,21 @@ impl Workspace {
     /// 每文件一条公告（id/revision/title/summary/body/category/severity/
     /// published_at/expires_at，时间戳为秒）。过期公告不展示；按严重等级
     /// Critical>Important>Notice>Info、发布时间新到旧排序。坏文件跳过。
+    /// 远程配置：工作空间 config.json 的 features 开关（默认全开）
+    pub fn feature_enabled(&self, name: &str) -> bool {
+        let Ok(text) = std::fs::read_to_string(self.root.join("config.json")) else {
+            return true;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return true;
+        };
+        v["features"][name].as_bool().unwrap_or(true)
+    }
+
     pub fn list_announcements(&self) -> Vec<Announcement> {
+        if !self.feature_enabled("announcements") {
+            return Vec::new();
+        }
         let read_set: std::collections::HashSet<String> =
             std::fs::read_to_string(self.root.join(".eirvan/settings/announcements-read.txt"))
                 .map(|t| {
@@ -2703,6 +2720,17 @@ impl Workspace {
     /// 与当前版本做语义化版本比较。只提示，不自动下载安装；
     /// 清单签名验证是后续步骤，当前结果仅供参考。
     pub fn check_update(&self) -> UpdateInfo {
+        if !self.feature_enabled("updates") {
+            return UpdateInfo {
+                current: CURRENT_VERSION.to_string(),
+                latest: CURRENT_VERSION.to_string(),
+                has_update: false,
+                notes: String::new(),
+                download_url: String::new(),
+                error: "更新检查已被远程配置关闭".to_string(),
+                signed: None,
+            };
+        }
         let mut info = UpdateInfo {
             current: CURRENT_VERSION.into(),
             latest: String::new(),
