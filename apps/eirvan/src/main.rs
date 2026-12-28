@@ -1664,6 +1664,27 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         ui.set_status(format!("第 {}/{} 处命中 · 第 {} 行", app.find_pos + 1, n, line + 1).into());
     });
+    on!(on_copy_find_line, |ui, app, idx| {
+        let Some(&line) = app.find_lines.get(idx as usize) else {
+            return;
+        };
+        let content: String = if app.large {
+            app.large_text.to_string()
+        } else {
+            ui.get_document().to_string()
+        };
+        let Some(text) = content.lines().nth(line) else {
+            return;
+        };
+        let text = text.to_string();
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = app.clipboard.as_mut() {
+            let _ = c.set_text(text);
+            ui.set_status(format!("已复制第 {} 行", line + 1).into());
+        }
+    });
     on!(on_open_find_hit, |ui, app, idx| {
         app.find_pos = idx;
         if let Some(line) = app.find_lines.get(idx as usize).copied() {

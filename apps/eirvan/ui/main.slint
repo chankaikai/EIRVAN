@@ -104,6 +104,7 @@ export component MainWindow inherits Window {
     callback copy-task-text(int);
     callback copy-link(int);
     callback copy-backlink(int);
+    callback copy-find-line(int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -816,7 +817,12 @@ export component MainWindow inherits Window {
                         }
                         ListView {
                             height: 110px;
-                            for hit[i] in root.find-rows: Rectangle {
+                            for hit[i] in root.find-rows: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "跳到该行"; activated => { root.open-find-hit(i); } }
+                                    MenuItem { title: "复制该行文字"; activated => { root.copy-find-line(i); } }
+                                }
+                                Rectangle {
                                 height: 24px;
                                 HorizontalLayout {
                                     padding-left: Theme.space;
@@ -828,6 +834,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 TouchArea { clicked => { root.open-find-hit(i); } }
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }
