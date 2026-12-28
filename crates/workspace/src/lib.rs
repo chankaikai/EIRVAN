@@ -1230,6 +1230,74 @@ pub fn restore_backup(backup_dir: &Path, target: &Path) -> Result<BackupReport> 
     })
 }
 
+
+/// 文档大纲中的一个标题。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub level: u8,
+    pub text: String,
+    /// 1 起的行号
+    pub line: usize,
+}
+
+/// 提取 Markdown 大纲：ATX 标题（`#` 到 `######`），跳过代码块与
+/// frontmatter，去掉行尾 `#` 和行内强调/代码标记。
+pub fn parse_outline(content: &str) -> Vec<Heading> {
+    let mut out = Vec::new();
+    let mut in_fence = false;
+    let mut in_frontmatter = content.starts_with("---\n") || content.starts_with("---\r\n");
+    for (i, raw_line) in content.lines().enumerate() {
+        let line = raw_line.trim_end();
+        if in_frontmatter {
+            if i > 0 && line.trim() == "---" {
+                in_frontmatter = false;
+            }
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        // 最多 3 个前导空格（CommonMark）
+        if line.len() - trimmed.len() > 3 {
+            continue;
+        }
+        let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+        if hashes == 0 || hashes > 6 {
+            continue;
+        }
+        let rest = &trimmed[hashes..];
+        if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+            continue; // #标签 不是标题
+        }
+        let text = rest
+            .trim()
+            .trim_end_matches('#')
+            .trim()
+            .replace("**", "")
+            .replace("__", "")
+            .replace('`', "");
+        if !text.is_empty() {
+            out.push(Heading {
+                level: hashes as u8,
+                text,
+                line: i + 1,
+            });
+        }
+    }
+    out
+}
+
+impl Workspace {
+    pub fn document_outline(&self, id: ObjectId) -> Result<Vec<Heading>> {
+        Ok(parse_outline(&self.read_document(id)?))
+    }
+}
+
 /// 双链（手册 38.7）：`[[目标]]`、`[[目标|别名]]`、`[[目标#标题]]`、
 /// `[[目标#标题|别名]]`、`[[目标^块ID]]`。`[[#标题]]` 表示本文内跳转。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1592,6 +1660,20 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn outline_extracts_headings_and_skips_code() {
+        let content = "---\ntitle: x\n---\n# 一级 **标题**\n正文 #标签 不是标题\n\
+            ## 二级 ##\n```\n# 代码里的不是标题\n```\n### 三级 `code`\n####### 七个井号不是标题";
+        let outline = parse_outline(content);
+        assert_eq!(
+            outline
+                .iter()
+                .map(|h| (h.level, h.text.as_str(), h.line))
+                .collect::<Vec<_>>(),
+            vec![(1, "一级 标题", 4), (2, "二级", 6), (3, "三级 code", 10)]
+        );
     }
 
     #[test]

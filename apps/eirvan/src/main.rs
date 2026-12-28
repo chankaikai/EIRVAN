@@ -79,6 +79,7 @@ struct App {
     /// 当前列表里显示的文档（受搜索/标签筛选影响）
     doc_ids: Vec<ObjectId>,
     tag_names: Vec<String>,
+    heading_lines: Vec<usize>,
     link_targets: Vec<Option<ObjectId>>,
     backlink_sources: Vec<ObjectId>,
     filter: Filter,
@@ -145,6 +146,21 @@ fn refresh_tags(ui: &MainWindow, app: &mut App) {
         })
         .collect();
     ui.set_tags(ModelRc::new(VecModel::from(items)));
+}
+
+fn refresh_outline(ui: &MainWindow, app: &mut App, id: ObjectId) {
+    let outline = app.ws.document_outline(id).unwrap_or_default();
+    app.heading_lines = outline.iter().map(|h| h.line).collect();
+    let items: Vec<LinkItem> = outline
+        .iter()
+        .map(|h| LinkItem {
+            label: format!("{}{}", "    ".repeat((h.level - 1) as usize), h.text)
+                .as_str()
+                .into(),
+            note: format!("第 {} 行", h.line).as_str().into(),
+        })
+        .collect();
+    ui.set_outline(ModelRc::new(VecModel::from(items)));
 }
 
 fn refresh_links(ui: &MainWindow, app: &mut App, id: ObjectId) {
@@ -232,11 +248,13 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
             }
             ui.set_active(index as i32);
             refresh_links(ui, app, id);
+            refresh_outline(ui, app, id);
         }
         Err(e) => ui.set_status(format!("打开失败：{e}").into()),
     }
 }
 
+#[allow(unused_mut)] // on! 宏统一借 mut，个别回调只读
 fn main() -> Result<(), slint::PlatformError> {
     let root: PathBuf = std::env::args()
         .nth(1)
@@ -248,6 +266,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ws,
         doc_ids: Vec::new(),
         tag_names: Vec::new(),
+        heading_lines: Vec::new(),
         link_targets: Vec::new(),
         backlink_sources: Vec::new(),
         filter: Filter::All,
@@ -307,6 +326,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 app.dirty = false;
                 refresh_tags(&ui, &mut app);
                 refresh_links(&ui, &mut app, id);
+                refresh_outline(&ui, &mut app, id);
                 let lines = text.matches('\n').count() + 1;
                 ui.set_status(
                     format!("已保存（旧版在时光机）· {lines} 行 · {} 字", text.chars().count())
@@ -355,6 +375,17 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_open_backlink, |ui, app, i| {
         if let Some(&id) = app.backlink_sources.get(i as usize) {
             jump_to(&ui, &mut app, id);
+        }
+    });
+
+    on!(on_open_heading, |ui, app, i| {
+        if let Some(&line) = app.heading_lines.get(i as usize) {
+            if app.large {
+                // 大文件行虚拟化视图：每行 22px，直接滚到标题行
+                ui.set_lines_viewport_y(-((line - 1) as f32) * 22.0);
+            } else {
+                ui.set_status(format!("标题在第 {line} 行（编辑器定位待自研编辑器）").into());
+            }
         }
     });
 

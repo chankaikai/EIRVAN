@@ -43,6 +43,7 @@ export component MainWindow inherits Window {
 
     in property <[DocItem]> docs;
     in property <[TagItem]> tags;
+    in property <[LinkItem]> outline;
     in property <[LinkItem]> out-links;
     in property <[LinkItem]> back-links;
     in property <string> filter-label;
@@ -53,6 +54,7 @@ export component MainWindow inherits Window {
     in property <bool> large-mode;
     in property <[string]> lines;
     in-out property <string> document;
+    in-out property <length> lines-viewport-y;
 
     callback open-doc(int);
     callback new-doc;
@@ -61,6 +63,7 @@ export component MainWindow inherits Window {
     callback search(string);
     callback pick-tag(int);
     callback clear-filter;
+    callback open-heading(int);
     callback open-link(int);
     callback open-backlink(int);
 
@@ -162,6 +165,7 @@ export component MainWindow inherits Window {
                 }
                 if root.large-mode: ListView {
                     horizontal-stretch: 1;
+                    content-y <=> root.lines-viewport-y;
                     for line in root.lines: Rectangle {
                         height: 22px;
                         HorizontalLayout {
@@ -183,6 +187,24 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         padding: 6px;
                         spacing: 6px;
+                        Text { text: "大纲"; color: Theme.text-secondary; }
+                        ListView {
+                            vertical-stretch: 1;
+                            for h[i] in root.outline: Rectangle {
+                                height: 26px;
+                                HorizontalLayout {
+                                    padding-left: Theme.space;
+                                    Text {
+                                        text: h.label;
+                                        color: Theme.text-primary;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                TouchArea { clicked => { root.open-heading(i); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
                         Text { text: "本文链接"; color: Theme.text-secondary; }
                         ListView {
                             vertical-stretch: 1;
