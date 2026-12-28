@@ -13,7 +13,7 @@ export global Theme {
     in property <duration> motion;
 }
 
-export struct DocItem { title: string }
+export struct DocItem { title: string, date: string }
 export struct TagItem { label: string }
 export struct LinkItem { label: string, note: string }
 export struct GraphNode { label: string, x: length, y: length, d: length }
@@ -234,6 +234,13 @@ export component MainWindow inherits Window {
                                         color: i == root.active ? Theme.text-primary : Theme.text-secondary;
                                         vertical-alignment: center;
                                         overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: doc.date;
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
                                     }
                                 }
                                 TouchArea { clicked => { root.open-doc(i); } }

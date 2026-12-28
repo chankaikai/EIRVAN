@@ -292,6 +292,15 @@ fn refresh_docs(ui: &MainWindow, app: &mut App) {
             }
             .as_str()
             .into(),
+            date: fmt_ts_ms(
+                (all.iter()
+                    .find(|d| d.object_id == id)
+                    .map(|d| d.modified_at)
+                    .unwrap_or(0)
+                    .max(0) as u64)
+                    * 1000,
+            )[5..10]
+                .into(),
         })
         .collect();
     let label = match &app.filter {
