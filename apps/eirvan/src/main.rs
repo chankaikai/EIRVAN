@@ -3208,9 +3208,16 @@ fn main() -> Result<(), slint::PlatformError> {
         {
             match app.ws.plugin_wasm_path(&plugin_id) {
                 Some(path) => {
-                    let can_read = app.ws.list_plugins().iter().any(|p| {
-                        p.id == plugin_id && p.permissions.iter().any(|x| x == "documents.read")
-                    });
+                    let perms: Vec<String> = app
+                        .ws
+                        .list_plugins()
+                        .iter()
+                        .find(|p| p.id == plugin_id)
+                        .map(|p| p.permissions.clone())
+                        .unwrap_or_default();
+                    let can_read = perms.iter().any(|x| x == "documents.read");
+                    let can_write =
+                        perms.iter().any(|x| x == "documents.write") && app.current_id.is_some();
                     let doc_text = ui.get_document().to_string();
                     match eirvan_plugin_runtime::run_plugin_command(
                         &path,
@@ -3220,8 +3227,21 @@ fn main() -> Result<(), slint::PlatformError> {
                         } else {
                             None
                         },
+                        can_write,
                     ) {
                         Ok(r) => {
+                            if !r.appended.is_empty() {
+                                let cur = ui.get_document().to_string();
+                                let sep = if cur.ends_with('\n') || cur.is_empty() {
+                                    ""
+                                } else {
+                                    "\n"
+                                };
+                                let new_text = format!("{cur}{sep}{}", r.appended);
+                                app.prev_text = new_text.clone();
+                                ui.set_document(new_text.into());
+                                app.dirty = true;
+                            }
                             let log = if r.logs.is_empty() {
                                 String::new()
                             } else {

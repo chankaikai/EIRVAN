@@ -6,12 +6,16 @@ use wasmtime::*;
 pub struct RunResult {
     pub code: i32,
     pub logs: Vec<String>,
+    /// 插件通过 env.doc_append 追加到当前文档的文本（需 documents.write）
+    pub appended: String,
 }
 
 struct Host {
     logs: Vec<String>,
     limiter: StoreLimits,
     document: Option<String>,
+    allow_write: bool,
+    appended: String,
 }
 
 /// 在沙箱里执行插件的一个导出函数（无参，返回 i32 状态码）。
@@ -20,6 +24,7 @@ pub fn run_plugin_command(
     wasm_path: &Path,
     export: &str,
     document: Option<&str>,
+    allow_write: bool,
 ) -> Result<RunResult, String> {
     let bytes = std::fs::read(wasm_path).map_err(|e| format!("读取插件失败：{e}"))?;
     let mut config = Config::new();
@@ -36,6 +41,8 @@ pub fn run_plugin_command(
             logs: Vec::new(),
             limiter: limits,
             document: document.map(str::to_owned),
+            allow_write,
+            appended: String::new(),
         },
     );
     store.limiter(|h| &mut h.limiter);
@@ -92,6 +99,29 @@ pub fn run_plugin_command(
             },
         )
         .map_err(|e| e.to_string())?;
+    // env.doc_append(ptr, len) -> i32：追加文本到当前文档（无写权限返回 -1）
+    linker
+        .func_wrap(
+            "env",
+            "doc_append",
+            |mut caller: Caller<'_, Host>, ptr: i32, len: i32| -> i32 {
+                if !caller.data().allow_write {
+                    return -1;
+                }
+                let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                    return -1;
+                };
+                let data = mem.data(&caller);
+                let (p, l) = (ptr.max(0) as usize, len.clamp(0, 65536) as usize);
+                let Some(slice) = data.get(p..p.saturating_add(l)) else {
+                    return -1;
+                };
+                let text = String::from_utf8_lossy(slice).to_string();
+                caller.data_mut().appended.push_str(&text);
+                l as i32
+            },
+        )
+        .map_err(|e| e.to_string())?;
     let instance = linker
         .instantiate(&mut store, &module)
         .map_err(|e| format!("插件启动失败：{e}"))?;
@@ -101,9 +131,11 @@ pub fn run_plugin_command(
     let code = func
         .call(&mut store, ())
         .map_err(|e| format!("插件执行被终止：{e}"))?;
+    let host = store.into_data();
     Ok(RunResult {
         code,
-        logs: store.into_data().logs,
+        logs: host.logs,
+        appended: host.appended,
     })
 }
 
@@ -124,7 +156,7 @@ mod tests {
                  (func (export "demo.hello") (result i32) (call $log (i32.const 0) (i32.const 5)) (i32.const 7)))"#,
         )
         .unwrap();
-        let r = run_plugin_command(&ok, "demo.hello", None).unwrap();
+        let r = run_plugin_command(&ok, "demo.hello", None, false).unwrap();
         assert_eq!(r.code, 7);
         assert_eq!(r.logs, vec!["hello".to_string()]);
         let lp = dir.join("loop.wat");
@@ -133,7 +165,7 @@ mod tests {
             r#"(module (func (export "x") (result i32) (loop (br 0)) (i32.const 0)))"#,
         )
         .unwrap();
-        assert!(run_plugin_command(&lp, "x", None).is_err());
+        assert!(run_plugin_command(&lp, "x", None, false).is_err());
         let doc = dir.join("doc.wat");
         std::fs::write(
             &doc,
@@ -143,11 +175,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            run_plugin_command(&doc, "count", Some("你好"))
+            run_plugin_command(&doc, "count", Some("你好"), false)
                 .unwrap()
                 .code,
             6
         );
-        assert_eq!(run_plugin_command(&doc, "count", None).unwrap().code, -1);
+        assert_eq!(
+            run_plugin_command(&doc, "count", None, false).unwrap().code,
+            -1
+        );
+        let wr = dir.join("wr.wat");
+        std::fs::write(
+            &wr,
+            r#"(module (import "env" "doc_append" (func $app (param i32 i32) (result i32)))
+                 (memory (export "memory") 1)
+                 (data (i32.const 0) "追加一行")
+                 (func (export "w") (result i32) (call $app (i32.const 0) (i32.const 12))))"#,
+        )
+        .unwrap();
+        assert_eq!(
+            run_plugin_command(&wr, "w", None, true).unwrap().appended,
+            "追加一行"
+        );
+        assert_eq!(run_plugin_command(&wr, "w", None, false).unwrap().code, -1);
     }
 }
