@@ -1746,6 +1746,43 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_preview_mode(true);
     });
 
+    on!(on_export_txt, |ui, app| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档再导出".into());
+            return;
+        };
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.export_txt(id) {
+            Ok(path) => ui.set_status(format!("已导出纯文本：{}", path.display()).into()),
+            Err(e) => ui.set_status(format!("导出失败：{e}").into()),
+        }
+    });
+    on!(on_export_tasks, |ui, app| {
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.export_open_tasks() {
+            Ok((n, path)) => {
+                ui.set_status(format!("已导出未完成待办 {n} 项到 {}", path.display()).into())
+            }
+            Err(e) => ui.set_status(format!("导出待办失败：{e}").into()),
+        }
+    });
+    on!(on_show_week, |ui, app| {
+        let text = format!(
+            "# 本周汇总\n\n- 今日净增 {} 字\n- 最近 7 天净增 {} 字\n- 最近 30 天净增 {} 字\n- 连续写作 {} 天\n",
+            app.ws.written_today_chars(),
+            app.ws.written_since_days(6),
+            app.ws.written_since_days(29),
+            app.ws.writing_streak_days()
+        );
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
