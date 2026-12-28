@@ -187,6 +187,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "e" { root.export-html(); return accept; }
             if e.modifiers.control && e.text == "l" { root.toggle-theme(); return accept; }
             if e.modifiers.control && e.text == "f" { find-input.focus(); return accept; }
+            if e.modifiers.control && e.text == "p" { root.toggle-preview(); return accept; }
             reject
         }
 
