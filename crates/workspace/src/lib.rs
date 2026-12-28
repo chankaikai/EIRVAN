@@ -171,6 +171,8 @@ pub struct Workspace {
     objects: Vec<ObjectRecord>,
     /// 时光机：快照存于 `.eirvan/history/`，以对象 ID 为键（手册第 40 章）。
     history: eirvan_time_machine::TimeMachine,
+    /// 全文搜索倒排索引（手册第 35 章），首次搜索时懒加载/构建。
+    search_index: std::cell::RefCell<Option<SearchIndex>>,
 }
 
 /// 一个历史版本（时光机快照）。
@@ -210,6 +212,7 @@ impl Workspace {
             meta,
             objects: Vec::new(),
             history,
+            search_index: std::cell::RefCell::new(None),
         };
         ws.rebuild_registry()?;
         if ws.list_documents().is_empty() {
@@ -244,6 +247,7 @@ impl Workspace {
             meta,
             objects: objects.unwrap_or_default(),
             history,
+            search_index: std::cell::RefCell::new(None),
         };
         // 注册表不可用或有未登记文件时修复；已有记录的身份保持不变。
         ws.rebuild_registry()?;
@@ -331,6 +335,7 @@ impl Workspace {
         }
         // 初始版本进时光机；快照失败不影响文档本身已保存的事实。
         let _ = self.history.save(id, content);
+        self.index_upsert(id, content);
         Ok(id)
     }
 
@@ -346,6 +351,7 @@ impl Workspace {
         self.save_registry()?;
         // 每次保存自动留一个历史版本（内容未变时内部去重，不产生新版本）。
         let _ = self.history.save(id, content);
+        self.index_upsert(id, content);
         Ok(())
     }
 
@@ -419,7 +425,9 @@ impl Workspace {
         let record = self.record_mut(id)?;
         record.lifecycle_state = LifecycleState::Trashed;
         record.modified_at = now_secs();
-        self.save_registry()
+        self.save_registry()?;
+        self.index_remove(id);
+        Ok(())
     }
 
     pub fn restore_document(&mut self, id: ObjectId) -> Result<()> {
@@ -441,7 +449,11 @@ impl Workspace {
         record.relative_path = rel;
         record.lifecycle_state = LifecycleState::Active;
         record.modified_at = now_secs();
-        self.save_registry()
+        self.save_registry()?;
+        if let Ok(content) = self.read_document(id) {
+            self.index_upsert(id, &content);
+        }
+        Ok(())
     }
 
     /// 回收站里的文档（可恢复）。
@@ -471,19 +483,168 @@ impl Workspace {
         docs
     }
 
-    /// 标题 + 正文子串搜索（大小写不敏感）。正式索引引擎见手册第 35 章，
-    /// 这里先保证功能闭环，接口保持不变、内部实现后续替换。
+
+    /// 单篇文档指纹：修改时间 + 大小 + 文件 mtime 纳秒。
+    fn doc_fingerprint(&self, doc: &ObjectRecord) -> String {
+        let (size, mtime_ns) = std::fs::metadata(self.abs(&doc.relative_path))
+            .map(|m| {
+                let ns = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                (m.len(), ns)
+            })
+            .unwrap_or((0, 0));
+        format!("{}:{}:{}", doc.modified_at, size, mtime_ns)
+    }
+
+    fn index_path(&self) -> PathBuf {
+        self.root.join(".eirvan/indexes/search-index.json")
+    }
+
+    fn persist_index(&self, index: &SearchIndex) {
+        let docs: std::collections::HashMap<String, serde_json::Value> = self
+            .list_documents()
+            .iter()
+            .filter_map(|doc| {
+                let tokens = index.doc_tokens.get(&doc.object_id)?;
+                Some((
+                    doc.object_id.to_string(),
+                    serde_json::json!({
+                        "fp": self.doc_fingerprint(doc),
+                        "tokens": tokens.iter().collect::<Vec<_>>(),
+                    }),
+                ))
+            })
+            .collect();
+        let data = serde_json::json!({ "version": 2, "docs": docs });
+        if let Ok(json) = serde_json::to_vec(&data) {
+            let _ = std::fs::create_dir_all(self.root.join(".eirvan/indexes"));
+            let _ = eirvan_storage::atomic_write(&self.index_path(), &json);
+        }
+    }
+
+    /// 读落盘索引：逐篇比指纹，没变的直接复用，变了的标 stale
+    /// 只重索引那几篇，不全量重建。
+    fn load_index(&self) -> Option<SearchIndex> {
+        let raw = std::fs::read(self.index_path()).ok()?;
+        let data: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+        let saved = data["docs"].as_object()?;
+        let mut index = SearchIndex::default();
+        for doc in self.list_documents() {
+            match saved.get(&doc.object_id.to_string()) {
+                Some(entry) if entry["fp"].as_str() == Some(self.doc_fingerprint(doc).as_str()) => {
+                    let tokens: std::collections::HashSet<String> = entry["tokens"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|t| t.as_str().map(str::to_owned))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for token in &tokens {
+                        index.postings.entry(token.clone()).or_default().insert(doc.object_id);
+                    }
+                    index.doc_tokens.insert(doc.object_id, tokens);
+                }
+                _ => {
+                    index.stale.insert(doc.object_id);
+                }
+            }
+        }
+        Some(index)
+    }
+
+    /// 确保索引可用：内存里有就用；否则读落盘索引（指纹校验）；
+    /// 再不行全量构建并落盘。
+    fn ensure_index(&self) {
+        if self.search_index.borrow().is_some() {
+            return;
+        }
+        let index = self.load_index().unwrap_or_else(|| {
+            let mut index = SearchIndex::default();
+            for doc in self.list_documents() {
+                if let Ok(content) = self.read_document(doc.object_id) {
+                    index.upsert(doc.object_id, &content);
+                }
+            }
+            index.dirty = false;
+            self.persist_index(&index);
+            index
+        });
+        *self.search_index.borrow_mut() = Some(index);
+    }
+
+    fn index_upsert(&self, id: ObjectId, _content: &str) {
+        if let Some(index) = self.search_index.borrow_mut().as_mut() {
+            index.stale.insert(id);
+        }
+    }
+
+    fn index_refresh_stale(&self) {
+        let stale: Vec<ObjectId> = {
+            let mut slot = self.search_index.borrow_mut();
+            match slot.as_mut() {
+                Some(index) => index.stale.drain().collect(),
+                None => Vec::new(),
+            }
+        };
+        for id in stale {
+            if let Ok(content) = self.read_document(id) {
+                if let Some(index) = self.search_index.borrow_mut().as_mut() {
+                    index.upsert(id, &content);
+                }
+            }
+        }
+    }
+
+    fn index_remove(&self, id: ObjectId) {
+        if let Some(index) = self.search_index.borrow_mut().as_mut() {
+            index.remove(id);
+        }
+    }
+
+    /// 标题 + 正文子串搜索（大小写不敏感），走倒排索引（手册第 35 章）：
+    /// 索引只负责缩小候选集，最后逐篇精确校验，结果与全量扫描一致。
     pub fn search(&self, query: &str) -> Vec<SearchHit> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             return Vec::new();
         }
+        self.ensure_index();
+        self.index_refresh_stale();
+        let query_tokens = tokenize(&q);
+        let mut candidate_ids: std::collections::HashSet<ObjectId> =
+            if query_tokens.is_empty() {
+                // 纯标点查询没有词可查，退回全量扫描保证正确
+                self.list_documents().iter().map(|d| d.object_id).collect()
+            } else {
+                let mut index = self.search_index.borrow_mut();
+                let index = index.as_mut().expect("ensure_index 已构建");
+                if index.dirty {
+                    index.dirty = false;
+                    self.persist_index(index);
+                }
+                index.candidates(&query_tokens).into_iter().collect()
+            };
+        // 标题命中不走正文索引，标题量小直接扫
+        for doc in self.list_documents() {
+            if doc.display_name.to_lowercase().contains(&q) {
+                candidate_ids.insert(doc.object_id);
+            }
+        }
+        // 只读候选文档做精确子串校验与计数，结果与全量扫描一致
         let mut hits = Vec::new();
         for doc in self.list_documents() {
+            if !candidate_ids.contains(&doc.object_id) {
+                continue;
+            }
             let title_hit = doc.display_name.to_lowercase().contains(&q);
             let matches = self
                 .read_document(doc.object_id)
-                .map(|text| text.to_lowercase().matches(&q).count())
+                .map(|text| count_matches(&text, &q))
                 .unwrap_or(0);
             if title_hit || matches > 0 {
                 hits.push(SearchHit {
@@ -493,7 +654,11 @@ impl Workspace {
                 });
             }
         }
-        hits.sort_by(|a, b| b.matches.cmp(&a.matches));
+        hits.sort_by(|a, b| {
+            b.matches
+                .cmp(&a.matches)
+                .then(a.display_name.cmp(&b.display_name))
+        });
         hits
     }
 
@@ -1312,6 +1477,160 @@ impl Workspace {
     }
 }
 
+
+/// 整数键快速哈希（FxHash 思路），分词判重用，避免 SipHash 开销。
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl std::hash::Hasher for FastHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// 全文搜索分词（手册第 35 章）：英文/数字按词，中文按单字+双字组合，
+/// 这样搜「性能」能靠双字词直接定位，搜单字也能命中。
+pub fn tokenize(text: &str) -> std::collections::HashSet<String> {
+    let mut tokens = std::collections::HashSet::new();
+    let mut word = String::new();
+    let mut prev_cjk: Option<char> = None;
+    // 中文单字/双字先用整数编码判重，重复出现不分配字符串（大文件性能）
+    let mut seen_cjk: std::collections::HashSet<u64, std::hash::BuildHasherDefault<FastHasher>> =
+        std::collections::HashSet::default();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            word.push(ch.to_ascii_lowercase());
+            prev_cjk = None;
+        } else if ('\u{4e00}'..='\u{9fff}').contains(&ch)
+            || ('\u{3400}'..='\u{4dbf}').contains(&ch)
+        {
+            if !word.is_empty() {
+                if !tokens.contains(word.as_str()) {
+                    tokens.insert(word.clone());
+                }
+                word.clear();
+            }
+            if seen_cjk.insert(ch as u64) {
+                tokens.insert(ch.to_string());
+            }
+            if let Some(prev) = prev_cjk {
+                let key = ((prev as u64) << 32) | ch as u64;
+                if seen_cjk.insert(key) {
+                    tokens.insert(format!("{prev}{ch}"));
+                }
+            }
+            prev_cjk = Some(ch);
+        } else {
+            if !word.is_empty() {
+                if !tokens.contains(word.as_str()) {
+                    tokens.insert(word.clone());
+                }
+                word.clear();
+            }
+            prev_cjk = None;
+        }
+    }
+    if !word.is_empty() && !tokens.contains(word.as_str()) {
+        tokens.insert(word);
+    }
+    tokens
+}
+
+/// 子串计数（大小写不敏感），不整篇转小写分配内存。
+fn count_matches(text: &str, query_lower: &str) -> usize {
+    if !query_lower.bytes().any(|b| b.is_ascii_alphabetic()) {
+        return text.matches(query_lower).count();
+    }
+    let (hay, needle) = (text.as_bytes(), query_lower.as_bytes());
+    if needle.is_empty() || hay.len() < needle.len() {
+        return 0;
+    }
+    let mut count = 0;
+    let mut i = 0;
+    while i + needle.len() <= hay.len() {
+        if hay[i].eq_ignore_ascii_case(&needle[0])
+            && hay[i..i + needle.len()].eq_ignore_ascii_case(needle)
+        {
+            count += 1;
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    count
+}
+
+/// 倒排索引：词 -> 文档集合，外加每篇文档的词集以便增量更新。
+/// 索引是可重建数据（不进备份），落盘在 `.eirvan/indexes/`，
+/// 用文档指纹校验新鲜度，指纹对不上就重建，绝不拿旧索引答题。
+#[derive(Default)]
+struct SearchIndex {
+    postings: std::collections::HashMap<String, std::collections::HashSet<ObjectId>>,
+    doc_tokens: std::collections::HashMap<ObjectId, std::collections::HashSet<String>>,
+    /// 保存后待重新索引的文档：不在保存路径上做分词（保编辑流畅），
+    /// 下次搜索前增量补齐。
+    stale: std::collections::HashSet<ObjectId>,
+    dirty: bool,
+}
+
+impl SearchIndex {
+    fn upsert(&mut self, id: ObjectId, content: &str) {
+        self.remove(id);
+        let tokens = tokenize(content);
+        for token in &tokens {
+            self.postings.entry(token.clone()).or_default().insert(id);
+        }
+        self.doc_tokens.insert(id, tokens);
+        self.dirty = true;
+    }
+
+    fn remove(&mut self, id: ObjectId) {
+        self.stale.remove(&id);
+        if let Some(tokens) = self.doc_tokens.remove(&id) {
+            for token in tokens {
+                if let Some(set) = self.postings.get_mut(&token) {
+                    set.remove(&id);
+                }
+            }
+            self.dirty = true;
+        }
+    }
+
+    /// 候选文档：查询每个词的命中集合取交集。英文词允许子串匹配
+    /// （搜 rust 能找到 rustacean），靠扫词表实现，词表远小于全文。
+    fn candidates(&self, query_tokens: &std::collections::HashSet<String>) -> Vec<ObjectId> {
+        let mut result: Option<std::collections::HashSet<ObjectId>> = None;
+        for qt in query_tokens {
+            let mut hits = std::collections::HashSet::new();
+            if qt.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                for (token, set) in &self.postings {
+                    if token.contains(qt.as_str()) {
+                        hits.extend(set.iter().copied());
+                    }
+                }
+            } else if let Some(set) = self.postings.get(qt) {
+                hits.extend(set.iter().copied());
+            }
+            result = Some(match result {
+                None => hits,
+                Some(prev) => prev.intersection(&hits).copied().collect(),
+            });
+            if result.as_ref().is_some_and(|r| r.is_empty()) {
+                break;
+            }
+        }
+        result.unwrap_or_default().into_iter().collect()
+    }
+}
+
 /// 双链（手册 38.7）：`[[目标]]`、`[[目标|别名]]`、`[[目标#标题]]`、
 /// `[[目标#标题|别名]]`、`[[目标^块ID]]`。`[[#标题]]` 表示本文内跳转。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1675,6 +1994,30 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn search_index_incremental_and_persistent() {
+        let (d, mut ws) = fresh();
+        let a = ws.create_document("甲", "性能优化与 rustacean 笔记").unwrap();
+        let b = ws.create_document("乙", "完全无关的内容").unwrap();
+        assert_eq!(ws.search("性能").len(), 1);
+        assert_eq!(ws.search("rust")[0].object_id, a, "英文子串应命中");
+        assert!(ws.search("不存在的词组xyz").is_empty());
+        // 索引建好后改文档，增量更新应立刻反映
+        ws.save_document(b, "现在也有性能话题了").unwrap();
+        assert_eq!(ws.search("性能").len(), 2);
+        ws.save_document(a, "改掉了").unwrap();
+        assert_eq!(ws.search("性能").len(), 1);
+        // 进回收站后搜不到，恢复后能搜到
+        ws.trash_document(b).unwrap();
+        assert!(ws.search("性能").is_empty());
+        ws.restore_document(b).unwrap();
+        assert_eq!(ws.search("性能").len(), 1);
+        // 重开工作空间：落盘索引指纹校验通过可直接用
+        let ws2 = Workspace::open(d.path().join("ws")).unwrap();
+        assert_eq!(ws2.search("性能").len(), 1);
+        assert!(d.path().join("ws/.eirvan/indexes/search-index.json").is_file());
     }
 
     #[test]

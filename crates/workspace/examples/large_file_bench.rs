@@ -39,7 +39,15 @@ fn main() {
 
     let t = Instant::now();
     let hits = ws.search("性能");
-    println!("全文搜索「性能」：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
+    println!("首次搜索「性能」（含建索引）：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
+
+    let t = Instant::now();
+    let hits = ws.search("性能");
+    println!("索引搜索「性能」：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
+
+    let t = Instant::now();
+    let hits = ws.search("不存在的关键词xyz");
+    println!("索引搜索无结果：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
 
     let t = Instant::now();
     let tags = parse_tags(&loaded);
@@ -62,4 +70,9 @@ fn main() {
         ms(t),
         ws2.list_documents().len()
     );
+
+    let t = Instant::now();
+    let hits = ws2.search("性能");
+    println!("重开后搜索（读落盘索引）：{:.1} ms，命中文档 {} 篇", ms(t), hits.len());
 }
+
