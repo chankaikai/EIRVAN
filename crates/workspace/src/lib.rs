@@ -1661,11 +1661,35 @@ impl Workspace {
     /// 导出全部文档为 HTML 并生成目录页 index.html。
     /// 同名文档在本次导出内加序号；重复导出覆盖同名文件（整站刷新）。
     pub fn export_all_html(&self) -> Result<(usize, PathBuf)> {
-        let dir = self.root.join("Exports");
+        self.export_docs_html(self.list_documents(), "Exports", "EIRVAN 导出目录")
+    }
+
+    /// 按标签导出 HTML 包到 `Exports/tag-<标签>/`（含子标签），带目录页。
+    pub fn export_tag_html(&self, tag: &str) -> Result<(usize, PathBuf)> {
+        let ids = self.documents_with_tag(tag, true);
+        let docs: Vec<&ObjectRecord> = self
+            .list_documents()
+            .into_iter()
+            .filter(|d| ids.contains(&d.object_id))
+            .collect();
+        let clean = tag.trim().trim_start_matches('#');
+        let sub = format!(
+            "Exports/tag-{}",
+            sanitize_title(&clean.replace('/', "-")).unwrap_or_else(|_| "tag".to_owned())
+        );
+        self.export_docs_html(docs, &sub, &format!("标签 #{clean}"))
+    }
+
+    fn export_docs_html(
+        &self,
+        docs: Vec<&ObjectRecord>,
+        sub: &str,
+        title: &str,
+    ) -> Result<(usize, PathBuf)> {
+        let dir = self.root.join(sub);
         std::fs::create_dir_all(&dir).map_err(io(&dir))?;
         let mut used: std::collections::HashSet<String> = Default::default();
         let mut links = String::new();
-        let docs = self.list_documents();
         for doc in &docs {
             let content = self.read_document(doc.object_id)?;
             let html = markdown_to_html(&doc.display_name, &content);
@@ -1686,7 +1710,7 @@ impl Workspace {
         }
         let index = format!(
             "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
-<title>EIRVAN 导出目录</title></head><body><h1>EIRVAN 导出目录</h1>\
+<title>{title}</title></head><body><h1>{title}</h1>\
 <p>共 {} 篇文档</p><ul>\n{links}</ul></body></html>\n",
             docs.len()
         );
@@ -2954,6 +2978,17 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn export_tag_html_only_tagged() {
+        let (_d, mut ws) = fresh();
+        ws.create_document("甲", "内容 #工作").unwrap();
+        ws.create_document("乙", "内容 #生活").unwrap();
+        let (n, index) = ws.export_tag_html("工作").unwrap();
+        assert_eq!(n, 1);
+        assert!(index.exists());
+        assert!(index.parent().unwrap().join("甲.html").exists());
     }
 
     #[test]

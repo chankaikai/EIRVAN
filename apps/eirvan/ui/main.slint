@@ -99,6 +99,7 @@ export component MainWindow inherits Window {
     callback empty-trash;
     callback toggle-unresolved;
     callback random-doc;
+    callback export-tag(string);
     callback create-unresolved(int);
     in property <string> favorite-label;
     in property <string> sort-label;
@@ -209,6 +210,14 @@ export component MainWindow inherits Window {
                         LineEdit {
                             placeholder-text: "粘贴备份目标目录回车备份";
                             accepted(t) => { root.backup-to(t); }
+                        }
+                        LineEdit {
+                            placeholder-text: "标签改名：旧 新，回车";
+                            accepted(t) => { root.rename-tag(t); self.text = ""; }
+                        }
+                        LineEdit {
+                            placeholder-text: "按标签导出 HTML：标签名回车";
+                            accepted(t) => { root.export-tag(t); self.text = ""; }
                         }
                         HorizontalLayout {
                             spacing: 4px;

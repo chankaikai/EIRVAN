@@ -1456,6 +1456,21 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_status("随机打开一篇".into());
     });
 
+    on!(on_export_tag, |ui, app, tag| {
+        let tag = tag.trim().to_string();
+        if tag.is_empty() {
+            return;
+        }
+        if app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.export_tag_html(&tag) {
+            Ok((0, _)) => ui.set_status(format!("标签 #{tag} 下没有文档").into()),
+            Ok((n, path)) => ui.set_status(format!("已导出 {n} 篇到 {}", path.display()).into()),
+            Err(e) => ui.set_status(format!("导出失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
