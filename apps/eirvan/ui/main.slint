@@ -202,6 +202,9 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "o" { root.focus-mode = false; search-input.focus(); return accept; }
             if e.modifiers.control && e.text == "[" { root.nav-back(); return accept; }
             if e.modifiers.control && e.text == "]" { root.nav-forward(); return accept; }
+            if e.modifiers.control && (e.text == "=" || e.text == "+") { root.font-delta(1); return accept; }
+            if e.modifiers.control && e.text == "-" { root.font-delta(-1); return accept; }
+            if e.modifiers.control && e.text == "0" { root.font-delta(0); return accept; }
             reject
         }
 
