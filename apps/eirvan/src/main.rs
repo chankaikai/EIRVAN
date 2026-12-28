@@ -111,6 +111,10 @@ struct App {
     preview_mode: bool,
     settings_mode: bool,
     wrap_mode: bool,
+    last_probe: Option<std::time::Instant>,
+    pending_probe: bool,
+    last_sel_count: i64,
+    clipboard: Option<arboard::Clipboard>,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -660,8 +664,11 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
     }
 }
 
-fn probe_selection(ui: &MainWindow) -> Option<String> {
-    let mut clipboard = arboard::Clipboard::new().ok()?;
+fn probe_selection(ui: &MainWindow, app: &mut App) -> Option<String> {
+    if app.clipboard.is_none() {
+        app.clipboard = arboard::Clipboard::new().ok();
+    }
+    let clipboard = app.clipboard.as_mut()?;
     let old = clipboard.get_text().ok();
     let marker = "\u{1}eirvan-selection-probe\u{1}";
     let _ = clipboard.set_text(marker.to_owned());
@@ -674,6 +681,24 @@ fn probe_selection(ui: &MainWindow) -> Option<String> {
         None
     } else {
         Some(selected)
+    }
+}
+
+fn update_selection_label(ui: &MainWindow, app: &mut App) {
+    match probe_selection(ui, app) {
+        Some(selected) => {
+            let non_space = selected.chars().filter(|c| !c.is_whitespace()).count() as i64;
+            if non_space != app.last_sel_count {
+                app.last_sel_count = non_space;
+                ui.set_selection_label(format!("已选 {non_space} 字").into());
+            }
+        }
+        None => {
+            if app.last_sel_count != -1 {
+                app.last_sel_count = -1;
+                ui.set_selection_label("".into());
+            }
+        }
     }
 }
 
@@ -719,6 +744,10 @@ fn main() -> Result<(), slint::PlatformError> {
         preview_mode: false,
         settings_mode: false,
         wrap_mode: false,
+        last_probe: None,
+        pending_probe: false,
+        last_sel_count: -1,
+        clipboard: None,
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -2171,8 +2200,8 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     });
 
-    on!(on_count_selection, |ui, _app| {
-        match probe_selection(&ui) {
+    on!(on_count_selection, |ui, app| {
+        match probe_selection(&ui, &mut app) {
             Some(selected) => {
                 let total = selected.chars().count();
                 let non_space = selected.chars().filter(|c| !c.is_whitespace()).count();
@@ -2184,14 +2213,19 @@ fn main() -> Result<(), slint::PlatformError> {
             None => ui.set_status("先在编辑器里选中一段文字，再点「选区字数」".into()),
         }
     });
-    on!(on_selection_probe, |ui, _app| {
-        match probe_selection(&ui) {
-            Some(selected) => {
-                let non_space = selected.chars().filter(|c| !c.is_whitespace()).count();
-                ui.set_selection_label(format!("已选 {non_space} 字").into());
-            }
-            None => ui.set_selection_label("".into()),
+    on!(on_selection_probe, |ui, app| {
+        let now = std::time::Instant::now();
+        let due = app
+            .last_probe
+            .map(|t| now.duration_since(t).as_millis() >= 120)
+            .unwrap_or(true);
+        if !due {
+            app.pending_probe = true;
+            return;
         }
+        app.last_probe = Some(now);
+        app.pending_probe = false;
+        update_selection_label(&ui, &mut app);
     });
 
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
@@ -2207,6 +2241,26 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut app = app.borrow_mut();
                 if app.dirty && !app.large && app.current_id.is_some() {
                     save_current(&ui, &mut app, true);
+                }
+            },
+        );
+    }
+
+    // 选区探针节流的尾随补测：拖选停下后补上最后一次计数
+    let probe_timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let app = app.clone();
+        probe_timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(150),
+            move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let mut app = app.borrow_mut();
+                if app.pending_probe {
+                    app.pending_probe = false;
+                    app.last_probe = Some(std::time::Instant::now());
+                    update_selection_label(&ui, &mut app);
                 }
             },
         );
