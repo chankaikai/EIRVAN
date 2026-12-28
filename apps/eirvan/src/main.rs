@@ -99,6 +99,8 @@ struct App {
     task_refs: Vec<(ObjectId, usize)>,
     find_lines: Vec<usize>,
     pending_empty_trash: bool,
+    unresolved_mode: bool,
+    unresolved_names: Vec<String>,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -628,6 +630,8 @@ fn main() -> Result<(), slint::PlatformError> {
         task_refs: Vec::new(),
         find_lines: Vec::new(),
         pending_empty_trash: false,
+        unresolved_mode: false,
+        unresolved_names: Vec::new(),
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -1374,6 +1378,56 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status(format!("回收站已清空，删除 {n} 项").into());
             }
             Err(e) => ui.set_status(format!("清空失败：{e}").into()),
+        }
+    });
+
+    fn refresh_unresolved(ui: &MainWindow, app: &mut App) {
+        let list = app.ws.unresolved_links();
+        // 按目标名去重汇总：目标 ← 来源篇数
+        let mut names: Vec<String> = Vec::new();
+        let mut counts: Vec<usize> = Vec::new();
+        for (_, _, link) in &list {
+            if link.candidates.len() > 1 || link.link.target.is_empty() {
+                continue;
+            }
+            match names.iter().position(|n| *n == link.link.target) {
+                Some(i) => counts[i] += 1,
+                None => {
+                    names.push(link.link.target.clone());
+                    counts.push(1);
+                }
+            }
+        }
+        let rows: Vec<SharedString> = names
+            .iter()
+            .zip(&counts)
+            .map(|(n, c)| format!("[[{n}]]（{c} 处引用）").into())
+            .collect();
+        ui.set_status(format!("未解析清单：{} 个目标待建档", names.len()).into());
+        app.unresolved_names = names;
+        ui.set_unresolved_rows(ModelRc::new(VecModel::from(rows)));
+    }
+    on!(on_toggle_unresolved, |ui, app| {
+        app.unresolved_mode = !app.unresolved_mode;
+        if app.unresolved_mode && app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        ui.set_unresolved_mode(app.unresolved_mode);
+        if app.unresolved_mode {
+            refresh_unresolved(&ui, &mut app);
+        }
+    });
+    on!(on_create_unresolved, |ui, app, idx| {
+        if let Some(name) = app.unresolved_names.get(idx as usize).cloned() {
+            match app.ws.create_document(&name, &format!("# {name}\n\n")) {
+                Ok(id) => {
+                    app.unresolved_mode = false;
+                    ui.set_unresolved_mode(false);
+                    jump_to(&ui, &mut app, id);
+                    ui.set_status(format!("已建档「{name}」").into());
+                }
+                Err(e) => ui.set_status(format!("建档失败：{e}").into()),
+            }
         }
     });
 
