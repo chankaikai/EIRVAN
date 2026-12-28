@@ -93,6 +93,7 @@ export component MainWindow inherits Window {
     callback font-delta(int);
     callback export-all;
     callback backup-to(string);
+    callback milestone(string);
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
@@ -478,6 +479,10 @@ export component MainWindow inherits Window {
                         }
                         Rectangle { height: 1px; background: Theme.border; }
                         Text { text: "历史版本（点击恢复）"; color: Theme.text-secondary; }
+                        LineEdit {
+                            placeholder-text: "里程碑名字回车标记当前版";
+                            accepted(t) => { root.milestone(t); }
+                        }
                         ListView {
                             height: 120px;
                             for v[i] in root.versions: Rectangle {

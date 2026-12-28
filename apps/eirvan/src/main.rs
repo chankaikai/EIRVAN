@@ -1236,6 +1236,27 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_milestone, |ui, app, tag| {
+        let tag = tag.trim().to_owned();
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档再打里程碑".into());
+            return;
+        };
+        if tag.is_empty() {
+            return;
+        }
+        if app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.milestone(id, &tag) {
+            Ok(()) => {
+                refresh_history_trash(&ui, &mut app);
+                ui.set_status(format!("已打里程碑 ★ {tag}").into());
+            }
+            Err(e) => ui.set_status(format!("里程碑失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
