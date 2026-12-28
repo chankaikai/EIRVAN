@@ -96,6 +96,7 @@ struct App {
     graph_mode: bool,
     sort_recent: bool,
     recent: Vec<ObjectId>,
+    favorites: Vec<ObjectId>,
     current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
@@ -255,11 +256,19 @@ fn refresh_docs(ui: &MainWindow, app: &mut App) {
         Filter::Search(q) => app.ws.search(q).iter().map(|h| h.object_id).collect(),
         Filter::Tag(tag) => app.ws.documents_with_tag(tag, true),
     };
+    app.doc_ids
+        .sort_by_key(|id| if app.favorites.contains(id) { 0 } else { 1 });
     let items: Vec<DocItem> = app
         .doc_ids
         .iter()
         .map(|&id| DocItem {
-            title: title_of(id).as_str().into(),
+            title: if app.favorites.contains(&id) {
+                format!("★ {}", title_of(id))
+            } else {
+                title_of(id)
+            }
+            .as_str()
+            .into(),
         })
         .collect();
     let label = match &app.filter {
@@ -469,6 +478,14 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
                 ui.set_large_mode(false);
                 ui.set_status(format!("{lines} 行 · {chars} 字").into());
             }
+            ui.set_favorite_label(
+                if app.favorites.contains(&id) {
+                    "★ 已收藏"
+                } else {
+                    "☆ 收藏"
+                }
+                .into(),
+            );
             app.recent.retain(|r| *r != id);
             app.recent.insert(0, id);
             app.recent.truncate(100);
@@ -517,6 +534,7 @@ fn main() -> Result<(), slint::PlatformError> {
         graph_mode: false,
         sort_recent: false,
         recent: Vec::new(),
+        favorites: Vec::new(),
         current_id: None,
         filter: Filter::All,
         active: None,
@@ -542,6 +560,12 @@ fn main() -> Result<(), slint::PlatformError> {
         app.sort_recent = std::fs::read_to_string(settings.join("sort.txt"))
             .map(|v| v.trim() == "recent")
             .unwrap_or(false);
+        if let Ok(text) = std::fs::read_to_string(settings.join("favorites.txt")) {
+            app.favorites = text
+                .lines()
+                .filter_map(|l| l.trim().parse::<ObjectId>().ok())
+                .collect();
+        }
         if let Ok(text) = std::fs::read_to_string(settings.join("recent.txt")) {
             app.recent = text
                 .lines()
@@ -980,6 +1004,42 @@ fn main() -> Result<(), slint::PlatformError> {
                 app.active = Some(pos);
                 ui.set_active(pos as i32);
             }
+        }
+    });
+
+    on!(on_toggle_favorite, |ui, app| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档再收藏".into());
+            return;
+        };
+        if app.favorites.contains(&id) {
+            app.favorites.retain(|f| *f != id);
+            ui.set_status("已取消收藏".into());
+        } else {
+            app.favorites.push(id);
+            ui.set_status("已收藏并置顶".into());
+        }
+        let file = app.ws.root().join(".eirvan/settings/favorites.txt");
+        let _ = std::fs::write(
+            &file,
+            app.favorites
+                .iter()
+                .map(|f| f.to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        ui.set_favorite_label(
+            if app.favorites.contains(&id) {
+                "★ 已收藏"
+            } else {
+                "☆ 收藏"
+            }
+            .into(),
+        );
+        refresh_docs(&ui, &mut app);
+        if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
+            app.active = Some(pos);
+            ui.set_active(pos as i32);
         }
     });
 

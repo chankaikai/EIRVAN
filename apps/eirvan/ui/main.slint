@@ -82,6 +82,8 @@ export component MainWindow inherits Window {
     callback replace-all(string, string);
     callback toggle-graph;
     callback toggle-sort;
+    callback toggle-favorite;
+    in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
     in property <bool> graph-mode;
@@ -125,6 +127,7 @@ export component MainWindow inherits Window {
                     Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
                     Btn { text: "导出 HTML"; clicked => { root.export-html(); } }
                     Btn { text: root.graph-mode ? "返回编辑" : "关系图谱"; clicked => { root.toggle-graph(); } }
+                    Btn { text: root.favorite-label; clicked => { root.toggle-favorite(); } }
                     LineEdit {
                         width: 220px;
                         text <=> root.current-title;
