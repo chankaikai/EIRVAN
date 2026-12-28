@@ -2357,6 +2357,30 @@ impl Workspace {
         Ok(parse_code_blocks(&content))
     }
 
+    /// 全空间代码块统计：按语言汇总 (语言, 块数, 总行数)，块数降序。
+    pub fn code_stats(&self) -> Vec<(String, usize, usize)> {
+        let mut map: std::collections::HashMap<String, (usize, usize)> =
+            std::collections::HashMap::new();
+        for doc in self.list_documents() {
+            if let Ok(content) = self.read_document(doc.object_id) {
+                for (lang, _, lines, _) in parse_code_blocks(&content) {
+                    let key = if lang.is_empty() {
+                        "无语言".to_string()
+                    } else {
+                        lang
+                    };
+                    let e = map.entry(key).or_default();
+                    e.0 += 1;
+                    e.1 += lines;
+                }
+            }
+        }
+        let mut out: Vec<(String, usize, usize)> =
+            map.into_iter().map(|(k, (b, l))| (k, b, l)).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out
+    }
+
     pub fn doctor_report(&self) -> String {
         let (docs, assets, chars) = self.workspace_stats();
         format!(
