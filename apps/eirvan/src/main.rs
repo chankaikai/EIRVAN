@@ -1904,6 +1904,52 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_show_tag_stats, |ui, app| {
+        let mut tags = app.ws.all_tags();
+        tags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let text = if tags.is_empty() {
+            "# 标签统计\n\n还没有标签。".to_owned()
+        } else {
+            format!(
+                "# 标签统计\n\n{}",
+                tags.iter()
+                    .map(|(t, n)| format!("- #{t}（{n} 篇）"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+    on!(on_show_month, |ui, app| {
+        let text = format!(
+            "# 月度汇总\n\n- 最近 30 天净增 {} 字\n- 连续写作 {} 天\n",
+            app.ws.written_since_days(29),
+            app.ws.writing_streak_days()
+        );
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+    on!(on_verify_backup, |ui, app, path| {
+        let path = path.trim().trim_matches('"').to_owned();
+        match eirvan_workspace::verify_backup(std::path::Path::new(&path)) {
+            Ok(r) if r.valid => {
+                ui.set_status(format!("备份校验通过：{} 个文件完好", r.files_checked).into())
+            }
+            Ok(r) => ui.set_status(
+                format!(
+                    "备份有问题（{} 处）：{}",
+                    r.issues.len(),
+                    r.issues.join("；")
+                )
+                .into(),
+            ),
+            Err(e) => ui.set_status(format!("校验失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
