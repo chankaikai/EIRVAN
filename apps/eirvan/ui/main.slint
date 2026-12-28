@@ -109,6 +109,9 @@ export component MainWindow inherits Window {
     callback show-doctor;
     callback new-weekly;
     callback show-orphans;
+    callback export-favorites;
+    callback show-favorites;
+    callback show-search-history;
     callback replace-in-doc(string, string);
     callback create-unresolved(int);
     in property <string> favorite-label;
@@ -190,6 +193,9 @@ export component MainWindow inherits Window {
                         Btn { text: "复制文档"; clicked => { root.duplicate-doc(); } }
                         Btn { text: "导出 HTML"; clicked => { root.export-html(); } }
                         Btn { text: "导出全部"; clicked => { root.export-all(); } }
+                        Btn { text: "导出收藏"; clicked => { root.export-favorites(); } }
+                        Btn { text: "收藏列表"; clicked => { root.show-favorites(); } }
+                        Btn { text: "搜索历史"; clicked => { root.show-search-history(); } }
                         Btn { text: root.unresolved-mode ? "返回编辑" : "未解析清单"; clicked => { root.toggle-unresolved(); } }
                         Btn { text: "对比上一版"; clicked => { root.diff-previous(); } }
                         Btn { text: "随机一篇"; clicked => { root.random-doc(); } }

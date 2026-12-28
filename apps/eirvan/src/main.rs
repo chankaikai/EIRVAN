@@ -770,6 +770,20 @@ fn main() -> Result<(), slint::PlatformError> {
 
     on!(on_search, |ui, app, q| {
         let q = q.trim().to_owned();
+        if !q.is_empty() {
+            let dir = app.ws.root().join(".eirvan/settings");
+            let _ = std::fs::create_dir_all(&dir);
+            let file = dir.join("search-history.txt");
+            let mut hist: Vec<String> = std::fs::read_to_string(&file)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .filter(|h| h != &q)
+                .collect();
+            hist.insert(0, q.clone());
+            hist.truncate(20);
+            let _ = std::fs::write(&file, hist.join("\n"));
+        }
         app.filter = if q.is_empty() {
             Filter::All
         } else {
@@ -1677,6 +1691,51 @@ fn main() -> Result<(), slint::PlatformError> {
                 orphans
                     .iter()
                     .map(|n| format!("- {n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+
+    on!(on_export_favorites, |ui, app| {
+        if app.dirty && !app.large {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.export_favorites_html() {
+            Ok((n, dir)) => ui.set_status(format!("已导出收藏 {n} 篇到 {}", dir.display()).into()),
+            Err(e) => ui.set_status(format!("导出收藏失败：{e}").into()),
+        }
+    });
+    on!(on_show_favorites, |ui, app| {
+        let names: Vec<String> = app
+            .ws
+            .list_documents()
+            .iter()
+            .filter(|d| app.favorites.contains(&d.object_id))
+            .map(|d| format!("- ★ {}", d.display_name))
+            .collect();
+        let text = if names.is_empty() {
+            "# 收藏列表\n\n还没有收藏。打开文档点顶栏星标收藏。".to_owned()
+        } else {
+            format!("# 收藏列表（{} 篇）\n\n{}", names.len(), names.join("\n"))
+        };
+        ui.set_preview_text(slint::StyledText::from_plain_text(&text));
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+    on!(on_show_search_history, |ui, app| {
+        let file = app.ws.root().join(".eirvan/settings/search-history.txt");
+        let hist = std::fs::read_to_string(&file).unwrap_or_default();
+        let text = if hist.trim().is_empty() {
+            "# 搜索历史\n\n还没有搜索记录。".to_owned()
+        } else {
+            format!(
+                "# 搜索历史（最近在前）\n\n{}",
+                hist.lines()
+                    .map(|h| format!("- {h}"))
                     .collect::<Vec<_>>()
                     .join("\n")
             )
