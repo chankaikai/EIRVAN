@@ -134,6 +134,7 @@ export component MainWindow inherits Window {
     callback save-layout(length, length);
     callback tab-action(int, int);
     callback cycle-density();
+    callback reopen-tab();
     in property <string> density-label: "平衡";
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -256,7 +257,8 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "n" { root.new-doc(); return accept; }
             if e.modifiers.control && e.text == "d" { root.duplicate-doc(); return accept; }
             if e.modifiers.control && e.text == "g" { root.toggle-graph(); return accept; }
-            if e.modifiers.control && e.text == "t" { root.today(); return accept; }
+                                if e.modifiers.control && e.modifiers.shift && e.text == "T" { root.reopen-tab(); return accept; }
+if e.modifiers.control && e.text == "t" { root.today(); return accept; }
             if e.modifiers.control && e.text == "e" { root.export-html(); return accept; }
             if e.modifiers.control && e.text == "l" { root.toggle-theme(); return accept; }
             if e.modifiers.control && e.text == "f" { find-input.focus(); return accept; }
@@ -411,6 +413,7 @@ export component MainWindow inherits Window {
                             Btn { text: "×"; clicked => { root.close-tab(i); } }
                         }
                     }
+                    Btn { text: "↩ 恢复关闭"; clicked => { root.reopen-tab(); } }
                 }
             }
             HorizontalLayout {
