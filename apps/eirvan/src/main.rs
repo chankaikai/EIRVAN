@@ -153,6 +153,13 @@ fn apply_theme(ui: &MainWindow, t: &Tokens) {
     g.set_text_secondary(color(t.color.text.secondary));
     g.set_border(color(t.color.border.default));
     g.set_accent(color(t.color.accent.primary));
+    // 手册 7.8 液态玻璃近似：工具栏 G2 不透明度 0.82、侧栏 G1 0.90（无背景采样模糊）
+    let mut gt = t.color.surface.primary;
+    gt.a = 209;
+    g.set_glass_toolbar(color(gt));
+    let mut gs = t.color.surface.primary;
+    gs.a = 230;
+    g.set_glass_sidebar(color(gs));
     g.set_radius(t.radius.control);
     g.set_space(t.spacing.s2);
     g.set_motion(i64::from(t.motion.normal_ms));

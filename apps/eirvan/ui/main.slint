@@ -8,6 +8,8 @@ export global Theme {
     in property <color> text-secondary;
     in property <color> border;
     in property <color> accent;
+    in property <color> glass-toolbar;
+    in property <color> glass-sidebar;
     in property <length> radius;
     in property <length> space;
     in property <duration> motion;
@@ -26,12 +28,12 @@ component Btn inherits Rectangle {
     height: 32px;
     min-width: label.preferred-width + 2 * Theme.space;
     border-radius: Theme.radius;
-    background: on || touch.has-hover ? Theme.elevated : transparent;
+    background: on ? Theme.accent.with-alpha(0.25) : touch.has-hover ? Theme.elevated : transparent;
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
     animate background { duration: Theme.motion; }
-    label := Text { text: root.text; color: Theme.text-primary; }
+    label := Text { text: root.text; color: on ? Theme.accent : Theme.text-primary; }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
@@ -285,7 +287,8 @@ export component MainWindow inherits Window {
             // 顶栏两行：第一行日常，第二行工具
             Rectangle {
                 height: 84px;
-                background: Theme.surface;
+                background: Theme.glass-toolbar;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
                 VerticalLayout {
                     padding: 4px;
                     spacing: 4px;
@@ -373,7 +376,8 @@ export component MainWindow inherits Window {
             }
             if root.tabs.length > 0 : Rectangle {
                 height: 36px;
-                background: Theme.surface;
+                background: Theme.glass-toolbar;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
                 HorizontalLayout {
                     padding: 4px;
                     spacing: 4px;
@@ -391,9 +395,9 @@ export component MainWindow inherits Window {
                 Rectangle {
                     width: root.focus-mode || !root.show-left ? 0px : 240px;
                     visible: !root.focus-mode && root.show-left;
-                    background: Theme.surface;
+                    background: Theme.glass-sidebar;
                     VerticalLayout {
-                        padding: 6px;
+                        padding: 8px;
                         spacing: 6px;
                         search-input := LineEdit {
                             placeholder-text: "搜索标题或正文，回车确认";
@@ -923,8 +927,8 @@ export component MainWindow inherits Window {
                 // 右侧栏：双链与反向链接（手册 38.10）
                 Rectangle {
                     width: root.focus-mode || !root.show-right ? 0px : 240px;
-                    visible: !root.focus-mode;
-                    background: Theme.surface;
+                    visible: !root.focus-mode && root.show-right;
+                    background: Theme.glass-sidebar;
                     VerticalLayout {
                         padding: 6px;
                         spacing: 6px;
