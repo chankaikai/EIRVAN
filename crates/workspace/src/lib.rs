@@ -2237,11 +2237,12 @@ impl Workspace {
         eirvan_storage::atomic_write(&dir.join("README.md"), readme.as_bytes())?;
         let wat = r#"(module
   (import "env" "host_log" (func $log (param i32 i32)))
+  (import "env" "doc_len" (func $doc_len (result i32)))
   (memory (export "memory") 1)
   (data (i32.const 0) "Hello from Demo Plugin")
   (func (export "demo.hello") (result i32)
     (call $log (i32.const 0) (i32.const 22))
-    (i32.const 0)))
+    (call $doc_len)))
 "#;
         eirvan_storage::atomic_write(&dir.join("plugin.wat"), wat.as_bytes())?;
         Ok(dir)

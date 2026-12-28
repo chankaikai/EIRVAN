@@ -3155,20 +3155,34 @@ fn main() -> Result<(), slint::PlatformError> {
             app.palette_plugin.get(ci - cmds.len()).cloned()
         {
             match app.ws.plugin_wasm_path(&plugin_id) {
-                Some(path) => match eirvan_plugin_runtime::run_plugin_command(&path, &cmd) {
-                    Ok(r) => {
-                        let log = if r.logs.is_empty() {
-                            String::new()
+                Some(path) => {
+                    let can_read = app.ws.list_plugins().iter().any(|p| {
+                        p.id == plugin_id && p.permissions.iter().any(|x| x == "documents.read")
+                    });
+                    let doc_text = ui.get_document().to_string();
+                    match eirvan_plugin_runtime::run_plugin_command(
+                        &path,
+                        &cmd,
+                        if can_read && app.current_id.is_some() {
+                            Some(&doc_text)
                         } else {
-                            format!("：{}", r.logs.join(" / "))
-                        };
-                        ui.set_status(
-                            format!("插件命令 {cmd}（{name}）执行完成，返回 {}{log}", r.code)
-                                .into(),
-                        );
+                            None
+                        },
+                    ) {
+                        Ok(r) => {
+                            let log = if r.logs.is_empty() {
+                                String::new()
+                            } else {
+                                format!("：{}", r.logs.join(" / "))
+                            };
+                            ui.set_status(
+                                format!("插件命令 {cmd}（{name}）执行完成，返回 {}{log}", r.code)
+                                    .into(),
+                            );
+                        }
+                        Err(e) => ui.set_status(format!("插件命令 {cmd} 失败：{e}").into()),
                     }
-                    Err(e) => ui.set_status(format!("插件命令 {cmd} 失败：{e}").into()),
-                },
+                }
                 None => ui.set_status(
                     format!("插件 {name} 没有 plugin.wasm/plugin.wat，无法执行 {cmd}").into(),
                 ),

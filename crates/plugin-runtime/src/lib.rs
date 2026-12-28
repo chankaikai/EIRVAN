@@ -11,11 +11,16 @@ pub struct RunResult {
 struct Host {
     logs: Vec<String>,
     limiter: StoreLimits,
+    document: Option<String>,
 }
 
 /// 在沙箱里执行插件的一个导出函数（无参，返回 i32 状态码）。
 /// 宿主只提供 env.host_log(ptr, len) 把插件内存里的 UTF-8 文本记入日志。
-pub fn run_plugin_command(wasm_path: &Path, export: &str) -> Result<RunResult, String> {
+pub fn run_plugin_command(
+    wasm_path: &Path,
+    export: &str,
+    document: Option<&str>,
+) -> Result<RunResult, String> {
     let bytes = std::fs::read(wasm_path).map_err(|e| format!("读取插件失败：{e}"))?;
     let mut config = Config::new();
     config.consume_fuel(true);
@@ -30,6 +35,7 @@ pub fn run_plugin_command(wasm_path: &Path, export: &str) -> Result<RunResult, S
         Host {
             logs: Vec::new(),
             limiter: limits,
+            document: document.map(str::to_owned),
         },
     );
     store.limiter(|h| &mut h.limiter);
@@ -50,6 +56,39 @@ pub fn run_plugin_command(wasm_path: &Path, export: &str) -> Result<RunResult, S
                         }
                     }
                 }
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    // env.doc_len() -> i32：当前文档字节数（无权限/无文档时 -1）
+    linker
+        .func_wrap("env", "doc_len", |caller: Caller<'_, Host>| -> i32 {
+            caller
+                .data()
+                .document
+                .as_ref()
+                .map(|d| d.len() as i32)
+                .unwrap_or(-1)
+        })
+        .map_err(|e| e.to_string())?;
+    // env.doc_read(ptr) -> i32：把当前文档 UTF-8 写入插件内存，返回字节数（-1 无权限）
+    linker
+        .func_wrap(
+            "env",
+            "doc_read",
+            |mut caller: Caller<'_, Host>, ptr: i32| -> i32 {
+                let Some(doc) = caller.data().document.clone() else {
+                    return -1;
+                };
+                let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                    return -1;
+                };
+                if mem
+                    .write(&mut caller, ptr.max(0) as usize, doc.as_bytes())
+                    .is_err()
+                {
+                    return -1;
+                }
+                doc.len() as i32
             },
         )
         .map_err(|e| e.to_string())?;
@@ -85,7 +124,7 @@ mod tests {
                  (func (export "demo.hello") (result i32) (call $log (i32.const 0) (i32.const 5)) (i32.const 7)))"#,
         )
         .unwrap();
-        let r = run_plugin_command(&ok, "demo.hello").unwrap();
+        let r = run_plugin_command(&ok, "demo.hello", None).unwrap();
         assert_eq!(r.code, 7);
         assert_eq!(r.logs, vec!["hello".to_string()]);
         let lp = dir.join("loop.wat");
@@ -94,6 +133,21 @@ mod tests {
             r#"(module (func (export "x") (result i32) (loop (br 0)) (i32.const 0)))"#,
         )
         .unwrap();
-        assert!(run_plugin_command(&lp, "x").is_err());
+        assert!(run_plugin_command(&lp, "x", None).is_err());
+        let doc = dir.join("doc.wat");
+        std::fs::write(
+            &doc,
+            r#"(module (import "env" "doc_len" (func $len (result i32)))
+                 (memory (export "memory") 1)
+                 (func (export "count") (result i32) (call $len)))"#,
+        )
+        .unwrap();
+        assert_eq!(
+            run_plugin_command(&doc, "count", Some("你好"))
+                .unwrap()
+                .code,
+            6
+        );
+        assert_eq!(run_plugin_command(&doc, "count", None).unwrap().code, -1);
     }
 }
