@@ -2297,6 +2297,19 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_copy_asset_path, |ui, app, i| {
+        let Some(rel) = app.asset_paths.get(i as usize).cloned() else {
+            return;
+        };
+        let path = app.ws.root().join(rel).display().to_string();
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = app.clipboard.as_mut() {
+            let _ = c.set_text(path.clone());
+            ui.set_status(format!("已复制路径：{path}").into());
+        }
+    });
     on!(on_preview_asset, |ui, app, i| {
         let Some(rel) = app.asset_paths.get(i as usize).cloned() else {
             return;

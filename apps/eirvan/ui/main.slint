@@ -98,6 +98,7 @@ export component MainWindow inherits Window {
     callback tag-action(int, int);
     callback trash-action(int, int);
     callback version-action(int, int);
+    callback copy-asset-path(int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -445,7 +446,13 @@ export component MainWindow inherits Window {
                         }
                         ListView {
                             height: 110px;
-                            for asset[i] in root.assets: Rectangle {
+                            for asset[i] in root.assets: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "插入引用"; activated => { root.insert-asset(i); } }
+                                    MenuItem { title: "预览"; activated => { root.preview-asset(i); } }
+                                    MenuItem { title: "复制资源路径"; activated => { root.copy-asset-path(i); } }
+                                }
+                                Rectangle {
                                 height: 30px;
                                 HorizontalLayout {
                                     VerticalLayout {
@@ -459,6 +466,7 @@ export component MainWindow inherits Window {
                                 TouchArea {
                                     width: parent.width - 52px;
                                     clicked => { root.insert-asset(i); }
+                                }
                                 }
                             }
                         }
