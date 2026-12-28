@@ -1602,6 +1602,16 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_show_help, |ui, app| {
+        let help = "# EIRVAN 快捷键与常用操作\n\n- Ctrl+N 新建文档\n- Ctrl+S 保存（平时 3 秒自动保存）\n- Ctrl+D 复制当前文档\n- Ctrl+G 关系图谱\n- Ctrl+T 今日笔记\n- Ctrl+E 导出当前文档 HTML\n- Ctrl+L 切换深色/亮色主题\n- Ctrl+F 文档内查找\n\n## 常用操作\n\n- 双链：正文写 [[文档名]]，右侧栏看链接与反向链接\n- 标签：正文写 #标签，左侧栏点标签筛选\n- 待办：正文写 - [] 事项，顶栏「待办汇总」统一勾选\n- 历史版本：右侧栏点版本恢复；里程碑给版本打星\n- 备份：左侧栏粘贴目标目录回车\n- 大文档：超过 8000 行自动行虚拟化，点一行在底部改\n\n详细说明见仓库 docs/USAGE.md。点「返回编辑」退出帮助。";
+        match slint::StyledText::from_markdown(help) {
+            Ok(st) => ui.set_preview_text(st),
+            Err(_) => ui.set_preview_text(slint::StyledText::from_plain_text(help)),
+        }
+        app.preview_mode = true;
+        ui.set_preview_mode(true);
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
