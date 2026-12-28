@@ -1066,6 +1066,29 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_duplicate_doc, |ui, app| {
+        let Some(id) = app.current_id else {
+            ui.set_status("先打开一篇文档再复制".into());
+            return;
+        };
+        if app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.duplicate_document(id) {
+            Ok(new_id) => {
+                app.filter = Filter::All;
+                ui.set_filter_label(SharedString::default());
+                refresh_docs(&ui, &mut app);
+                refresh_tags(&ui, &mut app);
+                if let Some(pos) = app.doc_ids.iter().position(|d| *d == new_id) {
+                    open_doc(&ui, &mut app, pos);
+                }
+                ui.set_status("已复制并打开副本".into());
+            }
+            Err(e) => ui.set_status(format!("复制失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {

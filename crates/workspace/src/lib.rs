@@ -1267,6 +1267,14 @@ impl Workspace {
     /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
     /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
     /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    /// 复制文档：新对象 ID、标题加「副本」后缀（重名自动加序号），
+    /// 内容相同，历史从新文档自己的初始版本开始。
+    pub fn duplicate_document(&mut self, id: ObjectId) -> Result<ObjectId> {
+        let title = self.record(id)?.display_name.clone();
+        let content = self.read_document(id)?;
+        self.create_document(&format!("{title} 副本"), &content)
+    }
+
     /// 导入 Markdown 文件夹：递归收集 .md/.markdown，标题取文件名，
     /// 同名同内容跳过（重复导入不产生副本），同名不同内容加序号。
     /// 跳过隐藏目录与 .eirvan。返回 (导入数, 跳过数)。
@@ -2713,6 +2721,21 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn duplicate_document_new_id() {
+        let (_d, mut ws) = fresh();
+        let a = ws.create_document("原文", "内容 [[原文]]").unwrap();
+        let b = ws.duplicate_document(a).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(ws.read_document(b).unwrap(), "内容 [[原文]]");
+        let names: Vec<_> = ws
+            .list_documents()
+            .iter()
+            .map(|d| d.display_name.clone())
+            .collect();
+        assert!(names.contains(&"原文 副本".to_owned()));
     }
 
     #[test]
