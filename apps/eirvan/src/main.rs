@@ -1932,7 +1932,7 @@ fn main() -> Result<(), slint::PlatformError> {
         app.preview_mode = true;
         ui.set_preview_mode(true);
     });
-    on!(on_verify_backup, |ui, app, path| {
+    on!(on_verify_backup, |ui, _app, path| {
         let path = path.trim().trim_matches('"').to_owned();
         match eirvan_workspace::verify_backup(std::path::Path::new(&path)) {
             Ok(r) if r.valid => {
