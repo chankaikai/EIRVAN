@@ -384,14 +384,12 @@ fn main() -> Result<(), slint::PlatformError> {
     app.borrow_mut().dark = std::fs::read_to_string(&theme_file)
         .map(|v| v.trim() != "light")
         .unwrap_or(true);
-    apply_theme(
-        &ui,
-        if app.borrow().dark {
-            &Tokens::dark()
-        } else {
-            &Tokens::light()
-        },
-    );
+    let tokens = if app.borrow().dark {
+        Tokens::dark()
+    } else {
+        Tokens::light()
+    };
+    apply_theme(&ui, &tokens);
     ui.set_theme_label(
         if app.borrow().dark {
             "亮色主题"
@@ -654,14 +652,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     on!(on_toggle_theme, |ui, app| {
         app.dark = !app.dark;
-        apply_theme(
-            &ui,
-            if app.dark {
-                &Tokens::dark()
-            } else {
-                &Tokens::light()
-            },
-        );
+        let tokens = if app.dark {
+            Tokens::dark()
+        } else {
+            Tokens::light()
+        };
+        apply_theme(&ui, &tokens);
         ui.set_theme_label(
             if app.dark {
                 "亮色主题"
