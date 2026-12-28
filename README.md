@@ -92,12 +92,16 @@ Ctrl+T 今日笔记、Ctrl+E 导出 HTML、Ctrl+L 切换主题。
 | `dup` / `merge <甲> <乙>` / `split <文档>` / `diff <文档>` | 复制 / 合并 / 拆分 / 版本差异 |
 | `tasks` / `graph` / `hot` / `orphan-docs` / `weekly` | 待办 / 图谱 / 最热榜 / 孤立 / 周记 |
 | `duplicates` / `broken-refs` / `empty-docs` / `tag-stats` | 重复 / 失效引用 / 空文档 / 标签统计 |
+| `plugins` / `plugin-toggle <ID>` / `plugin-sample` | 插件列表与验证 / 启用禁用 / 生成示例插件 |
+| `plugin-commands` / `plugin-permissions` / `plugin-uninstall <ID>` | 插件命令注册表 / 权限清单 / 卸载到回收站 |
+| `announcements` / `announcements-read` / `announcement-sample` | 公告列表 / 全部标记已读 / 生成示例公告 |
+| `check-update` / `about` | 本地更新清单检查 / 关于信息 |
 | `clean-orphans` / `empty-trash` / `restore-all` | 清理未引用 / 清空回收站 / 全部恢复 |
 
 ## 开发
 
 ```bash
-cargo test --workspace                       # 核心测试（158）
+cargo test --workspace                       # 核心测试（160）
 cargo run --release -p eirvan-workspace --example large_file_bench  # 10 万行基准
 cd apps/eirvan && cargo run --release        # Slint 正式应用
 ```
