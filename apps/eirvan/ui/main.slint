@@ -76,6 +76,9 @@ export component MainWindow inherits Window {
     callback switch-workspace(string);
     callback graph-zoom(int);
     callback graph-pan(float, float);
+    callback toggle-settings;
+    in property <bool> settings-mode;
+    in property <string> settings-info;
     in-out property <float> drag-last-x;
     in-out property <float> drag-last-y;
     callback pick-line(int);
@@ -234,6 +237,7 @@ export component MainWindow inherits Window {
                         Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
                         Btn { text: "A-"; clicked => { root.font-delta(-1); } }
                         Btn { text: "A+"; clicked => { root.font-delta(1); } }
+                        Btn { text: root.settings-mode ? "返回编辑" : "设置"; clicked => { root.toggle-settings(); } }
                         Btn { text: "帮助"; clicked => { root.show-help(); } }
                         Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
                     }
@@ -419,14 +423,14 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { width: 1px; background: Theme.border; }
                 // 编辑区：普通文档可编辑；大文件走行虚拟化
-                if !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && !root.large-mode: editor := TextEdit {
+                if !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && !root.large-mode: editor := TextEdit {
                     horizontal-stretch: 1;
                     text <=> root.document;
                     wrap: word-wrap;
                     font-size: root.editor-font-size;
                     edited(t) => { root.edited(t); }
                 }
-                if !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && root.large-mode: VerticalLayout {
+                if !root.settings-mode && !root.graph-mode && !root.tasks-mode && !root.unresolved-mode && !root.preview-mode && root.large-mode: VerticalLayout {
                     horizontal-stretch: 1;
                     ListView {
                         vertical-stretch: 1;
@@ -475,7 +479,7 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if root.tasks-mode && !root.graph-mode && !root.unresolved-mode: ListView {
+                if root.tasks-mode && !root.settings-mode && !root.graph-mode && !root.unresolved-mode: ListView {
                     horizontal-stretch: 1;
                     for row[i] in root.task-rows: Rectangle {
                         height: 30px;
@@ -493,7 +497,7 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if root.preview-mode && !root.graph-mode: ScrollView {
+                if root.preview-mode && !root.settings-mode && !root.graph-mode: ScrollView {
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 16px;
@@ -509,7 +513,7 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if root.unresolved-mode && !root.graph-mode && !root.preview-mode: ListView {
+                if root.unresolved-mode && !root.settings-mode && !root.graph-mode && !root.preview-mode: ListView {
                     horizontal-stretch: 1;
                     for row[i] in root.unresolved-rows: Rectangle {
                         height: 30px;
@@ -527,7 +531,52 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if root.graph-mode: Rectangle {
+                if root.settings-mode: Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.base;
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+                        alignment: start;
+                        Text { text: "设置"; font-size: 22px; color: Theme.text-primary; }
+                        Text { text: root.settings-info; color: Theme.text-secondary; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "主题"; color: Theme.text-primary; vertical-alignment: center; }
+                            Btn { text: root.theme-label; clicked => { root.toggle-theme(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "编辑器字号"; color: Theme.text-primary; vertical-alignment: center; }
+                            Btn { text: "A-"; clicked => { root.font-delta(-1); } }
+                            Btn { text: "A+"; clicked => { root.font-delta(1); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "文档排序"; color: Theme.text-primary; vertical-alignment: center; }
+                            Btn { text: root.sort-label; clicked => { root.toggle-sort(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "每日字数目标"; color: Theme.text-primary; vertical-alignment: center; }
+                            LineEdit {
+                                width: 220px;
+                                placeholder-text: "输入数字回车（0 取消）";
+                                accepted(t) => { root.set-goal(t); self.text = ""; }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "切换工作空间"; color: Theme.text-primary; vertical-alignment: center; }
+                            LineEdit {
+                                width: 320px;
+                                placeholder-text: "粘贴目录回车切换/新建";
+                                accepted(t) => { root.switch-workspace(t); self.text = ""; }
+                            }
+                        }
+                    }
+                }
+                if root.graph-mode && !root.settings-mode: Rectangle {
                     horizontal-stretch: 1;
                     background: Theme.base;
                     clip: true;

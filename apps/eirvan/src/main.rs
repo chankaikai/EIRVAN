@@ -109,6 +109,7 @@ struct App {
     unresolved_names: Vec<String>,
     daily_goal: i64,
     preview_mode: bool,
+    settings_mode: bool,
     font_size: f32,
     graph_mode: bool,
     sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
@@ -685,6 +686,7 @@ fn main() -> Result<(), slint::PlatformError> {
         unresolved_names: Vec::new(),
         daily_goal: 0,
         preview_mode: false,
+        settings_mode: false,
         font_size: 15.0,
         graph_mode: false,
         sort_mode: 0,
@@ -2085,6 +2087,27 @@ fn main() -> Result<(), slint::PlatformError> {
         app.graph_off.0 += dx;
         app.graph_off.1 += dy;
         apply_graph(&ui, &app);
+    });
+
+    on!(on_toggle_settings, |ui, app| {
+        app.settings_mode = !app.settings_mode;
+        if app.settings_mode {
+            let backup = match app.ws.days_since_backup() {
+                None => "从未备份".to_owned(),
+                Some(0) => "今天已备份".to_owned(),
+                Some(d) => format!("{d} 天前备份"),
+            };
+            ui.set_settings_info(
+                format!(
+                    "工作空间：{}\n每日目标：{} 字 · {}",
+                    app.ws.root().display(),
+                    app.daily_goal,
+                    backup
+                )
+                .into(),
+            );
+        }
+        ui.set_settings_mode(app.settings_mode);
     });
 
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
