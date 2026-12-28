@@ -336,6 +336,15 @@ export component MainWindow inherits Window {
                             height: 22px;
                             HorizontalLayout {
                                 padding-left: Theme.space;
+                                spacing: 10px;
+                                Text {
+                                    text: i + 1;
+                                    width: 52px;
+                                    horizontal-alignment: right;
+                                    font-size: root.editor-font-size - 2px;
+                                    color: Theme.text-secondary;
+                                    vertical-alignment: center;
+                                }
                                 Text {
                                     text: line;
                                     font-size: root.editor-font-size;
