@@ -8,11 +8,13 @@
 //!   可以扫描内容文件重建，原始文档不因此丢失（5.4.2）。
 //! - 所有写入走存储层的原子写入（8.12.3），同名文件不静默覆盖（5.4.3）。
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eirvan_domain::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -108,6 +110,10 @@ pub enum WorkspaceError {
     ObjectNotFound(ObjectId),
     #[error("标题无效：{0:?}")]
     InvalidTitle(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("文件操作失败：{0}")]
+    IoPlain(#[from] std::io::Error),
     #[error(transparent)]
     Storage(#[from] eirvan_storage::StorageError),
 }
@@ -648,8 +654,7 @@ fn classify_asset(ext: &str) -> (ObjectType, &'static str, &'static str) {
 }
 
 fn sha256_hex(data: &[u8]) -> String {
-    use sha2::Digest;
-    sha2::Sha256::digest(data)
+    Sha256::digest(data)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -1008,6 +1013,221 @@ fn rewrite_tag(content: &str, old: &str, new: &str) -> String {
         }
     }
     out
+}
+
+
+/// 完整备份报告（手册 34.5/34.11）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupReport {
+    pub path: PathBuf,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// 备份校验结果：只有全部通过才算 Valid（34.11.2）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyReport {
+    pub valid: bool,
+    pub files_checked: usize,
+    pub issues: Vec<String>,
+}
+
+fn hash_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn collect_backup_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap().to_path_buf();
+        // 缓存/索引/日志可重建，不进备份（34.3 数据分类）
+        if rel.starts_with(".eirvan/cache")
+            || rel.starts_with(".eirvan/indexes")
+            || rel.starts_with(".eirvan/logs")
+        {
+            continue;
+        }
+        if path.is_dir() {
+            collect_backup_files(root, &path, out)?;
+        } else {
+            out.push(rel);
+        }
+    }
+    Ok(())
+}
+
+impl Workspace {
+    /// 完整备份（34.5）：文档、资源、历史、回收站、注册表与元数据全量复制，
+    /// 生成带 SHA-256 清单的备份集，复制后立即校验，校验不过不算成功。
+    /// 先写临时目录再改名，中途断电不会留下半成品冒充备份。
+    pub fn backup_to(&self, dest: &Path) -> Result<BackupReport> {
+        if dest.exists()
+            && fs::read_dir(dest).map(|mut d| d.next().is_some()).unwrap_or(false)
+        {
+            return Err(WorkspaceError::Invalid(format!(
+                "备份目标已存在且非空：{}",
+                dest.display()
+            )));
+        }
+        let mut files = Vec::new();
+        collect_backup_files(&self.root, &self.root, &mut files)?;
+        files.sort();
+
+        let tmp = dest.with_extension("tmp-backup");
+        if tmp.exists() {
+            fs::remove_dir_all(&tmp)?;
+        }
+        let mut entries = Vec::new();
+        let mut total_bytes = 0u64;
+        for rel in &files {
+            let src = self.root.join(rel);
+            let dst = tmp.join(rel);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(&src, &dst)?;
+            let size = fs::metadata(&dst)?.len();
+            total_bytes += size;
+            entries.push(serde_json::json!({
+                "path": rel.to_string_lossy().replace('\\', "/"),
+                "size": size,
+                "sha256": hash_file(&dst)?,
+            }));
+        }
+        let files_json = serde_json::to_string(&entries).unwrap();
+        let manifest = serde_json::json!({
+            "schema_version": 1,
+            "backup_id": ObjectId::new().to_string(),
+            "workspace_id": self.meta.workspace_id.to_string(),
+            "workspace_name": self.meta.name,
+            "created_at_ms": now_secs() * 1000,
+            "backup_type": "full",
+            "files": entries,
+            "integrity": {
+                "algorithm": "sha256",
+                "manifest_hash": format!("{:x}", Sha256::digest(files_json.as_bytes())),
+            },
+        });
+        fs::create_dir_all(&tmp)?;
+        eirvan_storage::atomic_write(
+            &tmp.join("backup-manifest.json"),
+            serde_json::to_string_pretty(&manifest).unwrap().as_bytes(),
+        )?;
+        // 校验通过才落位（34.11：只有通过完整性检查才能标记 Valid）
+        let report = verify_backup(&tmp)?;
+        if !report.valid {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(WorkspaceError::Invalid(format!(
+                "备份校验失败，已丢弃：{}",
+                report.issues.join("；")
+            )));
+        }
+        if dest.exists() {
+            fs::remove_dir_all(dest)?;
+        }
+        fs::rename(&tmp, dest)?;
+        Ok(BackupReport {
+            path: dest.to_path_buf(),
+            files: files.len(),
+            bytes: total_bytes,
+        })
+    }
+}
+
+/// 校验备份集（34.11.1）：清单哈希、每个文件存在/大小/SHA-256。
+pub fn verify_backup(dir: &Path) -> Result<VerifyReport> {
+    let manifest_path = dir.join("backup-manifest.json");
+    let raw = fs::read_to_string(&manifest_path).map_err(|_| {
+        WorkspaceError::Invalid(format!("不是 EIRVAN 备份目录（缺清单）：{}", dir.display()))
+    })?;
+    let manifest: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| WorkspaceError::Invalid(format!("备份清单损坏：{e}")))?;
+    let mut issues = Vec::new();
+    let files = manifest["files"].as_array().cloned().unwrap_or_default();
+    let files_json = serde_json::to_string(&files).unwrap();
+    let expect = format!("{:x}", Sha256::digest(files_json.as_bytes()));
+    if manifest["integrity"]["manifest_hash"].as_str() != Some(expect.as_str()) {
+        issues.push("清单哈希不匹配（清单被改动）".to_owned());
+    }
+    for entry in &files {
+        let rel = entry["path"].as_str().unwrap_or_default();
+        // 防路径穿越：清单里的路径不许跳出备份目录
+        if rel.contains("..") || rel.starts_with('/') {
+            issues.push(format!("非法路径：{rel}"));
+            continue;
+        }
+        let path = dir.join(rel);
+        match fs::metadata(&path) {
+            Err(_) => issues.push(format!("文件缺失：{rel}")),
+            Ok(meta) => {
+                if meta.len() != entry["size"].as_u64().unwrap_or(0) {
+                    issues.push(format!("大小不匹配：{rel}"));
+                } else if hash_file(&path).ok().as_deref()
+                    != entry["sha256"].as_str()
+                {
+                    issues.push(format!("哈希不匹配（内容损坏）：{rel}"));
+                }
+            }
+        }
+    }
+    Ok(VerifyReport {
+        valid: issues.is_empty(),
+        files_checked: files.len(),
+        issues,
+    })
+}
+
+/// 从备份恢复整个工作空间（34.12 迁移恢复）：先校验，损坏的备份拒绝恢复；
+/// 目标必须不存在或为空，绝不覆盖已有数据。
+pub fn restore_backup(backup_dir: &Path, target: &Path) -> Result<BackupReport> {
+    let report = verify_backup(backup_dir)?;
+    if !report.valid {
+        return Err(WorkspaceError::Invalid(format!(
+            "备份损坏，拒绝恢复：{}",
+            report.issues.join("；")
+        )));
+    }
+    if target.exists()
+        && fs::read_dir(target).map(|mut d| d.next().is_some()).unwrap_or(false)
+    {
+        return Err(WorkspaceError::Invalid(format!(
+            "恢复目标已存在且非空，拒绝覆盖：{}",
+            target.display()
+        )));
+    }
+    let manifest: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(backup_dir.join("backup-manifest.json"))?)
+            .map_err(|e| WorkspaceError::Invalid(e.to_string()))?;
+    let mut bytes = 0u64;
+    let mut count = 0usize;
+    for entry in manifest["files"].as_array().cloned().unwrap_or_default() {
+        let rel = entry["path"].as_str().unwrap_or_default();
+        let dst = target.join(rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        bytes += fs::copy(backup_dir.join(rel), &dst)?;
+        count += 1;
+    }
+    // 恢复后能正常打开才算完成
+    Workspace::open(target)?;
+    Ok(BackupReport {
+        path: target.to_path_buf(),
+        files: count,
+        bytes,
+    })
 }
 
 /// 双链（手册 38.7）：`[[目标]]`、`[[目标|别名]]`、`[[目标#标题]]`、
@@ -1372,6 +1592,35 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn backup_verify_restore_roundtrip_and_tamper_rejected() {
+        let (_d, mut ws) = fresh();
+        let id = ws.create_document("重要笔记", "正文 #工作 [[Welcome]]").unwrap();
+        ws.save_document(id, "正文第二版 #工作").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup1");
+        let report = ws.backup_to(&backup).unwrap();
+        assert!(report.files >= 3 && report.bytes > 0);
+        let verify = verify_backup(&backup).unwrap();
+        assert!(verify.valid, "{:?}", verify.issues);
+
+        let restored = dir.path().join("restored");
+        restore_backup(&backup, &restored).unwrap();
+        let ws2 = Workspace::open(&restored).unwrap();
+        assert_eq!(ws2.read_document(id).unwrap(), "正文第二版 #工作");
+        assert_eq!(ws2.history(id).unwrap().len(), 2, "历史版本也应恢复");
+
+        // 篡改备份文件 -> 校验失败、恢复拒绝
+        fs::write(backup.join("Documents/重要笔记.md"), "被篡改").unwrap();
+        let verify = verify_backup(&backup).unwrap();
+        assert!(!verify.valid);
+        assert!(restore_backup(&backup, &dir.path().join("restored2")).is_err());
+        // 拒绝覆盖非空目标
+        let backup2 = dir.path().join("backup2");
+        ws.backup_to(&backup2).unwrap();
+        assert!(restore_backup(&backup2, &restored).is_err());
     }
 
     #[test]

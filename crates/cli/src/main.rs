@@ -59,7 +59,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             );
             Ok(())
         }
-        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone" | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" => {
+        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone" | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -225,13 +225,52 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     }
                 }
                 "rename-tag" => {
-                    let old = params.first().ok_or("用法：eirvan rename-tag <旧标签> <新标签>")?;
-                    let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>")?;
+                    let old = params.first().ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>")?;
+                    let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>")?;
                     let changed = ws.rename_tag(old, new).map_err(|e| e.to_string())?;
                     println!("已把 #{old} 改为 #{new}，改动 {changed} 篇（旧版在时光机里）");
                 }
+                "backup" => {
+                    let dest = params.first().ok_or("用法：eirvan backup <备份目录>")?;
+                    let report = ws
+                        .backup_to(std::path::Path::new(dest))
+                        .map_err(|e| e.to_string())?;
+                    println!(
+                        "备份完成并校验通过：{}（{} 个文件，{} 字节）",
+                        report.path.display(),
+                        report.files,
+                        report.bytes
+                    );
+                }
                 _ => unreachable!(),
             }
+            Ok(())
+        }
+        "verify-backup" => {
+            let dir = params.first().ok_or("用法：eirvan verify-backup <备份目录>")?;
+            let report = eirvan_workspace::verify_backup(std::path::Path::new(dir))
+                .map_err(|e| e.to_string())?;
+            if report.valid {
+                println!("备份完整有效：校验了 {} 个文件", report.files_checked);
+                Ok(())
+            } else {
+                Err(format!("备份损坏：{}", report.issues.join("；")))
+            }
+        }
+        "restore-backup" => {
+            let dir = params.first().ok_or("用法：eirvan restore-backup <备份目录> <目标目录>")?;
+            let target = params.get(1).ok_or("用法：eirvan restore-backup <备份目录> <目标目录>")?;
+            let report = eirvan_workspace::restore_backup(
+                std::path::Path::new(dir),
+                std::path::Path::new(target),
+            )
+            .map_err(|e| e.to_string())?;
+            println!(
+                "恢复完成：{}（{} 个文件，{} 字节）",
+                report.path.display(),
+                report.files,
+                report.bytes
+            );
             Ok(())
         }
         "-h" | "--help" | "help" => {
@@ -255,5 +294,5 @@ fn find(ws: &Workspace, key: &str) -> Result<ObjectId, String> {
 }
 
 fn usage() -> &'static str {
-    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans\n  eirvan -w <目录> tags\n  eirvan -w <目录> tag <标签>\n  eirvan -w <目录> rename-tag <旧标签> <新标签>"
+    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans\n  eirvan -w <目录> tags\n  eirvan -w <目录> tag <标签>\n  eirvan -w <目录> rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>"
 }
