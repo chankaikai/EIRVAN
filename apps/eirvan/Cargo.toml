@@ -1,0 +1,26 @@
+[package]
+name = "eirvan-app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "eirvan-app"
+path = "src/main.rs"
+
+[dependencies]
+eirvan-domain = { path = "../../crates/domain" }
+eirvan-ui-adapter = { path = "../../crates/ui-adapter" }
+eirvan-workspace = { path = "../../crates/workspace" }
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

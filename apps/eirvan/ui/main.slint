@@ -1,0 +1,144 @@
+import { TextEdit, ListView, Palette } from "std-widgets.slint";
+
+export global Theme {
+    in property <color> base;
+    in property <color> surface;
+    in property <color> elevated;
+    in property <color> text-primary;
+    in property <color> text-secondary;
+    in property <color> border;
+    in property <color> accent;
+    in property <length> radius;
+    in property <length> space;
+    in property <duration> motion;
+}
+
+export struct DocItem { title: string }
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 32px;
+    min-width: label.preferred-width + 2 * Theme.space;
+    border-radius: Theme.radius;
+    background: on || touch.has-hover ? Theme.elevated : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    animate background { duration: Theme.motion; }
+    label := Text { text: root.text; color: Theme.text-primary; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component MainWindow inherits Window {
+    title: "EIRVAN";
+    preferred-width: 1150px;
+    preferred-height: 740px;
+    min-width: 700px;
+    min-height: 440px;
+    background: Theme.base;
+
+    in property <[DocItem]> docs;
+    in property <int> active: -1;
+    in property <string> status;
+    in property <string> current-title;
+    // 大文件模式：行虚拟化只读视图，只渲染可见行，10 万行也不卡
+    in property <bool> large-mode;
+    in property <[string]> lines;
+    in-out property <string> document;
+
+    callback open-doc(int);
+    callback new-doc;
+    callback save;
+    callback edited(string);
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+    forward-focus: keys;
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if e.modifiers.control && e.text == "s" { root.save(); return accept; }
+            if e.modifiers.control && e.text == "n" { root.new-doc(); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            // 顶栏
+            Rectangle {
+                height: 44px;
+                background: Theme.surface;
+                HorizontalLayout {
+                    padding: 6px;
+                    spacing: Theme.space;
+                    alignment: start;
+                    Btn { text: "新建文档  Ctrl+N"; clicked => { root.new-doc(); } }
+                    Btn { text: "保存  Ctrl+S"; clicked => { root.save(); } }
+                    Text {
+                        text: root.current-title;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                // 文档列表（虚拟化，长列表不卡）
+                Rectangle {
+                    width: 230px;
+                    background: Theme.surface;
+                    ListView {
+                        for doc[i] in root.docs: Rectangle {
+                            height: 34px;
+                            background: i == root.active ? Theme.elevated : transparent;
+                            HorizontalLayout {
+                                padding-left: Theme.space;
+                                Text {
+                                    text: doc.title;
+                                    color: i == root.active ? Theme.text-primary : Theme.text-secondary;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            TouchArea { clicked => { root.open-doc(i); } }
+                        }
+                    }
+                }
+                Rectangle { width: 1px; background: Theme.border; }
+                // 编辑区：普通文档可编辑；大文件走行虚拟化
+                if !root.large-mode: editor := TextEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.document;
+                    wrap: word-wrap;
+                    edited(t) => { root.edited(t); }
+                }
+                if root.large-mode: ListView {
+                    horizontal-stretch: 1;
+                    for line in root.lines: Rectangle {
+                        height: 22px;
+                        HorizontalLayout {
+                            padding-left: Theme.space;
+                            Text {
+                                text: line;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+            // 状态栏
+            Rectangle {
+                height: 28px;
+                background: Theme.surface;
+                Text {
+                    x: Theme.space;
+                    text: root.status;
+                    color: Theme.text-secondary;
+                    height: parent.height;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
