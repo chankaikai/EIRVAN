@@ -895,7 +895,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 // 大文件行虚拟化视图：每行 22px，直接滚到标题行
                 ui.set_lines_viewport_y(-((line - 1) as f32) * 22.0);
             } else {
-                ui.set_status(format!("标题在第 {line} 行（编辑器定位待自研编辑器）").into());
+                ui.set_editor_scroll_y(-((line - 1) as f32) * app.font_size * 1.25);
+                ui.set_status(format!("已定位到第 {line} 行").into());
             }
         }
     });
@@ -1364,9 +1365,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_lines_viewport_y(-(line as f32) * 22.0);
                 ui.set_status(format!("已定位到第 {} 行", line + 1).into());
             } else {
-                ui.set_status(
-                    format!("命中在第 {} 行（普通编辑器定位待自定义编辑器）", line + 1).into(),
-                );
+                ui.set_editor_scroll_y(-(line as f32) * app.font_size * 1.25);
+                ui.set_status(format!("已定位到第 {} 行", line + 1).into());
             }
         }
     });

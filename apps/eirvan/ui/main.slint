@@ -80,6 +80,7 @@ export component MainWindow inherits Window {
     in property <bool> settings-mode;
     in property <string> settings-info;
     in property <string> line-numbers;
+    in-out property <length> editor-scroll-y;
     in-out property <float> drag-last-x;
     in-out property <float> drag-last-y;
     callback pick-line(int);
@@ -443,6 +444,7 @@ export component MainWindow inherits Window {
                     editor := TextEdit {
                         horizontal-stretch: 1;
                         text <=> root.document;
+                        content-y <=> root.editor-scroll-y;
                         wrap: no-wrap;
                         font-size: root.editor-font-size;
                         edited(t) => { root.edited(t); }
