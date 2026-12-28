@@ -3089,14 +3089,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let text = ui.get_document().to_string();
         let blocks: Vec<_> = eirvan_workspace::code_block_bodies(&text)
             .into_iter()
-            .filter(|(lang, _, _)| lang == "python" || lang == "py")
+            .filter(|(lang, _, _)| matches!(lang.as_str(), "python" | "py" | "js" | "javascript"))
             .collect();
         let out = if blocks.is_empty() {
-            "# 运行代码块\n\n这篇文档没有 Python 代码块（```python）。".to_string()
+            "# 运行代码块\n\n这篇文档没有可运行代码块（```python / ```js）。".to_string()
         } else {
             let mut parts = vec!["# 运行代码块".to_string()];
-            for (i, (_, start, code)) in blocks.iter().enumerate() {
-                let result = eirvan_workspace::run_python_code(code)
+            for (i, (lang, start, code)) in blocks.iter().enumerate() {
+                let result = eirvan_workspace::run_code(lang, code)
                     .unwrap_or_else(|e| format!("[失败] {e}"));
                 parts.push(format!(
                     "## 第 {} 块（第 {start} 行）\n\n```\n{result}\n```",

@@ -328,12 +328,22 @@ pub fn code_block_bodies(content: &str) -> Vec<(String, usize, String)> {
 /// 运行一段 Python 代码（手册第 19 章代码运行）：独立子进程、临时目录为
 /// 工作目录、5 秒超时强杀、输出上限 64KB。只在用户主动点击运行时调用。
 pub fn run_python_code(code: &str) -> std::result::Result<String, String> {
+    run_code("python", code)
+}
+
+/// 运行代码块：python/py 用 python3/python，js/javascript 用 node。
+pub fn run_code(lang: &str, code: &str) -> std::result::Result<String, String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
+    let (exes, arg): (&[&str], &str) = match lang {
+        "python" | "py" => (&["python3", "python"], "-c"),
+        "js" | "javascript" => (&["node"], "-e"),
+        _ => return Err(format!("暂不支持运行 {lang} 代码块")),
+    };
     let mut last_err = String::new();
-    for exe in ["python3", "python"] {
+    for exe in exes {
         let child = Command::new(exe)
-            .arg("-c")
+            .arg(arg)
             .arg(code)
             .current_dir(std::env::temp_dir())
             .stdin(Stdio::null())
@@ -394,7 +404,8 @@ pub fn run_python_code(code: &str) -> std::result::Result<String, String> {
         };
     }
     Err(format!(
-        "找不到 Python 解释器（python3/python）：{last_err}"
+        "找不到 {lang} 解释器（{}）：{last_err}",
+        exes.join("/")
     ))
 }
 
