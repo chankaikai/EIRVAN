@@ -81,6 +81,8 @@ export component MainWindow inherits Window {
     callback pick-template(int);
     callback replace-all(string, string);
     callback toggle-graph;
+    callback toggle-sort;
+    in property <string> sort-label;
     callback pick-node(int);
     in property <bool> graph-mode;
     in property <[GraphNode]> graph-nodes;
@@ -160,6 +162,16 @@ export component MainWindow inherits Window {
                                 text: "替换";
                                 clicked => { root.replace-all(root.replace-from, root.replace-to); }
                             }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: "文档";
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Btn { text: root.sort-label; clicked => { root.toggle-sort(); } }
                         }
                         if root.filter-label != "": HorizontalLayout {
                             spacing: 4px;

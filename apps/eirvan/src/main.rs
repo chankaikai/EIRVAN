@@ -94,6 +94,8 @@ struct App {
     pending_replace: Option<(String, String)>,
     graph_ids: Vec<ObjectId>,
     graph_mode: bool,
+    sort_recent: bool,
+    recent: Vec<ObjectId>,
     current_id: Option<ObjectId>,
     filter: Filter,
     active: Option<usize>,
@@ -238,7 +240,18 @@ fn refresh_docs(ui: &MainWindow, app: &mut App) {
             .unwrap_or_default()
     };
     app.doc_ids = match &app.filter {
-        Filter::All => all.iter().map(|d| d.object_id).collect(),
+        Filter::All => {
+            let mut ids: Vec<ObjectId> = all.iter().map(|d| d.object_id).collect();
+            if app.sort_recent {
+                ids.sort_by_key(|id| {
+                    app.recent
+                        .iter()
+                        .position(|r| r == id)
+                        .unwrap_or(usize::MAX)
+                });
+            }
+            ids
+        }
         Filter::Search(q) => app.ws.search(q).iter().map(|h| h.object_id).collect(),
         Filter::Tag(tag) => app.ws.documents_with_tag(tag, true),
     };
@@ -456,6 +469,18 @@ fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
                 ui.set_large_mode(false);
                 ui.set_status(format!("{lines} 行 · {chars} 字").into());
             }
+            app.recent.retain(|r| *r != id);
+            app.recent.insert(0, id);
+            app.recent.truncate(100);
+            let recent_file = app.ws.root().join(".eirvan/settings/recent.txt");
+            let _ = std::fs::write(
+                &recent_file,
+                app.recent
+                    .iter()
+                    .map(|r| r.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
             ui.set_active(index as i32);
             refresh_links(ui, app, id);
             refresh_outline(ui, app, id);
@@ -490,6 +515,8 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_replace: None,
         graph_ids: Vec::new(),
         graph_mode: false,
+        sort_recent: false,
+        recent: Vec::new(),
         current_id: None,
         filter: Filter::All,
         active: None,
@@ -509,6 +536,27 @@ fn main() -> Result<(), slint::PlatformError> {
         Tokens::light()
     };
     apply_theme(&ui, &tokens);
+    {
+        let mut app = app.borrow_mut();
+        let settings = app.ws.root().join(".eirvan/settings");
+        app.sort_recent = std::fs::read_to_string(settings.join("sort.txt"))
+            .map(|v| v.trim() == "recent")
+            .unwrap_or(false);
+        if let Ok(text) = std::fs::read_to_string(settings.join("recent.txt")) {
+            app.recent = text
+                .lines()
+                .filter_map(|l| l.trim().parse::<ObjectId>().ok())
+                .collect();
+        }
+        ui.set_sort_label(
+            if app.sort_recent {
+                "排序：最近打开"
+            } else {
+                "排序：名称"
+            }
+            .into(),
+        );
+    }
     ui.set_theme_label(
         if app.borrow().dark {
             "亮色主题"
@@ -911,6 +959,27 @@ fn main() -> Result<(), slint::PlatformError> {
         refresh_docs(&ui, &mut app);
         if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
             open_doc(&ui, &mut app, pos);
+        }
+    });
+
+    on!(on_toggle_sort, |ui, app| {
+        app.sort_recent = !app.sort_recent;
+        let sort_file = app.ws.root().join(".eirvan/settings/sort.txt");
+        let _ = std::fs::write(&sort_file, if app.sort_recent { "recent" } else { "name" });
+        ui.set_sort_label(
+            if app.sort_recent {
+                "排序：最近打开"
+            } else {
+                "排序：名称"
+            }
+            .into(),
+        );
+        refresh_docs(&ui, &mut app);
+        if let Some(id) = app.current_id {
+            if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
+                app.active = Some(pos);
+                ui.set_active(pos as i32);
+            }
         }
     });
 
