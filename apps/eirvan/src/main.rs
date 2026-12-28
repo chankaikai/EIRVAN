@@ -441,10 +441,45 @@ fn refresh_history_trash(ui: &MainWindow, app: &mut App) {
     ui.set_trashed(ModelRc::new(VecModel::from(items)));
 }
 
+fn save_current(ui: &MainWindow, app: &mut App, auto: bool) {
+    if app.large {
+        if !auto {
+            ui.set_status("大文件逐行编辑：点一行改完回车即保存".into());
+        }
+        return;
+    }
+    let Some(id) = app.current_id else { return };
+    let text = ui.get_document().to_string();
+    match app.ws.save_document(id, &text) {
+        Ok(()) => {
+            app.dirty = false;
+            refresh_tags(ui, app);
+            refresh_links(ui, app, id);
+            refresh_outline(ui, app, id);
+            refresh_history_trash(ui, app);
+            refresh_assets(ui, app);
+            let lines = text.matches('\n').count() + 1;
+            ui.set_status(
+                format!(
+                    "{}（旧版在时光机）· {lines} 行 · {} 字",
+                    if auto { "已自动保存" } else { "已保存" },
+                    text.chars().count()
+                )
+                .into(),
+            );
+        }
+        Err(e) => ui.set_status(format!("保存失败：{e}").into()),
+    }
+}
+
 fn open_doc(ui: &MainWindow, app: &mut App, index: usize) {
     let Some(&id) = app.doc_ids.get(index) else {
         return;
     };
+    // 切换文档前先自动保存未保存内容
+    if app.dirty && app.current_id != Some(id) {
+        save_current(ui, app, true);
+    }
     let title = app
         .ws
         .list_documents()
@@ -628,40 +663,13 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     on!(on_save, |ui, app| {
-        if app.large {
-            ui.set_status("大文件逐行编辑：点一行改完回车即保存".into());
-            return;
-        }
-        let Some(index) = app.active else { return };
-        let Some(&id) = app.doc_ids.get(index) else {
-            return;
-        };
-        let text = ui.get_document().to_string();
-        match app.ws.save_document(id, &text) {
-            Ok(()) => {
-                app.dirty = false;
-                refresh_tags(&ui, &mut app);
-                refresh_links(&ui, &mut app, id);
-                refresh_outline(&ui, &mut app, id);
-                refresh_history_trash(&ui, &mut app);
-                refresh_assets(&ui, &mut app);
-                let lines = text.matches('\n').count() + 1;
-                ui.set_status(
-                    format!(
-                        "已保存（旧版在时光机）· {lines} 行 · {} 字",
-                        text.chars().count()
-                    )
-                    .into(),
-                );
-            }
-            Err(e) => ui.set_status(format!("保存失败：{e}").into()),
-        }
+        save_current(&ui, &mut app, false);
     });
     on!(on_edited, |ui, app, text| {
         set_stats(&ui, &text);
         if !app.dirty {
             app.dirty = true;
-            ui.set_status("未保存（Ctrl+S 保存）".into());
+            ui.set_status("编辑中…（3 秒后自动保存）".into());
         }
     });
 
@@ -1057,6 +1065,24 @@ fn main() -> Result<(), slint::PlatformError> {
             Err(e) => ui.set_status(format!("导入失败：{e}").into()),
         }
     });
+
+    // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
+    let autosave = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let app = app.clone();
+        autosave.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(3),
+            move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let mut app = app.borrow_mut();
+                if app.dirty && !app.large && app.current_id.is_some() {
+                    save_current(&ui, &mut app, true);
+                }
+            },
+        );
+    }
 
     ui.run()
 }
