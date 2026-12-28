@@ -387,6 +387,7 @@ export component MainWindow inherits Window {
                         if root.toolbar-cat == 4 : Btn { text: "底部面板"; on: root.show-bottom; clicked => { root.toggle-bottom(); } }
                         if root.toolbar-cat == 4 : Btn { text: "密度：" + root.density-label; clicked => { root.cycle-density(); } }
                         if root.toolbar-cat == 4 : Btn { text: "删除到回收站"; clicked => { root.trash-current(); } }
+                        Btn { text: "更多 ▾"; clicked => { root.toggle-palette(); } }
                     }
                 }
             }
