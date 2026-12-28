@@ -59,7 +59,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             );
             Ok(())
         }
-        "new" | "list" | "show" | "search" | "trash" | "restore" => {
+        "new" | "list" | "show" | "search" | "trash" | "restore" | "links" | "backlinks" | "unresolved" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -108,6 +108,38 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     ws.restore_document(id).map_err(|e| e.to_string())?;
                     println!("已恢复 {id}");
                 }
+                "links" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan links <标题或ID>")?)?;
+                    for r in ws.outgoing_links(id).map_err(|e| e.to_string())? {
+                        match r.target_id {
+                            Some(t) => println!("{} -> {}", r.link.raw, t),
+                            None if r.candidates.len() > 1 => {
+                                println!("{} -> 同名 {} 篇，待消歧", r.link.raw, r.candidates.len())
+                            }
+                            None => println!("{} -> 未解析（目标不存在）", r.link.raw),
+                        }
+                    }
+                }
+                "backlinks" => {
+                    let id = find(&ws, params.first().ok_or("用法：eirvan backlinks <标题或ID>")?)?;
+                    let back = ws.backlinks(id).map_err(|e| e.to_string())?;
+                    if back.is_empty() {
+                        println!("还没有文档链接到它");
+                    }
+                    for b in back {
+                        println!("{}  《{}》 {}", b.source_id, b.source_name, b.link.raw);
+                    }
+                }
+                "unresolved" => {
+                    let list = ws.unresolved_links();
+                    if list.is_empty() {
+                        println!("没有未解析的双链");
+                    }
+                    for (_id, name, r) in list {
+                        println!("《{name}》 {}（{}）", r.link.raw,
+                            if r.candidates.len() > 1 { "同名歧义" } else { "目标不存在" });
+                    }
+                }
                 _ => unreachable!(),
             }
             Ok(())
@@ -133,5 +165,5 @@ fn find(ws: &Workspace, key: &str) -> Result<ObjectId, String> {
 }
 
 fn usage() -> &'static str {
-    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>"
+    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved"
 }

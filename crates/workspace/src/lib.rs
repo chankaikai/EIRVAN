@@ -475,6 +475,183 @@ fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// 双链（手册 38.7）：`[[目标]]`、`[[目标|别名]]`、`[[目标#标题]]`、
+/// `[[目标#标题|别名]]`、`[[目标^块ID]]`。`[[#标题]]` 表示本文内跳转。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WikiLink {
+    /// 目标文档名（已去掉 `.md` 后缀）；为空表示指向本文。
+    pub target: String,
+    pub alias: Option<String>,
+    pub heading: Option<String>,
+    pub block: Option<String>,
+    /// 原文中的完整写法，如 `[[项目计划|查看]]`。
+    pub raw: String,
+}
+
+/// 解析正文中的双链。代码块与行内代码里的 `[[...]]` 不算链接。
+/// 同一目标多次出现只保留第一次（关系层面去重）。
+pub fn parse_wiki_links(content: &str) -> Vec<WikiLink> {
+    let mut links: Vec<WikiLink> = Vec::new();
+    let mut in_fence = false;
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        // 去掉行内代码段，避免把示例写法当链接
+        let mut visible = String::with_capacity(line.len());
+        let mut in_code = false;
+        for c in line.chars() {
+            if c == '`' {
+                in_code = !in_code;
+                continue;
+            }
+            if !in_code {
+                visible.push(c);
+            }
+        }
+        let mut rest = visible.as_str();
+        while let Some(start) = rest.find("[[") {
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("]]") else { break };
+            let inner = &after[..end];
+            rest = &after[end + 2..];
+            if inner.contains('[') || inner.contains(']') || inner.trim().is_empty() {
+                continue;
+            }
+            let (left, alias) = match inner.split_once('|') {
+                Some((l, a)) => (l, Some(a.trim().to_owned())),
+                None => (inner, None),
+            };
+            let (target_part, heading, block) = if let Some((t, b)) = left.split_once('^') {
+                (t, None, Some(b.trim().to_owned()))
+            } else if let Some((t, h)) = left.split_once('#') {
+                (t, Some(h.trim().to_owned()), None)
+            } else {
+                (left, None, None)
+            };
+            let target = target_part
+                .trim()
+                .strip_suffix(".md")
+                .unwrap_or(target_part.trim())
+                .to_owned();
+            let link = WikiLink {
+                target,
+                alias: alias.filter(|a| !a.is_empty()),
+                heading: heading.filter(|h| !h.is_empty()),
+                block: block.filter(|b| !b.is_empty()),
+                raw: format!("[[{inner}]]"),
+            };
+            if !links
+                .iter()
+                .any(|l| l.target == link.target && l.heading == link.heading && l.block == link.block)
+            {
+                links.push(link);
+            }
+        }
+    }
+    links
+}
+
+/// 一条双链的解析结果（手册 38.8）：同名多篇时不静默选错，
+/// `target_id` 为空、`candidates` 列出全部候选，交给用户消歧。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedLink {
+    pub link: WikiLink,
+    pub target_id: Option<ObjectId>,
+    pub candidates: Vec<ObjectId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Backlink {
+    pub source_id: ObjectId,
+    pub source_name: String,
+    pub link: WikiLink,
+}
+
+impl Workspace {
+    fn resolve(&self, from: ObjectId, link: WikiLink) -> ResolvedLink {
+        if link.target.is_empty() {
+            return ResolvedLink {
+                link,
+                target_id: Some(from),
+                candidates: vec![from],
+            };
+        }
+        let candidates: Vec<ObjectId> = self
+            .list_documents()
+            .iter()
+            .filter(|d| {
+                d.display_name == link.target
+                    || d.relative_path == link.target
+                    || d.relative_path == format!("{DOCUMENTS_REL}/{}.md", link.target)
+            })
+            .map(|d| d.object_id)
+            .collect();
+        let target_id = if candidates.len() == 1 {
+            Some(candidates[0])
+        } else {
+            None
+        };
+        ResolvedLink {
+            link,
+            target_id,
+            candidates,
+        }
+    }
+
+    /// 某篇文档发出的全部双链及解析结果。
+    pub fn outgoing_links(&self, id: ObjectId) -> Result<Vec<ResolvedLink>> {
+        let content = self.read_document(id)?;
+        Ok(parse_wiki_links(&content)
+            .into_iter()
+            .map(|link| self.resolve(id, link))
+            .collect())
+    }
+
+    /// 哪些文档链接到了这篇（手册 38.10 反向链接）。
+    pub fn backlinks(&self, id: ObjectId) -> Result<Vec<Backlink>> {
+        let _ = self.record(id)?;
+        let mut out = Vec::new();
+        for doc in self.list_documents() {
+            let Ok(content) = self.read_document(doc.object_id) else {
+                continue;
+            };
+            for link in parse_wiki_links(&content) {
+                let resolved = self.resolve(doc.object_id, link.clone());
+                if resolved.target_id == Some(id) {
+                    out.push(Backlink {
+                        source_id: doc.object_id,
+                        source_name: doc.display_name.clone(),
+                        link,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 全空间未解析（含同名歧义）的双链清单（手册 38.11）。
+    /// 只报告，不自动改用户的链接。
+    pub fn unresolved_links(&self) -> Vec<(ObjectId, String, ResolvedLink)> {
+        let mut out = Vec::new();
+        for doc in self.list_documents() {
+            if let Ok(links) = self.outgoing_links(doc.object_id) {
+                for resolved in links {
+                    if resolved.target_id.is_none() {
+                        out.push((doc.object_id, doc.display_name.clone(), resolved));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,5 +738,55 @@ mod tests {
             Workspace::open(d.path()),
             Err(WorkspaceError::NotAWorkspace(_))
         ));
+    }
+
+    #[test]
+    fn parse_wiki_link_variants() {
+        let links = parse_wiki_links(
+            "看 [[项目计划]] 和 [[项目计划|查看]]、[[项目计划#开发进度]]、\
+             [[项目计划^block-1]]、[[#本文小节]]、[[笔记.md]]\n\
+             `[[代码里的]]` 不算\n```\n[[代码块里的]]\n```\n重复 [[项目计划]] 只记一次",
+        );
+        assert_eq!(links.len(), 5);
+        assert_eq!(links[0].target, "项目计划");
+        assert_eq!(
+            parse_wiki_links("[[项目计划|查看]]")[0].alias.as_deref(),
+            Some("查看")
+        );
+        assert_eq!(links[1].heading.as_deref(), Some("开发进度"));
+        assert_eq!(links[2].block.as_deref(), Some("block-1"));
+        assert_eq!(links[3].target, "");
+        assert_eq!(links[3].heading.as_deref(), Some("本文小节"));
+        assert_eq!(links[4].target, "笔记");
+    }
+
+    #[test]
+    fn links_backlinks_and_unresolved() {
+        let (_d, mut ws) = fresh();
+        let plan = ws.create_document("项目计划", "# 项目计划").unwrap();
+        let note = ws
+            .create_document("随笔", "参考 [[项目计划]]，还有 [[不存在的文档]]")
+            .unwrap();
+        let out = ws.outgoing_links(note).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].target_id, Some(plan));
+        assert_eq!(out[1].target_id, None);
+        let back = ws.backlinks(plan).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].source_id, note);
+        let unresolved = ws.unresolved_links();
+        assert_eq!(unresolved.len(), 1);
+        assert_eq!(unresolved[0].2.link.target, "不存在的文档");
+    }
+
+    #[test]
+    fn same_name_links_are_ambiguous_not_guessed() {
+        let (_d, mut ws) = fresh();
+        ws.create_document("同名", "第一篇").unwrap();
+        ws.create_document("同名", "第二篇").unwrap();
+        let src = ws.create_document("引用者", "见 [[同名]]").unwrap();
+        let out = ws.outgoing_links(src).unwrap();
+        assert_eq!(out[0].target_id, None);
+        assert_eq!(out[0].candidates.len(), 2);
     }
 }
