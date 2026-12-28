@@ -82,6 +82,8 @@ export component MainWindow inherits Window {
     in property <string> line-numbers;
     in-out property <length> editor-scroll-y;
     callback toggle-wrap;
+    callback count-selection;
+    in-out property <int> copy-counter;
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -475,6 +477,8 @@ export component MainWindow inherits Window {
                                 wrap: root.wrap-mode ? word-wrap : no-wrap;
                                 font-size: root.editor-font-size;
                                 color: Theme.text-primary;
+                                property <int> copy-counter <=> root.copy-counter;
+                                changed copy-counter => { self.copy(); }
                                 edited => { root.edited(self.text); }
                                 cursor-position-changed(cpos) => {
                                     root.cursor-y = cpos.y;
@@ -882,6 +886,7 @@ export component MainWindow inherits Window {
                         color: Theme.text-secondary;
                         vertical-alignment: center;
                     }
+                    Btn { text: "选区字数"; clicked => { root.count-selection(); } }
                     Btn { text: "全空间统计"; clicked => { root.show-stats(); } }
                 }
             }

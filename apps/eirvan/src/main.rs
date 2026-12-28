@@ -2154,6 +2154,33 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     });
 
+    on!(on_count_selection, |ui, _app| {
+        // Slint 不开放选区位置：借剪贴板量字数，量完恢复原剪贴板
+        let mut clipboard = match arboard::Clipboard::new() {
+            Ok(c) => c,
+            Err(e) => {
+                ui.set_status(format!("剪贴板不可用：{e}").into());
+                return;
+            }
+        };
+        let old = clipboard.get_text().ok();
+        let marker = "\u{1}eirvan-selection-probe\u{1}";
+        let _ = clipboard.set_text(marker.to_owned());
+        ui.set_copy_counter(ui.get_copy_counter() + 1);
+        let selected = clipboard.get_text().unwrap_or_default();
+        if let Some(old) = old {
+            let _ = clipboard.set_text(old);
+        }
+        if selected == marker || selected.is_empty() {
+            ui.set_status("先在编辑器里选中一段文字，再点「选区字数」".into());
+            return;
+        }
+        let total = selected.chars().count();
+        let non_space = selected.chars().filter(|c| !c.is_whitespace()).count();
+        let lines = selected.lines().count();
+        ui.set_status(format!("选区：{non_space} 字（共 {total} 字符 · {lines} 行）").into());
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {

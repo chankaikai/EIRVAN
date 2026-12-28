@@ -15,6 +15,7 @@ eirvan-domain = { path = "../../crates/domain" }
 eirvan-ui-adapter = { path = "../../crates/ui-adapter" }
 eirvan-workspace = { path = "../../crates/workspace" }
 slint = "1.19"
+arboard = "3"
 
 [build-dependencies]
 slint-build = "1.19"
