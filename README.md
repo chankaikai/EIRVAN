@@ -30,6 +30,8 @@ cargo run -p eirvan-cli -- init D:\我的笔记
 cargo run -p eirvan-cli -- -w D:\我的笔记 list
 ```
 
+**详细使用说明见 [docs/USAGE.md](docs/USAGE.md)**，每个功能的操作步骤都在里面，随功能更新。
+
 ## 界面导览
 
 - **顶栏**：新建文档（Ctrl+N）、今日笔记、保存（Ctrl+S，另有 3 秒
