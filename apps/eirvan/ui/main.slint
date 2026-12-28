@@ -100,6 +100,7 @@ export component MainWindow inherits Window {
     callback version-action(int, int);
     callback copy-asset-path(int);
     callback copy-heading-link(int);
+    callback copy-template-name(int);
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -475,13 +476,19 @@ export component MainWindow inherits Window {
                         Text { text: "模板（点击新建）"; color: Theme.text-secondary; }
                         ListView {
                             height: 84px;
-                            for tpl[i] in root.templates: Rectangle {
+                            for tpl[i] in root.templates: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "用此模板新建"; activated => { root.pick-template(i); } }
+                                    MenuItem { title: "复制模板名"; activated => { root.copy-template-name(i); } }
+                                }
+                                Rectangle {
                                 height: 26px;
                                 HorizontalLayout {
                                     padding-left: Theme.space;
                                     Text { text: tpl.label; color: Theme.text-primary; vertical-alignment: center; }
                                 }
                                 TouchArea { clicked => { root.pick-template(i); } }
+                                }
                             }
                         }
                     }

@@ -2300,6 +2300,18 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_copy_template_name, |ui, app, i| {
+        let Some(name) = app.template_names.get(i as usize).cloned() else {
+            return;
+        };
+        if app.clipboard.is_none() {
+            app.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = app.clipboard.as_mut() {
+            let _ = c.set_text(name.clone());
+            ui.set_status(format!("已复制模板名：{name}").into());
+        }
+    });
     on!(on_copy_heading_link, |ui, app, i| {
         let (Some(text), Some(id)) = (app.heading_texts.get(i as usize).cloned(), app.current_id)
         else {
