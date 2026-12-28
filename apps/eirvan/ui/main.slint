@@ -456,6 +456,13 @@ export component MainWindow inherits Window {
                             height: root.editor-font-size * 1.25;
                             background: Theme.elevated;
                         }
+                        ContextMenuArea {
+                            Menu {
+                                MenuItem { title: "复制"; activated => { editor.copy(); } }
+                                MenuItem { title: "剪切"; activated => { editor.cut(); } }
+                                MenuItem { title: "粘贴"; activated => { editor.paste(); } }
+                                MenuItem { title: "全选"; activated => { editor.select-all(); } }
+                            }
                         editor-scroll := ScrollView {
                             width: parent.width;
                             height: parent.height;
@@ -471,7 +478,7 @@ export component MainWindow inherits Window {
                                 edited => { root.edited(self.text); }
                                 cursor-position-changed(cpos) => {
                                     root.cursor-y = cpos.y;
-                                    root.cursor-label = "第 " + (floor(cpos.y / (root.editor-font-size * 1.25)) + 1) + " 行 第 " + (floor(cpos.x / (root.editor-font-size * 0.6)) + 1) + " 列";
+                                    root.cursor-label = "第 " + (floor(cpos.y / (root.editor-font-size * 1.25)) + 1) + " 行 第 " + (floor(cpos.x / (root.editor-font-size * 0.6)) + 1) + " 列" + (self.has-selection ? " · 已选中文字" : "");
                                     if cpos.y + root.editor-scroll-y < 0px {
                                         root.editor-scroll-y = -cpos.y;
                                     } else if cpos.y + root.editor-scroll-y > editor-scroll.visible-height - root.editor-font-size * 1.5 {
@@ -479,6 +486,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }
