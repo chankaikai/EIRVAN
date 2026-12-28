@@ -228,6 +228,7 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "h" { root.toggle-favorite(); return accept; }
             if e.modifiers.control && e.text == "r" { root.random-doc(); return accept; }
             if e.modifiers.control && e.text == "w" { root.toggle-tasks(); return accept; }
+            if e.modifiers.control && e.text == "?" { root.show-help(); return accept; }
             reject
         }
 
