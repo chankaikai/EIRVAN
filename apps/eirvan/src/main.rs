@@ -705,6 +705,13 @@ fn main() -> Result<(), slint::PlatformError> {
         if !app.doc_ids.is_empty() {
             open_doc(&ui, &mut app, 0);
         }
+        match app.ws.days_since_backup() {
+            None => ui.set_status("还没有备份过：左侧栏粘贴目标目录回车即可全量备份".into()),
+            Some(d) if d >= 7 => {
+                ui.set_status(format!("已 {d} 天没备份，建议备份一次（左侧栏粘贴目录回车）").into())
+            }
+            _ => {}
+        }
     }
 
     macro_rules! on {

@@ -1030,6 +1030,14 @@ impl Workspace {
         streak
     }
 
+    /// 距上次备份多少天（从未备份返回 None）。
+    pub fn days_since_backup(&self) -> Option<i64> {
+        let text =
+            std::fs::read_to_string(self.root.join(".eirvan/settings/last-backup.txt")).ok()?;
+        let ts: i64 = text.trim().parse().ok()?;
+        Some((now_secs() - ts).max(0) / 86400)
+    }
+
     /// 回收站里有多少项（文档 + 已清理资源）。
     pub fn trash_count(&self) -> usize {
         self.objects
@@ -1799,6 +1807,10 @@ impl Workspace {
             fs::remove_dir_all(dest)?;
         }
         fs::rename(&tmp, dest)?;
+        // 记下最近备份时间，供过期提醒
+        let settings = self.root.join(".eirvan/settings");
+        let _ = fs::create_dir_all(&settings);
+        let _ = fs::write(settings.join("last-backup.txt"), now_secs().to_string());
         Ok(BackupReport {
             path: dest.to_path_buf(),
             files: files.len(),
