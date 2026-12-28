@@ -88,6 +88,7 @@ export component MainWindow inherits Window {
     in-out property <int> copy-counter;
     in-out property <int> paste-counter;
     callback format-selection(int);
+    callback escape-views;
     in property <bool> wrap-mode;
     in-out property <length> cursor-y: -100px;
     in-out property <string> cursor-label;
@@ -193,6 +194,9 @@ export component MainWindow inherits Window {
             if e.modifiers.control && e.text == "b" { root.format-selection(0); return accept; }
             if e.modifiers.control && e.text == "i" { root.format-selection(1); return accept; }
             if e.modifiers.control && e.text == "k" { root.format-selection(2); return accept; }
+            if e.modifiers.control && e.text == "j" { root.focus-mode = !root.focus-mode; return accept; }
+            if e.modifiers.control && e.text == "," { root.toggle-settings(); return accept; }
+            if e.text == "\u{1b}" { root.escape-views(); return accept; }
             reject
         }
 
