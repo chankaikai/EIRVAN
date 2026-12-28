@@ -674,7 +674,7 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
                         background: Theme.surface;
                         Text {
                             x: 0;
-                            y: root.editor-scroll-y + 6px;
+                            y: root.editor-scroll-y + 34px;
                             width: 44px;
                             text: root.line-numbers;
                             font-size: root.editor-font-size;
@@ -688,7 +688,7 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
                         background: Theme.base;
                         Rectangle {
                             x: 0;
-                            y: root.cursor-y + root.editor-scroll-y + 4px;
+                            y: root.cursor-y + root.editor-scroll-y + 32px;
                             width: parent.width;
                             height: root.editor-font-size * 1.25;
                             background: Theme.elevated;
@@ -705,7 +705,9 @@ if e.modifiers.control && e.text == "t" { root.today(); return accept; }
                             height: parent.height;
                             content-y <=> root.editor-scroll-y;
                             editor := TextInput {
-                                width: editor-scroll.visible-width;
+                                x: 56px;
+                                y: 28px;
+                                width: editor-scroll.visible-width - 112px;
                                 height: max(editor-scroll.visible-height, self.preferred-height);
                                 single-line: false;
                                 text <=> root.document;

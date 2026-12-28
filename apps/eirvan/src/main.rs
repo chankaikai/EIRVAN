@@ -928,7 +928,7 @@ fn main() -> Result<(), slint::PlatformError> {
         pinned: std::collections::HashSet::new(),
         density: 1,
         closed_tabs: Vec::new(),
-        font_size: 15.0,
+        font_size: 17.0,
         graph_mode: false,
         sort_mode: 0,
         recent: Vec::new(),
