@@ -44,6 +44,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
     }
     let (cmd, params) = rest.split_first().ok_or_else(|| usage().to_owned())?;
+    if matches!(cmd.as_str(), "--help" | "-h" | "help") {
+        println!("{}", usage());
+        return Ok(());
+    }
     match cmd.as_str() {
         "init" => {
             let path = params.first().ok_or("用法：eirvan init <目录> [名称]")?;
@@ -280,8 +284,26 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     }
                 }
                 "rename-tag" => {
-                    let old = params.first().ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]")?;
-                    let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]")?;
+                    let old = params.first().ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+  eirvan -w <目录> stats / week / month / doctor
+  eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
+  eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>
+  eirvan -w <目录> templates / new-from <模板> [标题] / replace <查找> <替换> [--yes]
+  eirvan -w <目录> graph / import-dir <文件夹> / tasks / diff <文档>
+  eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
+  eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
+  eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]")?;
+                    let new = params.get(1).ok_or("用法：eirvan rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+  eirvan -w <目录> stats / week / month / doctor
+  eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
+  eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>
+  eirvan -w <目录> templates / new-from <模板> [标题] / replace <查找> <替换> [--yes]
+  eirvan -w <目录> graph / import-dir <文件夹> / tasks / diff <文档>
+  eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
+  eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
+  eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]")?;
                     if params.iter().any(|p| p == "--preview") {
                         let n = ws.documents_with_tag(old, true).len();
                         println!("预览：将改动 {n} 篇（未执行）");
@@ -304,7 +326,16 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 }
                 "outline" => {
                     let key = params.first().ok_or(
-                        "用法：eirvan outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]",
+                        "用法：eirvan outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+  eirvan -w <目录> stats / week / month / doctor
+  eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
+  eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>
+  eirvan -w <目录> templates / new-from <模板> [标题] / replace <查找> <替换> [--yes]
+  eirvan -w <目录> graph / import-dir <文件夹> / tasks / diff <文档>
+  eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
+  eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
+  eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]",
                     )?;
                     let id = find(&ws, key)?;
                     for h in ws.document_outline(id).map_err(|e| e.to_string())? {
@@ -549,8 +580,26 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
         }
         "restore-backup" => {
-            let dir = params.first().ok_or("用法：eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]")?;
-            let target = params.get(1).ok_or("用法：eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]")?;
+            let dir = params.first().ok_or("用法：eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+  eirvan -w <目录> stats / week / month / doctor
+  eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
+  eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>
+  eirvan -w <目录> templates / new-from <模板> [标题] / replace <查找> <替换> [--yes]
+  eirvan -w <目录> graph / import-dir <文件夹> / tasks / diff <文档>
+  eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
+  eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
+  eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]")?;
+            let target = params.get(1).ok_or("用法：eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+  eirvan -w <目录> stats / week / month / doctor
+  eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
+  eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>
+  eirvan -w <目录> templates / new-from <模板> [标题] / replace <查找> <替换> [--yes]
+  eirvan -w <目录> graph / import-dir <文件夹> / tasks / diff <文档>
+  eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
+  eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
+  eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]")?;
             let report = eirvan_workspace::restore_backup(
                 std::path::Path::new(dir),
                 std::path::Path::new(target),
@@ -585,5 +634,14 @@ fn find(ws: &Workspace, key: &str) -> Result<ObjectId, String> {
 }
 
 fn usage() -> &'static str {
-    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans\n  eirvan -w <目录> tags\n  eirvan -w <目录> tag <标签>\n  eirvan -w <目录> rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]"
+    "用法：\n  eirvan init <目录> [工作空间名]\n  eirvan -w <目录> new <标题> [正文...]\n  eirvan -w <目录> list\n  eirvan -w <目录> show <标题或ID>\n  eirvan -w <目录> search <关键词>\n  eirvan -w <目录> trash <标题或ID>\n  eirvan -w <目录> restore <ID>\n  eirvan -w <目录> links <标题或ID>\n  eirvan -w <目录> backlinks <标题或ID>\n  eirvan -w <目录> unresolved\n  eirvan -w <目录> edit <标题或ID> <新正文...>\n  eirvan -w <目录> history <标题或ID>\n  eirvan -w <目录> show-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> restore-version <标题或ID> <版本时间戳>\n  eirvan -w <目录> milestone <标题或ID> <标签>\n  eirvan -w <目录> import <文件路径>\n  eirvan -w <目录> assets\n  eirvan -w <目录> orphans\n  eirvan -w <目录> tags\n  eirvan -w <目录> tag <标签>\n  eirvan -w <目录> rename-tag <旧标签> <新标签>\n  eirvan -w <目录> backup <备份目录>\n  eirvan verify-backup <备份目录>\n  eirvan restore-backup <备份目录> <目标目录>\n  eirvan -w <目录> outline <标题或ID>\n  eirvan -w <目录> today [YYYY-MM-DD]
+  eirvan -w <目录> stats / week / month / doctor
+  eirvan -w <目录> export <文档> / export-all / export-tag <标签> / export-favorites / export-txt <文档> / export-tasks
+  eirvan -w <目录> rename <文档> <新标题> / dup <文档> / merge <甲> <乙> / split <文档>
+  eirvan -w <目录> templates / new-from <模板> [标题] / replace <查找> <替换> [--yes]
+  eirvan -w <目录> graph / import-dir <文件夹> / tasks / diff <文档>
+  eirvan -w <目录> clean-orphans / empty-trash [--yes] / restore-all
+  eirvan -w <目录> tag-stats / orphan-docs / hot / weekly
+  eirvan -w <目录> duplicates / broken-refs / empty-docs [--trash]
+  eirvan -w <目录> rename-tag <旧> <新> [--preview]"
 }

@@ -87,11 +87,17 @@ Ctrl+T 今日笔记、Ctrl+E 导出 HTML、Ctrl+L 切换主题。
 | `backup <目录>` / `verify-backup` / `restore-backup` | 全量备份 / 校验 / 恢复 |
 | `outline <文档>` / `today [日期]` / `stats` / `export <文档>` | 大纲 / 每日笔记 / 统计 / 导出 HTML |
 | `templates` / `new-from <模板> [标题]` | 模板列表 / 按模板新建 |
+| `stats` / `week` / `month` / `doctor` | 统计 / 本周 / 本月 / 健康检查 |
+| `export-all` / `export-tag <标签>` / `export-favorites` / `export-txt` / `export-tasks` | 批量导出 |
+| `dup` / `merge <甲> <乙>` / `split <文档>` / `diff <文档>` | 复制 / 合并 / 拆分 / 版本差异 |
+| `tasks` / `graph` / `hot` / `orphan-docs` / `weekly` | 待办 / 图谱 / 最热榜 / 孤立 / 周记 |
+| `duplicates` / `broken-refs` / `empty-docs` / `tag-stats` | 重复 / 失效引用 / 空文档 / 标签统计 |
+| `clean-orphans` / `empty-trash` / `restore-all` | 清理未引用 / 清空回收站 / 全部恢复 |
 
 ## 开发
 
 ```bash
-cargo test --workspace                       # 核心测试（140+）
+cargo test --workspace                       # 核心测试（158）
 cargo run --release -p eirvan-workspace --example large_file_bench  # 10 万行基准
 cd apps/eirvan && cargo run --release        # Slint 正式应用
 ```
