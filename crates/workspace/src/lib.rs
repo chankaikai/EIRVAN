@@ -980,9 +980,14 @@ impl Workspace {
     /// 基线 = 每篇文档今日零点前的最后一个版本；今日新建的基线为 0。
     /// 删字会让它变小甚至为负，如实显示。
     pub fn written_today_chars(&self) -> i64 {
+        self.written_since_days(0)
+    }
+
+    /// 最近 N+1 天（含今天）净增字数，基线为该时段零点前最后一版。
+    pub fn written_since_days(&self, days_ago: i64) -> i64 {
         let day_start_ms = {
             let secs = now_secs() + 8 * 3600;
-            (secs.div_euclid(86400) * 86400 - 8 * 3600) * 1000
+            ((secs.div_euclid(86400) - days_ago) * 86400 - 8 * 3600) * 1000
         } as u64;
         let mut total: i64 = 0;
         for doc in self.list_documents() {
@@ -1036,6 +1041,41 @@ impl Workspace {
             std::fs::read_to_string(self.root.join(".eirvan/settings/last-backup.txt")).ok()?;
         let ts: i64 = text.trim().parse().ok()?;
         Some((now_secs() - ts).max(0) / 86400)
+    }
+
+    /// 导出纯文本到 Exports/<标题>.txt（去掉 Markdown 标记的粗略版）。
+    pub fn export_txt(&self, id: ObjectId) -> Result<PathBuf> {
+        let rec = self.record(id)?.clone();
+        let content = self.read_document(id)?;
+        let mut plain = String::new();
+        let mut in_code = false;
+        for line in content.lines() {
+            let t = line.trim();
+            if t.starts_with("```") {
+                in_code = !in_code;
+                continue;
+            }
+            if in_code {
+                plain.push_str(line);
+                plain.push('\n');
+                continue;
+            }
+            let t = t.trim_start_matches('#').trim_start();
+            let t = t.trim_start_matches("- [] ").trim_start_matches("- [x] ");
+            plain.push_str(&t.replace("**", "").replace('`', ""));
+            plain.push('\n');
+        }
+        let dir = self.root.join("Exports");
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let base = sanitize_title(&rec.display_name)?;
+        let mut path = dir.join(format!("{base}.txt"));
+        let mut n = 2;
+        while path.exists() {
+            path = dir.join(format!("{base} ({n}).txt"));
+            n += 1;
+        }
+        eirvan_storage::atomic_write(&path, plain.as_bytes())?;
+        Ok(path)
     }
 
     /// 与上一版本的行级差异文本（+ 新增行 / - 删除行），无上一版返回 None。
@@ -3035,6 +3075,17 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn export_txt_strips_marks() {
+        let (_t, mut ws) = fresh();
+        let id = ws.create_document("甲", "# 标题\n\n**粗**字\n").unwrap();
+        let path = ws.export_txt(id).unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.contains("标题"));
+        assert!(text.contains("粗字"));
+        assert!(!text.contains('#'));
     }
 
     #[test]

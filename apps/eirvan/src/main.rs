@@ -247,6 +247,7 @@ fn sort_label(mode: u8) -> &'static str {
     match mode {
         1 => "排序：最近打开",
         2 => "排序：最近修改",
+        3 => "排序：字数多",
         _ => "排序：名称",
     }
 }
@@ -1129,7 +1130,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_toggle_sort, |ui, app| {
-        app.sort_mode = (app.sort_mode + 1) % 3;
+        app.sort_mode = (app.sort_mode + 1) % 4;
         let sort_file = app.ws.root().join(".eirvan/settings/sort.txt");
         let _ = std::fs::write(
             &sort_file,

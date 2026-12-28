@@ -62,7 +62,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
         | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
         | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "export-tag"
-        | "clean-orphans" | "empty-trash" => {
+        | "clean-orphans" | "empty-trash" | "diff" | "week" | "export-txt" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -332,6 +332,19 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "clean-orphans" => {
                     let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;
                     println!("已清理 {n} 个未引用资源到回收站");
+                }
+                "week" => {
+                    println!("今日净增 {} 字", ws.written_today_chars());
+                    println!("最近 7 天净增 {} 字", ws.written_since_days(6));
+                    println!("连续写作 {} 天", ws.writing_streak_days());
+                }
+                "export-txt" => {
+                    let key = params.first().ok_or("用法：export-txt <标题或ID>")?;
+                    let id = find(&ws, key)?;
+                    println!(
+                        "{}",
+                        ws.export_txt(id).map_err(|e| e.to_string())?.display()
+                    );
                 }
                 "diff" => {
                     let key = params.first().ok_or("用法：diff <标题或ID>")?;
