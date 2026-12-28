@@ -1004,6 +1004,32 @@ impl Workspace {
         total
     }
 
+    /// 连续写作天数（北京时间）：以时光机版本记录为准，
+    /// 从今天（今天没写则从昨天）往前数连续有保存记录的天数。
+    pub fn writing_streak_days(&self) -> usize {
+        use std::collections::HashSet;
+        let mut days: HashSet<i64> = HashSet::new();
+        for doc in self.list_documents() {
+            if let Ok(versions) = self.history(doc.object_id) {
+                for v in versions {
+                    days.insert(((v.ts / 1000) as i64 + 8 * 3600).div_euclid(86400));
+                }
+            }
+        }
+        let today = (now_secs() + 8 * 3600).div_euclid(86400);
+        let mut day = if days.contains(&today) {
+            today
+        } else {
+            today - 1
+        };
+        let mut streak = 0;
+        while days.contains(&day) {
+            streak += 1;
+            day -= 1;
+        }
+        streak
+    }
+
     /// 回收站里有多少项（文档 + 已清理资源）。
     pub fn trash_count(&self) -> usize {
         self.objects
@@ -2928,6 +2954,13 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn writing_streak_at_least_today() {
+        let (_d, mut ws) = fresh();
+        ws.create_document("今天写", "x").unwrap();
+        assert!(ws.writing_streak_days() >= 1);
     }
 
     #[test]

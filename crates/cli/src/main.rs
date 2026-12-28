@@ -418,7 +418,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("已导出：{}", path.display());
                 }
                 "stats" => {
-                    println!("今日净增 {} 字", ws.written_today_chars());
+                    println!(
+                        "今日净增 {} 字 · 连续写作 {} 天",
+                        ws.written_today_chars(),
+                        ws.writing_streak_days()
+                    );
                     let (docs, assets, total) = ws.workspace_stats();
                     println!("{docs} 篇文档 · {assets} 个资源 · 共 {total} 字");
                 }
