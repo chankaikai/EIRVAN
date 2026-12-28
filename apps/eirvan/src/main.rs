@@ -98,7 +98,7 @@ struct App {
     find_lines: Vec<usize>,
     font_size: f32,
     graph_mode: bool,
-    sort_recent: bool,
+    sort_mode: u8, // 0 名称 1 最近打开 2 最近修改
     recent: Vec<ObjectId>,
     favorites: Vec<ObjectId>,
     current_id: Option<ObjectId>,
@@ -236,6 +236,14 @@ fn refresh_graph(ui: &MainWindow, app: &mut App) {
     );
 }
 
+fn sort_label(mode: u8) -> &'static str {
+    match mode {
+        1 => "排序：最近打开",
+        2 => "排序：最近修改",
+        _ => "排序：名称",
+    }
+}
+
 fn refresh_docs(ui: &MainWindow, app: &mut App) {
     let all = app.ws.list_documents();
     let title_of = |id: ObjectId| {
@@ -247,13 +255,22 @@ fn refresh_docs(ui: &MainWindow, app: &mut App) {
     app.doc_ids = match &app.filter {
         Filter::All => {
             let mut ids: Vec<ObjectId> = all.iter().map(|d| d.object_id).collect();
-            if app.sort_recent {
-                ids.sort_by_key(|id| {
+            match app.sort_mode {
+                1 => ids.sort_by_key(|id| {
                     app.recent
                         .iter()
                         .position(|r| r == id)
                         .unwrap_or(usize::MAX)
-                });
+                }),
+                2 => ids.sort_by_key(|id| {
+                    std::cmp::Reverse(
+                        all.iter()
+                            .find(|d| d.object_id == *id)
+                            .map(|d| d.modified_at)
+                            .unwrap_or(0),
+                    )
+                }),
+                _ => {}
             }
             ids
         }
@@ -575,7 +592,7 @@ fn main() -> Result<(), slint::PlatformError> {
         find_lines: Vec::new(),
         font_size: 15.0,
         graph_mode: false,
-        sort_recent: false,
+        sort_mode: 0,
         recent: Vec::new(),
         favorites: Vec::new(),
         current_id: None,
@@ -600,9 +617,15 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let mut app = app.borrow_mut();
         let settings = app.ws.root().join(".eirvan/settings");
-        app.sort_recent = std::fs::read_to_string(settings.join("sort.txt"))
-            .map(|v| v.trim() == "recent")
-            .unwrap_or(false);
+        app.sort_mode = match std::fs::read_to_string(settings.join("sort.txt"))
+            .map(|v| v.trim().to_owned())
+            .unwrap_or_default()
+            .as_str()
+        {
+            "recent" => 1,
+            "modified" => 2,
+            _ => 0,
+        };
         if let Ok(text) = std::fs::read_to_string(settings.join("favorites.txt")) {
             app.favorites = text
                 .lines()
@@ -615,14 +638,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .filter_map(|l| l.trim().parse::<ObjectId>().ok())
                 .collect();
         }
-        ui.set_sort_label(
-            if app.sort_recent {
-                "排序：最近打开"
-            } else {
-                "排序：名称"
-            }
-            .into(),
-        );
+        ui.set_sort_label(sort_label(app.sort_mode).into());
     }
     ui.set_theme_label(
         if app.borrow().dark {
@@ -1003,17 +1019,17 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     on!(on_toggle_sort, |ui, app| {
-        app.sort_recent = !app.sort_recent;
+        app.sort_mode = (app.sort_mode + 1) % 3;
         let sort_file = app.ws.root().join(".eirvan/settings/sort.txt");
-        let _ = std::fs::write(&sort_file, if app.sort_recent { "recent" } else { "name" });
-        ui.set_sort_label(
-            if app.sort_recent {
-                "排序：最近打开"
-            } else {
-                "排序：名称"
-            }
-            .into(),
+        let _ = std::fs::write(
+            &sort_file,
+            match app.sort_mode {
+                1 => "recent",
+                2 => "modified",
+                _ => "name",
+            },
         );
+        ui.set_sort_label(sort_label(app.sort_mode).into());
         refresh_docs(&ui, &mut app);
         if let Some(id) = app.current_id {
             if let Some(pos) = app.doc_ids.iter().position(|d| *d == id) {
