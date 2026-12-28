@@ -976,6 +976,37 @@ impl Workspace {
         Ok(out)
     }
 
+    /// 清理孤立资源：文件移到 `.eirvan/trash/assets/`（不真删，可手动找回），
+    /// 注册表标记为回收站状态。返回清理个数。被引用的资源绝不动。
+    pub fn trash_orphan_assets(&mut self) -> Result<usize> {
+        let orphans: Vec<(ObjectId, String, String)> = self
+            .orphan_assets()
+            .iter()
+            .map(|a| (a.object_id, a.relative_path.clone(), a.display_name.clone()))
+            .collect();
+        let trash_dir = self.root.join(TRASH_REL).join("assets");
+        std::fs::create_dir_all(&trash_dir).map_err(io(&trash_dir))?;
+        let mut n = 0;
+        for (id, rel, name) in orphans {
+            let from = self.abs(&rel);
+            let mut to = trash_dir.join(&name);
+            let mut k = 2;
+            while to.exists() {
+                to = trash_dir.join(format!("{name} ({k})"));
+                k += 1;
+            }
+            std::fs::rename(&from, &to).map_err(io(&from))?;
+            let record = self.record_mut(id)?;
+            record.lifecycle_state = LifecycleState::Trashed;
+            record.modified_at = now_secs();
+            n += 1;
+        }
+        if n > 0 {
+            self.save_registry()?;
+        }
+        Ok(n)
+    }
+
     /// 没有任何文档引用的资源（手册 5.7.6 孤立资源）。只列出，不自动删。
     pub fn orphan_assets(&self) -> Vec<&ObjectRecord> {
         self.list_assets()
@@ -2832,6 +2863,23 @@ mod tests {
             .unwrap();
         assert_eq!(ws.asset_references(first.object_id).unwrap().len(), 1);
         assert_eq!(ws.orphan_assets().len(), 2);
+    }
+
+    #[test]
+    fn trash_orphan_assets_keeps_referenced() {
+        let (dir, mut ws) = fresh();
+        let img = dir.path().join("图.png");
+        std::fs::write(&img, b"png").unwrap();
+        let used = ws.import_asset(&img).unwrap();
+        let img2 = dir.path().join("闲置.png");
+        std::fs::write(&img2, b"png2").unwrap();
+        ws.import_asset(&img2).unwrap();
+        let rel = used.relative_path.clone();
+        ws.create_document("引用", &format!("![图]({rel})"))
+            .unwrap();
+        assert_eq!(ws.trash_orphan_assets().unwrap(), 1);
+        assert_eq!(ws.list_assets().len(), 1);
+        assert!(ws.root().join(".eirvan/trash/assets/闲置.png").exists());
     }
 
     #[test]

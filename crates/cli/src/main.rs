@@ -61,7 +61,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         | "unresolved" | "edit" | "history" | "show-version" | "restore-version" | "milestone"
         | "import" | "assets" | "orphans" | "tags" | "tag" | "rename-tag" | "backup"
         | "outline" | "today" | "stats" | "export" | "rename" | "templates" | "new-from"
-        | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" => {
+        | "replace" | "graph" | "import-dir" | "dup" | "tasks" | "export-all" | "clean-orphans" => {
             let root = workspace_path
                 .or_else(|| std::env::var_os("EIRVAN_WORKSPACE").map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
@@ -316,6 +316,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     let id = ws.open_or_create_daily(&date).map_err(|e| e.to_string())?;
                     println!("{id}  {date} 每日笔记已就绪");
                     println!("{}", ws.read_document(id).map_err(|e| e.to_string())?);
+                }
+                "clean-orphans" => {
+                    let n = ws.trash_orphan_assets().map_err(|e| e.to_string())?;
+                    println!("已清理 {n} 个未引用资源到回收站");
                 }
                 "export-all" => {
                     let (n, path) = ws.export_all_html().map_err(|e| e.to_string())?;

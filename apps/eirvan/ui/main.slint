@@ -95,6 +95,7 @@ export component MainWindow inherits Window {
     callback backup-to(string);
     callback milestone(string);
     callback rename-tag(string);
+    callback clean-orphans;
     in property <string> favorite-label;
     in property <string> sort-label;
     callback pick-node(int);
@@ -273,7 +274,11 @@ export component MainWindow inherits Window {
                             }
                         }
                         Rectangle { height: 1px; background: Theme.border; }
-                        Text { text: "资源（点击插入引用）"; color: Theme.text-secondary; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Text { text: "资源（点击插入引用）"; color: Theme.text-secondary; vertical-alignment: center; }
+                            Btn { text: "清理未引用"; clicked => { root.clean-orphans(); } }
+                        }
                         LineEdit {
                             placeholder-text: "粘贴文件路径回车导入";
                             accepted(t) => { root.import-asset(t); }

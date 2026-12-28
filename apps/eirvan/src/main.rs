@@ -1337,6 +1337,22 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    on!(on_clean_orphans, |ui, app| {
+        if app.dirty {
+            save_current(&ui, &mut app, true);
+        }
+        match app.ws.trash_orphan_assets() {
+            Ok(0) => ui.set_status("没有未引用的资源".into()),
+            Ok(n) => {
+                refresh_assets(&ui, &mut app);
+                ui.set_status(
+                    format!("已清理 {n} 个未引用资源到回收站（.eirvan/trash/assets）").into(),
+                );
+            }
+            Err(e) => ui.set_status(format!("清理失败：{e}").into()),
+        }
+    });
+
     // 自动保存：每 3 秒检查，有未保存编辑就保存进时光机
     let autosave = slint::Timer::default();
     {
