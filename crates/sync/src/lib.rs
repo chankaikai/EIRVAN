@@ -30,6 +30,8 @@
 //!   wire — the UI warns and recommends https.
 //! - Symlinks inside the vault are skipped, never followed.
 
+pub mod collab;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};

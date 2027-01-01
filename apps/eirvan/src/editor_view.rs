@@ -31,6 +31,7 @@ use crate::dock_panels::{
 mod account;
 mod assist;
 mod code_block;
+mod collab;
 mod delete_particles;
 mod design;
 mod desk;
@@ -987,6 +988,15 @@ enum Command {
     // dispatch (registry `webdav_sync` / `image_ocr`); closing
     // the OCR dialog is exempt so it can never trap.
     OpenWebDavSettings,
+    /// LAN peer-to-peer collaboration (no server): open panel,
+    /// share current doc, join discovered/manual, stop.
+    OpenCollab,
+    CloseCollab,
+    CollabShareToggle,
+    CollabPermissionToggle,
+    CollabJoin(usize),
+    CollabJoinManual,
+    CollabStop,
     SaveWebDavSettings,
     WebDavTest,
     WebDavSync(eirvan_sync::SyncMode),
@@ -1682,7 +1692,14 @@ impl Command {
             Command::QuickCapture | Command::ConfirmQuickCapture | Command::CancelQuickCapture => {
                 "quick_capture"
             }
-            Command::OpenWebDavSettings
+            Command::OpenCollab
+            | Command::CloseCollab
+            | Command::CollabShareToggle
+            | Command::CollabPermissionToggle
+            | Command::CollabJoin(_)
+            | Command::CollabJoinManual
+            | Command::CollabStop
+            | Command::OpenWebDavSettings
             | Command::SaveWebDavSettings
             | Command::WebDavTest
             | Command::WebDavSync(_) => "webdav_sync",
@@ -3295,6 +3312,10 @@ pub struct EditorView {
     /// Settings callout rename input + row being renamed.
     callout_title_input: Entity<InputState>,
     callout_editing: Option<usize>,
+    /// LAN collaboration state + manual-join inputs.
+    collab: collab::CollabState,
+    collab_ip_input: Entity<InputState>,
+    collab_code_input: Entity<InputState>,
     /// Last seen editor selection (tab, start, end) for realtime
     /// word-count refresh; the component has no selection event.
     selection_sig: (usize, usize, usize),
@@ -4035,6 +4056,16 @@ impl EditorView {
                 .context_menu(false)
                 .placeholder(t("提醒框标题"))
         });
+        let collab_ip_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(t("对方 IP，如 192.168.1.5"))
+        });
+        let collab_code_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(t("房间码"))
+        });
         let name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .context_menu(false)
@@ -4770,6 +4801,9 @@ impl EditorView {
             selected_image: None,
             callout_title_input,
             callout_editing: None,
+            collab: collab::CollabState::default(),
+            collab_ip_input,
+            collab_code_input,
             selection_sig: (0, 0, 0),
             settings_open: false,
             settings_category: 0,
@@ -10119,6 +10153,78 @@ impl EditorView {
                 self.capture_open = false;
                 cx.notify();
             }
+            Command::OpenCollab => self.collab_open(cx),
+            Command::CloseCollab => {
+                self.collab.open = false;
+                cx.notify();
+            }
+            Command::CollabShareToggle => self.collab_share_toggle(cx),
+            Command::CollabPermissionToggle => {
+                self.collab.permission = match self.collab.permission {
+                    eirvan_sync::collab::Permission::Editable => {
+                        eirvan_sync::collab::Permission::ReadOnly
+                    }
+                    eirvan_sync::collab::Permission::ReadOnly => {
+                        eirvan_sync::collab::Permission::Editable
+                    }
+                };
+                cx.notify();
+            }
+            Command::CollabJoin(index) => {
+                let code = self
+                    .collab_code_input
+                    .read(cx)
+                    .value()
+                    .to_string()
+                    .trim()
+                    .to_owned();
+                if let Some(found) = self.collab.discovered.get(index).cloned() {
+                    self.collab_join(found.ip, found.announce.tcp_port, code, cx);
+                }
+            }
+            Command::CollabJoinManual => {
+                let ip = self
+                    .collab_ip_input
+                    .read(cx)
+                    .value()
+                    .to_string()
+                    .trim()
+                    .to_owned();
+                let code = self
+                    .collab_code_input
+                    .read(cx)
+                    .value()
+                    .to_string()
+                    .trim()
+                    .to_owned();
+                // Manual join needs the host port too: accept
+                // ip:port, else use the discovered entry for ip.
+                let (host, port) = match ip.rsplit_once(':') {
+                    Some((host, port)) if port.parse::<u16>().is_ok() => {
+                        (host.to_owned(), port.parse().unwrap_or(0))
+                    }
+                    _ => {
+                        let port = self
+                            .collab
+                            .discovered
+                            .iter()
+                            .find(|d| d.ip == ip)
+                            .map(|d| d.announce.tcp_port)
+                            .unwrap_or(0);
+                        (ip, port)
+                    }
+                };
+                if port == 0 {
+                    self.report_error(
+                        t("手动加入请填 IP:端口（端口在对方共享时随机分配），或从上面发现列表加入")
+                            .to_owned(),
+                        cx,
+                    );
+                } else {
+                    self.collab_join(host, port, code, cx);
+                }
+            }
+            Command::CollabStop => self.collab_stop(cx),
             Command::OpenWebDavSettings => {
                 self.settings_category = 3;
                 self.open_settings_drawer(window, cx);
@@ -14275,6 +14381,11 @@ impl EditorView {
                         Command::OpenGuide,
                     ),
                     (t("设置"), "settings 设置 更新", Command::OpenSettings),
+                    (
+                        t("局域网协作"),
+                        "lan collab collaborate share 局域网 协作 共享文档 点对点",
+                        Command::OpenCollab,
+                    ),
                     (
                         t("兑换码与试用"),
                         "redeem trial 兑换码 试用 延期",
@@ -30023,6 +30134,7 @@ impl Render for EditorView {
             .children(self.tool_dialog_wrap("pomodoro", self.pomodoro_overlay(cx), cx))
             .children(self.tool_dialog_wrap("web-clip", self.web_clip_overlay(cx), cx))
             .children(self.tool_dialog_wrap("calendar", self.calendar_overlay(cx), cx))
+            .children(self.tool_dialog_wrap("collab", self.collab_overlay(cx), cx))
             .children(self.tool_dialog_wrap("theme-store", self.theme_store_overlay(cx), cx))
             .children(self.tool_dialog_wrap("tags", self.tags_overlay(cx), cx))
             .children(self.tool_dialog_wrap("share", self.share_overlay(cx), cx))
