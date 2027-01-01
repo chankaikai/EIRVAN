@@ -83,10 +83,7 @@ pub(super) const SETTINGS_SECTIONS: &[(u8, &str)] = &[
         7,
         "系统集成 安装 文件关联 右键菜单 开机启动 快捷方式 卸载 默认应用 system integration install file association context menu auto start shortcut uninstall",
     ),
-    (
-        7,
-        "激活 账号 登录 注册 恢复码 activation account login register recovery",
-    ),
+    (7, "账号 登录 注册 恢复码 account login register recovery"),
     (7, "激活 试用 兑换码 activation trial redeem code"),
     (
         7,

@@ -1036,9 +1036,63 @@
       var code = document.createElement("span"); code.textContent = d.device_code;
       var time = document.createElement("time");
       time.textContent = "最近 " + fmtDate(d.last_ms);
-      li.appendChild(code); li.appendChild(time);
+      var unbind = document.createElement("button");
+      unbind.type = "button"; unbind.className = "unbind-btn";
+      unbind.textContent = "解绑";
+      unbind.setAttribute("aria-label", "解绑设备 " + d.device_code);
+      unbind.addEventListener("click", function () {
+        unbind.disabled = true;
+        api("/auth/unbind-device", { auth: true,
+          body: { device_code: d.device_code } })
+          .then(function (res) {
+            if (res.ok) refreshMe();
+            else { unbind.disabled = false;
+              showError($("meView"), res.error || "解绑失败，请重试"); }
+          })
+          .catch(function (err) { unbind.disabled = false;
+            showError($("meView"), err.message); });
+      });
+      li.appendChild(code); li.appendChild(time); li.appendChild(unbind);
       list.appendChild(li);
     });
+    loadHistory();
+  }
+  function refreshMe() {
+    api("/auth/me", { method: "GET", auth: true })
+      .then(function (data) { if (data.ok) showMe(data); })
+      .catch(function () {});
+  }
+  /* 登录记录与软件同一接口：异地标记逐条上屏，文字全走
+     textContent。 */
+  function loadHistory() {
+    var list = $("meHistory");
+    if (!list) return;
+    api("/auth/login-history", { method: "GET", auth: true })
+      .then(function (data) {
+        list.textContent = "";
+        var rows = (data && data.login_history) || [];
+        if (!rows.length) {
+          var li = document.createElement("li");
+          li.textContent = "暂无登录记录";
+          list.appendChild(li);
+          return;
+        }
+        rows.slice(0, 10).forEach(function (r) {
+          var li = document.createElement("li");
+          if (r.foreign) li.className = "foreign";
+          var place = [r.country, r.region, r.city]
+            .filter(Boolean).join(" ") || "地点未知";
+          var main = document.createElement("span");
+          main.textContent = place + " · " +
+            (r.device_code || "官网登录") + (r.foreign ? " · 异地" : "");
+          var time = document.createElement("time");
+          time.textContent = r.at_ms
+            ? new Date(r.at_ms).toLocaleString("zh-CN") : "";
+          li.appendChild(main); li.appendChild(time);
+          list.appendChild(li);
+        });
+      })
+      .catch(function () {});
   }
   var recoveryCodeValue = "", recoveryThenData = null;
   function showRecovery(code, thenData) {
@@ -1237,6 +1291,25 @@
              recovery_code: form.recovery_code.value.trim().toUpperCase(),
              new_password: form.new_password.value };
   }, function (data) { showRecovery(data.recovery_code, null); });
+
+  $("panelChangePw").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var form = $("panelChangePw");
+    var err = passwordError(form.new_password.value, $("meEmail").textContent);
+    if (!form.old_password.value) err = "先填旧密码";
+    if (err) { showError(form, err); return; }
+    showError(form, "");
+    api("/auth/change-password", { auth: true, body: {
+      old_password: form.old_password.value,
+      new_password: form.new_password.value } })
+      .then(function (data) {
+        if (data.ok) {
+          form.reset();
+          showError(form, "密码已修改，其他设备需要重新登录");
+        } else showError(form, data.error || "修改失败，请重试");
+      })
+      .catch(function (e) { showError(form, e.message); });
+  });
 
   $("logoutBtn").addEventListener("click", function () {
     api("/auth/logout", { auth: true, body: {} }).catch(function () {});

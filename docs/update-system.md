@@ -159,3 +159,35 @@ Actions 出包后由私有仓后台签发清单发布（先小比例灰度，观
   到期在签名内自动失效；到期以 Worker 返回的服务器时间为准，
   客户端记单调时钟+上次服务端时间，本地倒退判异常需联网复验，
   离线宽限 7 天后必须联网校验（基本功能不受影响）。
+
+### 管理端 → 客户端控制对照（2027-01-01 核对）
+
+下发通道四条：签名清单（channel.json）、授权心跳应答、
+WebSocket 实时推送、账号接口（/auth/*，软件与官网同一套）。
+管理端每项控制在客户端的落点：
+
+| 管理端 | 下发 | 客户端消费与入口 |
+| --- | --- | --- |
+| 公告（清单/服务器/分群推送） | announcements + push announcement | 菜单栏铃铛未读角标、公告栏、弹窗；分群公告只推在线设备不落库 |
+| 强制更新/最低版本 | heartbeat force_update/min_version | 全屏限制页+检查更新，保存/设置/退出登录豁免 |
+| 灰度（版本/功能/更新通知） | manifest rollout、update_rollout_percent | 按安装/设备分桶，命中才提示/放行 |
+| 维护模式（清单/服务器） | maintenance | 限制页显示文案，推送秒级、心跳兜底 |
+| 地区服务策略 | heartbeat region_blocked | 限制页+重新检查，推送触发复判 |
+| 功能开关（120 项注册表） | manifest features/device_rules | 统一命令分发拦截（菜单/选项卡/快捷键/右键/拖拽/工具搜索）；114 项命令映射，6 项渲染层直查 |
+| 功能人群规则 | heartbeat feature_overrides | 分发层叠加判定；同功能多条规则 AND（付费/版本/国家可组合） |
+| A/B 实验 | heartbeat experiments | B 组新行为放行、A 组对照关闭，服务端杀开关优先于 B |
+| 试用/兑换/邀请 | trial_until_ms、/redeem、invite 裁决 | 设置激活区显示剩余天数；邀请活动关时入口在分发层关闭 |
+| 客服 | heartbeat support | 设置关于区复制/打开链接 |
+| 续费提醒 | heartbeat renewal | 到期窗口内状态行提示一次，带购买链接 |
+| 黑名单/封禁（设备/账号/清单） | heartbeat banned、push、签名导出文件 | 限制页；设置用户反馈区可手动导入签名名单离线判定 |
+| 版本紧急下线 | heartbeat version_disabled | 限制页提示升级，推送秒级 |
+| FAQ/反馈回复/工单 | /faq、feedback_replies、tickets | 设置用户反馈区搜索、回复与工单状态列表 |
+| 官网内容 | /site-content | 官网下载链接与更新日志 |
+| 商店审核 | /store/items payload | 审核通过的主题/插件合并进商店目录可安装（插件默认禁用逐项授权） |
+| 诊断包 | /diagnostics | 设置用户反馈区上传（脱敏截断），管理端查看 |
+| 注册/登录/恢复码/改密/解绑/注销/异地登录 | /auth/* | 软件菜单栏账号按钮、状态栏、设置顶部账号条与关于区；官网账号页同一账号可看权益/设备、解绑、改密、登录记录 |
+| 全员激活 | heartbeat global_activation + push | 与激活码/账号/试用叠加，离线宽限 7 天，封禁不解除 |
+| 心跳间隔/远程配置 | heartbeat_interval_sec、remote_config | 客户端自动改间隔；require_activation/check_interval_minutes/support_url 生效 |
+
+旧接口 /activate、/admin/activations、/blacklist/check 已被
+签名激活码+/admin/licenses+心跳取代，保留兼容、无客户端调用。

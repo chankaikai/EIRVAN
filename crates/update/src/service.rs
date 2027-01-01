@@ -64,6 +64,12 @@ pub struct StoreItem {
     pub name: String,
     pub description: String,
     pub version: String,
+    /// The approved submission payload, decoded from the
+    /// server's `payload_b64` (theme package / plugin manifest
+    /// JSON as submitted). Empty when the payload was missing,
+    /// undecodable or over the store cap — such an item can be
+    /// listed but never installed.
+    pub payload: Vec<u8>,
 }
 
 fn text(value: &serde_json::Value, key: &str) -> String {
@@ -309,6 +315,86 @@ pub fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Standard base64 decode (padding required, whitespace
+/// ignored). `None` on any invalid character or length, so a
+/// corrupt store payload is refused instead of half-decoded.
+pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    fn value(byte: u8) -> Option<u32> {
+        match byte {
+            b'A'..=b'Z' => Some(u32::from(byte - b'A')),
+            b'a'..=b'z' => Some(u32::from(byte - b'a') + 26),
+            b'0'..=b'9' => Some(u32::from(byte - b'0') + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() || clean.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for (index, chunk) in clean.chunks(4).enumerate() {
+        let last = index == clean.len() / 4 - 1;
+        let padding = chunk.iter().filter(|b| **b == b'=').count();
+        if padding > 0 && (!last || padding > 2 || chunk[..4 - padding].contains(&b'=')) {
+            return None;
+        }
+        let mut acc = 0u32;
+        for (pos, byte) in chunk.iter().enumerate() {
+            acc = (acc << 6)
+                | if *byte == b'=' {
+                    if pos < 4 - padding {
+                        return None;
+                    }
+                    0
+                } else {
+                    value(*byte)?
+                };
+        }
+        out.push((acc >> 16) as u8);
+        if padding < 2 {
+            out.push((acc >> 8) as u8);
+        }
+        if padding < 1 {
+            out.push(acc as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Parses the `items` array of `GET /store/items`. Payloads are
+/// decoded here and capped at the store limit; an item whose
+/// payload does not decode keeps an empty payload (listed,
+/// never installable) instead of failing the whole catalog.
+fn parse_store_items(value: &serde_json::Value) -> Vec<StoreItem> {
+    value
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| StoreItem {
+                    id: item
+                        .get("id")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0),
+                    kind: text(item, "kind"),
+                    name: text(item, "name"),
+                    description: text(item, "description"),
+                    version: text(item, "version"),
+                    payload: item
+                        .get("payload_b64")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(base64_decode)
+                        .filter(|payload| payload.len() <= STORE_PAYLOAD_LIMIT)
+                        .unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Submits a theme/plugin to the store review queue
 /// (`POST /store/submit`, session token required). Payloads over
 /// the server's 512 KB decoded cap are refused locally with a
@@ -357,26 +443,7 @@ pub fn submit_store_item(
 pub fn fetch_store_items(endpoint: &str, kind: &str) -> Result<Vec<StoreItem>, AccountError> {
     let path = format!("/store/items?kind={}", encode_query(kind));
     let value = auth_request(endpoint, "GET", &path, "", None)?;
-    let items = value
-        .get("items")
-        .and_then(serde_json::Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .map(|item| StoreItem {
-                    id: item
-                        .get("id")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(0),
-                    kind: text(item, "kind"),
-                    name: text(item, "name"),
-                    description: text(item, "description"),
-                    version: text(item, "version"),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(items)
+    Ok(parse_store_items(&value))
 }
 
 /// Starts account deletion (`POST /auth/delete-account`): the
@@ -450,6 +517,35 @@ mod tests {
         assert_eq!(base64_encode(b"fooba"), "Zm9vYmE=");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64_encode(&[0xff, 0x00, 0xfe]), "/wD+");
+        // Decode is the exact inverse; corrupt input is refused.
+        for raw in [
+            &b""[..],
+            b"f",
+            b"fo",
+            b"foo",
+            b"foobar",
+            &[0xff, 0x00, 0xfe],
+        ] {
+            if raw.is_empty() {
+                assert_eq!(base64_decode(""), None);
+            } else {
+                assert_eq!(base64_decode(&base64_encode(raw)).as_deref(), Some(raw));
+            }
+        }
+        assert_eq!(base64_decode("Zm9v Yg==").as_deref(), Some(&b"foob"[..]));
+        assert_eq!(base64_decode("Zm9"), None);
+        assert_eq!(base64_decode("Zm$v"), None);
+        assert_eq!(base64_decode("Zg==Zg=="), None);
+        // Approved store items carry their payload decoded; a
+        // corrupt payload lists with an empty (uninstallable) one.
+        let items = parse_store_items(&serde_json::json!({"items": [
+            {"id": 3, "kind": "theme", "name": "薄荷", "description": "d",
+             "version": "1.0", "payload_b64": base64_encode(b"{\"id\":\"mint\"}")},
+            {"id": 4, "kind": "theme", "name": "坏包", "payload_b64": "!!!"},
+        ]}));
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].payload, b"{\"id\":\"mint\"}");
+        assert!(items[1].payload.is_empty());
     }
 
     #[test]

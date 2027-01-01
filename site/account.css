@@ -151,6 +151,12 @@ html[data-theme="dark"] .form-error{background:#3a1712;color:#f0b8ae;border-colo
 }
 .device-list li span{word-break:break-all;overflow-wrap:anywhere;min-width:0}
 .device-list time{color:var(--ink-2);font-family:var(--font-sans);flex:none}
+.me-note{color:var(--ink-2);font-size:13px;margin-top:6px}
+.device-list li.foreign{border-color:var(--danger,#c0392b)}
+.unbind-btn{flex:none;background:none;border:1px solid var(--line);
+  border-radius:8px;padding:2px 10px;cursor:pointer;color:var(--ink-2);
+  font-family:var(--font-sans);font-size:13px}
+.unbind-btn:hover{color:var(--ink)}
 .account-foot{
   max-width:var(--max);margin:0 auto;padding:0 var(--s3) var(--s8);
   display:flex;gap:var(--s4);flex-wrap:wrap;color:var(--ink-2);font-size:13px;

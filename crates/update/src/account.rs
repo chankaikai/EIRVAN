@@ -61,6 +61,21 @@ pub struct ForeignLogin {
     pub current: LoginPlace,
 }
 
+/// One row of `GET /auth/login-history`: when/where this
+/// account signed in, and whether the server flagged the place
+/// as different from the previous login （异地）. The IP is the
+/// account owner's own, shown back to them only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoginHistoryEntry {
+    pub device_code: String,
+    pub country: String,
+    pub region: String,
+    pub city: String,
+    pub ip: String,
+    pub at_ms: u64,
+    pub foreign: bool,
+}
+
 /// Register/login result: fresh session token plus, on register,
 /// the one-time recovery code (shown once, never stored server
 /// side in plain text).
@@ -424,6 +439,55 @@ pub fn account_bind_license(
     )?))
 }
 
+fn parse_login_history(value: &serde_json::Value) -> Vec<LoginHistoryEntry> {
+    let text = |row: &serde_json::Value, key: &str| {
+        row.get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    value
+        .get("login_history")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .take(50)
+                .map(|row| LoginHistoryEntry {
+                    device_code: text(row, "device_code"),
+                    country: text(row, "country"),
+                    region: text(row, "region"),
+                    city: text(row, "city"),
+                    ip: text(row, "ip"),
+                    at_ms: row
+                        .get("at_ms")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0),
+                    foreign: row
+                        .get("foreign")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Recent sign-ins for the logged-in account (newest first,
+/// server-capped at 50), so a foreign-login warning can be
+/// checked after the fact, not only at login time.
+pub fn account_login_history(
+    endpoint: &str,
+    token: &str,
+) -> Result<Vec<LoginHistoryEntry>, AccountError> {
+    Ok(parse_login_history(&auth_request(
+        endpoint,
+        "GET",
+        "/auth/login-history",
+        token,
+        None,
+    )?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,5 +547,20 @@ mod tests {
         let plain = outcome(&serde_json::json!({"ok": true, "foreign_login": null}));
         assert!(plain.foreign_login.is_none());
         assert_eq!(plain.info.delete_requested_ms, 0);
+
+        // Login history rows parse; missing/garbage = empty.
+        let history = parse_login_history(&serde_json::json!({
+            "ok": true,
+            "login_history": [
+                {"device_code": "E-AAAA", "country": "CN",
+                 "region": "Inner Mongolia", "city": "Hohhot",
+                 "ip": "203.0.113.7", "at_ms": 300, "foreign": true},
+                {"device_code": "", "at_ms": 200},
+            ],
+        }));
+        assert_eq!(history.len(), 2);
+        assert!(history[0].foreign && history[0].city == "Hohhot");
+        assert_eq!(history[1].at_ms, 200);
+        assert!(parse_login_history(&serde_json::json!({})).is_empty());
     }
 }

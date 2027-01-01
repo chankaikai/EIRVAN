@@ -147,6 +147,23 @@
         <h3>绑定设备 <span class="me-count" id="meDeviceCount"></span></h3>
         <ul class="device-list" id="meDevices"></ul>
       </div>
+      <div class="me-block">
+        <h3>登录记录</h3>
+        <ul class="device-list" id="meHistory"></ul>
+        <p class="me-note">标「异地」的记录请确认是不是你本人登录；不是的话尽快改密码。</p>
+      </div>
+      <form id="panelChangePw" method="post" novalidate>
+        <h3 class="panel-title">修改密码</h3>
+        <label class="field"><span>旧密码</span>
+          <input type="password" name="old_password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+        </label>
+        <label class="field"><span>新密码</span>
+          <input type="password" name="new_password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+          <small class="field-msg" aria-live="polite">至少 10 位，字母、数字、符号至少混两种；改完其他设备要重新登录</small>
+        </label>
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn btn-ghost btn-block" type="submit">修改密码</button>
+      </form>
       <p class="form-error" role="alert" hidden></p>
       <button class="btn btn-ghost btn-block" type="button" id="logoutBtn">退出登录</button>
     </div>

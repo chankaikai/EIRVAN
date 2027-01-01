@@ -13,12 +13,11 @@ use eirvan_update::{
     CrashReport, Faq, Feedback, FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC, Heartbeat,
     IntegrityStatus, Level, LicenseTimeError, Manifest, Product, PushEvent, Release,
     ServerAnnouncement, SupportInfo, TicketInfo, blacklist_ban, entitlement_union,
-    feature_override_allows, global_activation_active,
-    license_time_verdict, local_timezone, local_tz_offset_min, merge_server_announcements,
-    os_description, paid_active, post_crash, post_feedback, post_feedback_outcome,
-    post_feedback_reply_read, post_heartbeat_as, post_report, run_push_loop, trial_active,
-    trial_days_left_display, valid_heartbeat_interval_sec, valid_link_url, verify_activation_code,
-    verify_blacklist_export, verify_integrity,
+    experiment_allows, global_activation_active, license_time_verdict, local_timezone,
+    local_tz_offset_min, merge_server_announcements, os_description, paid_active, post_crash,
+    post_feedback, post_feedback_outcome, post_feedback_reply_read, post_heartbeat_as, post_report,
+    run_push_loop, trial_active, trial_days_left_display, valid_heartbeat_interval_sec,
+    valid_link_url, verify_activation_code, verify_blacklist_export, verify_integrity,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
@@ -212,6 +211,10 @@ pub struct UpdateCenter {
     pending_usage: std::collections::BTreeMap<String, u64>,
     /// A/B variants by feature id ("a"/"b"), from heartbeat.
     experiment_variants: std::collections::BTreeMap<String, String>,
+    /// Invite campaign verdict (heartbeat `invite`); disabled
+    /// blocks `invite_friends` at dispatch. Persisted in State.
+    invite_disabled: bool,
+    invite_reward_days: u64,
     /// Server-side grant expiry (open-API开通), 0 = none.
     grant_expires_ms: u64,
     renewal_remind_days: u64,
@@ -356,6 +359,8 @@ impl UpdateCenter {
             usage_stats_enabled: true,
             pending_usage: state.pending_usage,
             experiment_variants: state.experiment_variants,
+            invite_disabled: state.invite_disabled,
+            invite_reward_days: state.invite_reward_days,
             grant_expires_ms: state.grant_expires_ms,
             renewal_remind_days: state.renewal_remind_days,
             renewal_purchase_url: state.renewal_purchase_url,
@@ -686,6 +691,8 @@ impl UpdateCenter {
         state.account_entitlement_anchor_ms = self.account_entitlement_anchor_ms;
         state.pending_usage = self.pending_usage.clone();
         state.experiment_variants = self.experiment_variants.clone();
+        state.invite_disabled = self.invite_disabled;
+        state.invite_reward_days = self.invite_reward_days;
         state.grant_expires_ms = self.grant_expires_ms;
         state.renewal_remind_days = self.renewal_remind_days;
         state.renewal_purchase_url = self.renewal_purchase_url.clone();
@@ -807,12 +814,19 @@ impl UpdateCenter {
     }
 
     /// One feature's verdict at the dispatch layer: the signed
-    /// manifest is the master switch, and the heartbeat
+    /// manifest is the master switch, the heartbeat
     /// `feature_overrides` kill list can only force a feature
-    /// off on top of it — a server `true` never overrides a
-    /// manifest/local off (see `feature_override_allows`).
+    /// off on top of it, and an A/B experiment on the feature
+    /// makes the variant authoritative over the manifest
+    /// (B = new behaviour on, A = control off; a server kill
+    /// still beats B — see `experiment_allows`).
     pub fn feature(&self, id: &str) -> bool {
-        feature_override_allows(
+        // Invite campaign off server-side: the invite entry
+        // points close too (claim would only fail server-side).
+        if id == "invite_friends" && self.invite_disabled {
+            return false;
+        }
+        experiment_allows(
             self.manifest.feature_enabled_for(
                 id,
                 &self.client.version,
@@ -820,7 +834,14 @@ impl UpdateCenter {
                 &self.device_code,
             ),
             self.feature_overrides.get(id).copied(),
+            self.experiment_variant_b(id),
         )
+    }
+
+    /// Invite campaign state for settings copy: (enabled,
+    /// reward days; 0 = server has not said yet).
+    pub fn invite_campaign(&self) -> (bool, u64) {
+        (!self.invite_disabled, self.invite_reward_days)
     }
 
     pub fn device_code(&self) -> &str {
@@ -1263,6 +1284,10 @@ impl UpdateCenter {
                     if let Some(tickets) = &status.tickets {
                         this.tickets = tickets.clone();
                     }
+                    if let Some((enabled, reward_days)) = status.invite {
+                        this.invite_disabled = !enabled;
+                        this.invite_reward_days = reward_days;
+                    }
                     if let Some((enabled, updated_ms)) = status.global_activation {
                         this.global_activation_enabled = enabled;
                         this.global_activation_updated_ms = updated_ms;
@@ -1302,6 +1327,8 @@ impl UpdateCenter {
                     state.feature_overrides = this.feature_overrides.clone();
                     state.pending_usage = this.pending_usage.clone();
                     state.experiment_variants = this.experiment_variants.clone();
+                    state.invite_disabled = this.invite_disabled;
+                    state.invite_reward_days = this.invite_reward_days;
                     state.grant_expires_ms = this.grant_expires_ms;
                     state.renewal_remind_days = this.renewal_remind_days;
                     state.renewal_purchase_url = this.renewal_purchase_url.clone();
@@ -1844,10 +1871,7 @@ impl UpdateCenter {
     /// or with a rolled-back clock, it pauses until the next
     /// heartbeat re-confirms — see `global_activation_active`).
     pub fn global_activation_active_now(&self) -> bool {
-        global_activation_active(
-            self.global_activation_enabled,
-            &self.entitlement_now(),
-        )
+        global_activation_active(self.global_activation_enabled, &self.entitlement_now())
     }
 
     /// Server-anchored effective now for entitlement expiry,
@@ -2278,6 +2302,7 @@ impl UpdateCenter {
             && history.is_empty()
             && self.server_announcements.is_empty()
             && self.feedback_replies.is_empty()
+            && self.tickets.is_empty()
         {
             return div()
                 .px_2()
@@ -2334,6 +2359,43 @@ impl UpdateCenter {
                         .into_any_element()
                 }),
             );
+        }
+        // Own feedback tickets: publisher status + reply, so an
+        // admin status change is visible without a reply text.
+        if !self.tickets.is_empty() {
+            sections = sections
+                .child(section_header(t("我的反馈工单"), cx))
+                .children(self.tickets.iter().map(|ticket| {
+                    let status = match ticket.status.as_str() {
+                        "doing" => t("处理中"),
+                        "resolved" => t("已解决"),
+                        "closed" => t("已关闭"),
+                        _ => t("待处理"),
+                    };
+                    v_flex()
+                        .gap_0p5()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_color(cx.theme().foreground.opacity(0.08))
+                        .child(div().text_sm().child(tf(
+                            "工单 #{id} · {status}",
+                            &[("id", ticket.id.to_string()), ("status", status.to_owned())],
+                        )))
+                        .when(!ticket.body.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("{}：{}", t("你的反馈"), ticket.body)),
+                            )
+                        })
+                        .when(!ticket.reply.is_empty(), |this| {
+                            this.child(div().text_sm().child(ticket.reply.clone()))
+                        })
+                        .into_any_element()
+                }));
         }
         if !unread.is_empty() {
             sections = sections

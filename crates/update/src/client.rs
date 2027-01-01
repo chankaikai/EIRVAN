@@ -270,6 +270,16 @@ pub struct State {
     /// is stable offline and across restarts.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub experiment_variants: std::collections::BTreeMap<String, String>,
+    /// Invite campaign verdict from the last heartbeat
+    /// (`invite:{enabled,reward_days}`). Defaults on (old worker
+    /// sends nothing: keep the entry, the claim call still
+    /// enforces server-side); an explicit off blocks the
+    /// `invite_friends` commands at dispatch. Persisted so an
+    /// offline reopen keeps the publisher's verdict.
+    #[serde(default)]
+    pub invite_disabled: bool,
+    #[serde(default)]
+    pub invite_reward_days: u64,
     /// Server-side grant expiry (payment-callback开通 via the
     /// open API), from the last heartbeat. While in the future
     /// (server-anchored), pro features unlock without a code.
@@ -578,6 +588,29 @@ pub fn trial_days_left_display(
 /// entitlement by itself.
 pub fn feature_override_allows(manifest_enabled: bool, server_override: Option<bool>) -> bool {
     manifest_enabled && server_override != Some(false)
+}
+
+/// One feature's verdict after the A/B experiment layer.
+/// Semantics: no experiment on the feature (`None`) leaves the
+/// manifest + override verdict untouched. Inside an experiment
+/// the variant is authoritative over the manifest — B group
+/// walks the new behaviour (feature on, so a publisher can gray
+/// a feature the manifest still has off), A group is the control
+/// (feature off) — but a server kill (`feature_overrides` false,
+/// e.g. a paid-only / region / version rule) still wins over B,
+/// so an experiment can never resurrect a killed feature.
+pub fn experiment_allows(
+    manifest_enabled: bool,
+    server_override: Option<bool>,
+    variant_b: Option<bool>,
+) -> bool {
+    if server_override == Some(false) {
+        return false;
+    }
+    match variant_b {
+        None => manifest_enabled,
+        Some(b) => b,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1677,6 +1710,9 @@ pub struct LicenseStatus {
     pub version_disabled_message: String,
     /// Pending account deletion request time (0 = none).
     pub account_delete_requested_ms: u64,
+    /// Invite campaign (`invite:{enabled,reward_days}`).
+    /// `None` = no `invite` field (old worker: keep persisted).
+    pub invite: Option<(bool, u64)>,
     /// One-click activate-everyone switch
     /// (`global_activation:{enabled,updated_ms}`).
     /// `None` = no field (old worker: keep the persisted
@@ -1902,6 +1938,19 @@ fn parse_license_status(value: &serde_json::Value) -> LicenseStatus {
             .pointer("/account/delete_requested_ms")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0),
+        invite: value.get("invite").filter(|v| v.is_object()).map(|invite| {
+            (
+                invite
+                    .get("enabled")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
+                invite
+                    .get("reward_days")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|days| *days <= 3650)
+                    .unwrap_or(0),
+            )
+        }),
         global_activation: value.get("global_activation").map(|global| {
             (
                 global
@@ -2459,6 +2508,25 @@ mod tests {
         assert!(!feature_override_allows(true, Some(false)));
         assert!(!feature_override_allows(false, Some(true)));
         assert!(!feature_override_allows(false, None));
+        // A/B: no experiment = manifest verdict; B walks the new
+        // behaviour even while the manifest has it off; A is the
+        // control (off); a server kill beats B.
+        assert!(experiment_allows(true, None, None));
+        assert!(!experiment_allows(false, None, None));
+        assert!(experiment_allows(false, None, Some(true)));
+        assert!(!experiment_allows(true, None, Some(false)));
+        assert!(!experiment_allows(true, Some(false), Some(true)));
+        // Invite campaign parses only as an object; absent =
+        // keep the persisted verdict (old worker).
+        let on = parse_license_status(&serde_json::json!({
+            "invite": {"enabled": true, "reward_days": 7}
+        }));
+        assert_eq!(on.invite, Some((true, 7)));
+        let off = parse_license_status(&serde_json::json!({
+            "invite": {"enabled": false, "reward_days": 7}
+        }));
+        assert_eq!(off.invite, Some((false, 7)));
+        assert_eq!(parse_license_status(&serde_json::json!({})).invite, None);
     }
 
     #[test]
@@ -2548,15 +2616,26 @@ mod tests {
         // heartbeat, so a 1-hour code entered offline activates
         // instead of being born grace-expired.
         let hour = 3_600_000;
-        assert!(license_time_verdict(
-            server + 30 * day, server, server, None, server + 30 * day, Some(hour)
-        )
-        .is_ok());
+        assert!(
+            license_time_verdict(
+                server + 30 * day,
+                server,
+                server,
+                None,
+                server + 30 * day,
+                Some(hour)
+            )
+            .is_ok()
+        );
         // …but that same code an hour later, still offline, is out.
         assert_eq!(
             license_time_verdict(
-                server + 30 * day + hour + 1, server, server, None,
-                server + 30 * day, Some(hour)
+                server + 30 * day + hour + 1,
+                server,
+                server,
+                None,
+                server + 30 * day,
+                Some(hour)
             ),
             Err(LicenseTimeError::GraceExpired)
         );
@@ -2834,10 +2913,7 @@ mod tests {
         // heartbeat still ok, 8 days is past the 7-day grace.
         let day = 24 * 60 * 60 * 1000;
         let server = 1_700_000_000_000;
-        assert!(license_time_verdict(
-            server + 6 * day, server, server, None, 0, None
-        )
-        .is_ok());
+        assert!(license_time_verdict(server + 6 * day, server, server, None, 0, None).is_ok());
         assert_eq!(
             license_time_verdict(server + 8 * day, server, server, None, 0, None),
             Err(LicenseTimeError::GraceExpired)

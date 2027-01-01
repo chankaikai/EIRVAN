@@ -104,6 +104,7 @@ actions!(
         CheckUpdates,
         OpenGuide,
         OpenSupport,
+        OpenAccount,
         OpenSettings,
         ToolSearch,
         FileSearch,
@@ -822,6 +823,12 @@ enum Command {
     /// Open settings「关于」at the support contacts (指南 menu /
     /// tool search); the contacts themselves are server-sent.
     OpenSupport,
+    /// Open settings「关于」at the account block (menu bar /
+    /// status bar / guide menu / tool search). Login/register
+    /// must be findable without activation: `account` is a basic
+    /// feature and this command is restriction-exempt, so an
+    /// unactivated or restricted user can still sign in.
+    OpenAccount,
     /// Copy one support contact value (QQ/微信/邮箱）.
     CopySupportText(String),
     /// Open the support page in the system browser.
@@ -837,6 +844,14 @@ enum Command {
     /// Start / cancel account deletion (cooling-off period).
     AccountDelete,
     AccountCancelDelete,
+    /// Fetch + show recent sign-ins （登录记录/异地标记） in
+    /// settings「账号」.
+    AccountLoginHistory,
+    /// Import a publisher-signed blacklist export file
+    /// (settings「用户反馈」): offline ban enforcement for
+    /// machines that rarely heartbeat. Exempt like unlock —
+    /// importing only ever adds publisher bans.
+    ImportBlacklist,
     /// Upload a diagnostics bundle / search the publisher FAQ
     /// from settings「用户反馈」; gated by `feedback`.
     UploadDiagnostics,
@@ -1489,7 +1504,8 @@ impl Command {
             | Command::SubmitStorePlugin
             | Command::OpenStoreSubmit => "store_submit",
             Command::ActivateCode => "activation",
-            Command::AccountRegister
+            Command::OpenAccount
+            | Command::AccountRegister
             | Command::AccountLogin
             | Command::AccountLogout
             | Command::AccountRefresh
@@ -1499,7 +1515,10 @@ impl Command {
             | Command::AccountBindLicense
             | Command::AccountRefreshCaptcha
             | Command::AccountDelete
-            | Command::AccountCancelDelete => "account",
+            | Command::AccountCancelDelete
+            | Command::AccountLoginHistory => "account",
+            // Exempt in dispatch; fallback id only.
+            Command::ImportBlacklist => "feedback",
             Command::RedeemCode => "redeem_code",
             Command::OpenSupport | Command::CopySupportText(_) | Command::OpenSupportUrl(_) => {
                 "support_contact"
@@ -3462,6 +3481,9 @@ pub struct EditorView {
     account_captcha_input: Entity<InputState>,
     account_foreign_note: String,
     account_delete_armed: bool,
+    /// Recent sign-ins fetched on demand (settings「账号」);
+    /// empty until 「查看登录记录」is tapped.
+    account_login_history: Vec<eirvan_update::LoginHistoryEntry>,
     /// Settings「用户反馈」extras: FAQ search + diagnostics.
     faq_input: Entity<InputState>,
     faq_results: Vec<eirvan_update::Faq>,
@@ -4695,6 +4717,7 @@ impl EditorView {
             account_captcha_input,
             account_foreign_note: String::new(),
             account_delete_armed: false,
+            account_login_history: Vec::new(),
             faq_input,
             faq_results: Vec::new(),
             faq_note: String::new(),
@@ -7621,6 +7644,7 @@ impl EditorView {
                 | Command::LockFolder(_)
                 | Command::Announcements
                 | Command::CopyDeviceCode
+                | Command::ImportBlacklist
         )
         // Confirming an unlock (folder / protected .van) is
         // access to the user's own document, always allowed;
@@ -7662,6 +7686,7 @@ impl EditorView {
                 | Command::ToggleUsageStats
                 | Command::SendFeedback
                 | Command::ActivateCode
+                | Command::OpenAccount
                 | Command::AccountRegister
                 | Command::AccountLogin
                 | Command::AccountRefresh
@@ -7677,6 +7702,7 @@ impl EditorView {
                 | Command::AccountRefreshCaptcha
                 | Command::AccountDelete
                 | Command::AccountCancelDelete
+                | Command::AccountLoginHistory
                 | Command::UploadDiagnostics
                 | Command::SearchFaq
                 | Command::OpenStoreSubmit
@@ -8954,6 +8980,16 @@ impl EditorView {
                 })
                 .detach();
             }
+            Command::OpenAccount => {
+                self.settings_category = 7;
+                if !self.settings_open {
+                    self.open_settings_drawer(window, cx);
+                }
+                // Account block is first in its category; land
+                // at the top so login/register is on screen.
+                self.settings_scroll.set_offset(gpui::point(px(0.), px(0.)));
+                cx.notify();
+            }
             Command::OpenSupport => {
                 // Support contacts live in settings「关于」;
                 // land there (same drawer, category 7).
@@ -9061,6 +9097,8 @@ impl EditorView {
             Command::AccountRefreshCaptcha => self.do_account_refresh_captcha(cx),
             Command::AccountDelete => self.do_account_delete(cx),
             Command::AccountCancelDelete => self.do_account_cancel_delete(cx),
+            Command::AccountLoginHistory => self.do_account_login_history(cx),
+            Command::ImportBlacklist => self.do_import_blacklist(window, cx),
             Command::UploadDiagnostics => self.do_upload_diagnostics(cx),
             Command::SearchFaq => self.do_search_faq(cx),
             Command::ChooseStoreFile => self.do_choose_store_file(window, cx),
@@ -13289,6 +13327,21 @@ impl EditorView {
                         Command::SettingsCategory(7),
                     ),
                     (
+                        t("登录 / 注册账号"),
+                        "account login register 登录 注册 账号 恢复码",
+                        Command::OpenAccount,
+                    ),
+                    (
+                        t("查看登录记录"),
+                        "login history foreign 登录记录 异地 账号安全",
+                        Command::AccountLoginHistory,
+                    ),
+                    (
+                        t("导入黑名单文件"),
+                        "blacklist import ban 黑名单 导入 封禁",
+                        Command::ImportBlacklist,
+                    ),
+                    (
                         t("客服联系方式"),
                         "support contact 客服 联系方式 QQ 微信",
                         Command::OpenSupport,
@@ -14525,12 +14578,37 @@ impl EditorView {
                 menu_button("menu-guide", t("指南")).dropdown_menu(|menu, _, _| {
                     menu.menu(t("用户手册"), Box::new(OpenGuide))
                         .menu(t("插件开发文档"), Box::new(OpenPluginDocs))
+                        .menu(t("登录 / 注册账号"), Box::new(OpenAccount))
                         .menu(t("客服联系方式"), Box::new(OpenSupport))
                 }),
             )
             .child(div().flex_1().min_w_0())
+            .child(self.account_menu_button(cx))
             .child(self.notification_bell(cx))
             .child(self.announcement_bell(cx))
+    }
+
+    /// Account entry point in the menu bar: always visible so
+    /// login/register is findable without opening settings.
+    /// Logged out it says so; logged in it shows the email.
+    fn account_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let email = self.shared.online.read(cx).account_email().to_owned();
+        let label = if email.is_empty() {
+            t("未登录 · 登录/注册").to_owned()
+        } else {
+            email
+        };
+        Button::new("account-entry")
+            .ghost()
+            .small()
+            .flex_none()
+            .icon(gpui_kit_assets::IconName::CircleUser)
+            .label(label)
+            .tooltip(t("账号：登录 / 注册 / 恢复码重置"))
+            .accessibility_label(t("账号：登录 / 注册 / 恢复码重置"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.dispatch(Command::OpenAccount, window, cx);
+            }))
     }
 
     /// Announcement entry point: the bell at the far right of the menu
@@ -22119,6 +22197,68 @@ impl EditorView {
                             .flex_wrap()
                             .gap_1()
                             .children(nav_buttons),
+                    )
+                    // Account strip pinned at the top of
+                    // settings: login/register is one tap from
+                    // opening settings, never buried under 激活.
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .child(
+                                        if self
+                                            .shared
+                                            .online
+                                            .read(cx)
+                                            .account_email()
+                                            .is_empty()
+                                        {
+                                            t("未登录账号").to_owned()
+                                        } else {
+                                            tf(
+                                                "已登录：{email}",
+                                                &[(
+                                                    "email",
+                                                    self.shared
+                                                        .online
+                                                        .read(cx)
+                                                        .account_email()
+                                                        .to_owned(),
+                                                )],
+                                            )
+                                        },
+                                    ),
+                            )
+                            .child(
+                                Button::new("settings-account-entry")
+                                    .small()
+                                    .flex_none()
+                                    .label(
+                                        if self
+                                            .shared
+                                            .online
+                                            .read(cx)
+                                            .account_email()
+                                            .is_empty()
+                                        {
+                                            t("登录 / 注册")
+                                        } else {
+                                            t("账号管理")
+                                        },
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dispatch(
+                                            Command::OpenAccount,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
                     ),
             )
             // The one scrolling region. The inner column is a
@@ -22144,6 +22284,13 @@ impl EditorView {
                             .flex_none()
                             .w_full()
                             .gap_2()
+                    // Account first in「关于」: login/register/
+                    // recovery at the top, activation below it.
+                    .when(
+                        self.settings_section_visible(7, "账号 登录 注册 恢复码 account login register recovery", &query)
+                            && self.feature("account", cx),
+                        |this| this.child(self.account_settings_rows(cx)),
+                    )
                     .when(
                         self.settings_section_visible(6, "更新 检查更新 版本 update version check", &query),
                         |this| {
@@ -23159,9 +23306,6 @@ impl EditorView {
                             })
                                 },
                             )
-                            .when(self.feature("account", cx), |this| {
-                                this.child(self.account_settings_rows(cx))
-                            })
                     })
                     .when(
                         self.settings_section_visible(
@@ -23984,6 +24128,21 @@ impl EditorView {
                     .child(name),
             )
             .child(div().overflow_hidden().child(self.status.clone()))
+            .right(
+                Button::new("status-account")
+                    .ghost()
+                    .xsmall()
+                    .icon(gpui_kit_assets::IconName::CircleUser)
+                    .label(if self.shared.online.read(cx).account_email().is_empty() {
+                        t("未登录").to_owned()
+                    } else {
+                        t("账号").to_owned()
+                    })
+                    .tooltip(t("账号：登录 / 注册 / 恢复码重置"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dispatch(Command::OpenAccount, window, cx);
+                    })),
+            )
             .when_some(self.trial_status_label(cx), |this, label| {
                 this.right(
                     Button::new("trial-hint")
@@ -27247,6 +27406,9 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &OpenSupport, window, cx| {
                 this.dispatch(Command::OpenSupport, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenAccount, window, cx| {
+                this.dispatch(Command::OpenAccount, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.dispatch(Command::OpenSettings, window, cx)

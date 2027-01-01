@@ -31,6 +31,69 @@ fn swatch(value: &str) -> gpui::AnyElement {
         .into_any_element()
 }
 
+/// One approved store submission as a theme-store entry. The
+/// payload is the submitted theme-package JSON; it must parse
+/// and validate exactly like a bundled package, otherwise the
+/// item is skipped (a bad approval must not break the store).
+/// Approved items are publisher-reviewed, so no signature pin
+/// applies — the review is the trust step, validation is ours.
+fn approved_theme_entry(
+    item: &eirvan_update::StoreItem,
+) -> Option<eirvan_theme::store::StoreEntry> {
+    let package =
+        eirvan_theme::ThemePackage::from_json(std::str::from_utf8(&item.payload).ok()?).ok()?;
+    Some(eirvan_theme::store::StoreEntry {
+        id: package.id.clone(),
+        name: if item.name.trim().is_empty() {
+            package.name.clone()
+        } else {
+            item.name.clone()
+        },
+        author: t("商店投稿").to_owned(),
+        description: item.description.clone(),
+        version: if item.version.trim().is_empty() {
+            "1.0".to_owned()
+        } else {
+            item.version.clone()
+        },
+        mode: package.mode,
+        package: Some(package),
+        download_url: String::new(),
+        blake3: String::new(),
+        signature: String::new(),
+    })
+}
+
+/// Same for plugins: payload is the submitted manifest JSON,
+/// parsed/validated like a bundled manifest; permissions come
+/// from the manifest itself so the card shows the real ask and
+/// install stays default-disabled with per-permission grants.
+fn approved_plugin_entry(
+    item: &eirvan_update::StoreItem,
+) -> Option<eirvan_plugin::store::StoreEntry> {
+    let manifest = eirvan_plugin::Manifest::parse(std::str::from_utf8(&item.payload).ok()?).ok()?;
+    Some(eirvan_plugin::store::StoreEntry {
+        id: manifest.id.clone(),
+        name: if item.name.trim().is_empty() {
+            manifest.name.clone()
+        } else {
+            item.name.clone()
+        },
+        author: t("商店投稿").to_owned(),
+        description: item.description.clone(),
+        version: if item.version.trim().is_empty() {
+            manifest.version.clone()
+        } else {
+            item.version.clone()
+        },
+        permissions: manifest.permissions.clone(),
+        manifest: Some(manifest),
+        download_url: String::new(),
+        blake3: String::new(),
+        signature: String::new(),
+    })
+}
+
 impl EditorView {
     // ---- Theme store ----
 
@@ -311,20 +374,42 @@ impl EditorView {
                 .iter()
                 .map(|url| url.to_string()),
         );
+        let endpoint = self.shared.online.read(cx).server_endpoint();
         self.report(t("正在拉取在线主题目录…"), cx);
         let fetch = cx.background_spawn(async move {
+            // Approved store submissions ride along with the
+            // static catalog: either source may succeed alone.
+            let approved = endpoint
+                .as_deref()
+                .and_then(|endpoint| eirvan_update::fetch_store_items(endpoint, "theme").ok())
+                .unwrap_or_default();
             let mut last = String::new();
             for url in &urls {
                 match eirvan_update::http_get(url, eirvan_theme::store::MAX_CATALOG_BYTES as u64) {
-                    Ok(bytes) => return Ok(bytes),
+                    Ok(bytes) => return (Ok(bytes), approved),
                     Err(error) => last = error.to_string(),
                 }
             }
-            Err(last)
+            (Err(last), approved)
         });
         cx.spawn(async move |this, cx| {
-            let result = fetch.await;
+            let (result, approved) = fetch.await;
             this.update(cx, |this, cx| {
+                // Merge approved submissions first; a static
+                // catalog entry with the same id wins over them.
+                let mut approved_count = 0usize;
+                for item in &approved {
+                    if let Some(entry) = approved_theme_entry(item) {
+                        approved_count += 1;
+                        if let Some(slot) =
+                            this.theme_store.iter_mut().find(|e| e.id == entry.id)
+                        {
+                            *slot = entry;
+                        } else {
+                            this.theme_store.push(entry);
+                        }
+                    }
+                }
                 match result {
                     Ok(bytes) => {
                         let parsed = std::str::from_utf8(&bytes)
@@ -347,8 +432,11 @@ impl EditorView {
                                 }
                                 this.store_note = Some(
                                     tf(
-                                        "在线主题目录已合并（{count} 个条目）",
-                                        &[("count", online.to_string())],
+                                        "在线主题目录已合并（{count} 个条目，含审核通过的投稿 {approved} 个）",
+                                        &[
+                                            ("count", online.to_string()),
+                                            ("approved", approved_count.to_string()),
+                                        ],
                                     )
                                     .into(),
                                 );
@@ -359,6 +447,16 @@ impl EditorView {
                                 this.report(error, cx);
                             }
                         }
+                    }
+                    Err(_) if approved_count > 0 => {
+                        this.store_note = Some(
+                            tf(
+                                "审核通过的投稿已合并（{approved} 个），内置精选主题照常可装",
+                                &[("approved", approved_count.to_string())],
+                            )
+                            .into(),
+                        );
+                        this.report(t("商店投稿已更新"), cx);
                     }
                     Err(_) => {
                         // No server yet is the expected state today:
@@ -580,20 +678,38 @@ impl EditorView {
                 .iter()
                 .map(|url| url.to_string()),
         );
+        let endpoint = self.shared.online.read(cx).server_endpoint();
         self.report(t("正在拉取在线插件目录…"), cx);
         let fetch = cx.background_spawn(async move {
+            let approved = endpoint
+                .as_deref()
+                .and_then(|endpoint| eirvan_update::fetch_store_items(endpoint, "plugin").ok())
+                .unwrap_or_default();
             let mut last = String::new();
             for url in &urls {
                 match eirvan_update::http_get(url, eirvan_plugin::store::MAX_CATALOG_BYTES as u64) {
-                    Ok(bytes) => return Ok(bytes),
+                    Ok(bytes) => return (Ok(bytes), approved),
                     Err(error) => last = error.to_string(),
                 }
             }
-            Err(last)
+            (Err(last), approved)
         });
         cx.spawn(async move |this, cx| {
-            let result = fetch.await;
+            let (result, approved) = fetch.await;
             this.update(cx, |this, cx| {
+                let mut approved_count = 0usize;
+                for item in &approved {
+                    if let Some(entry) = approved_plugin_entry(item) {
+                        approved_count += 1;
+                        if let Some(slot) =
+                            this.plugin_store.iter_mut().find(|e| e.id == entry.id)
+                        {
+                            *slot = entry;
+                        } else {
+                            this.plugin_store.push(entry);
+                        }
+                    }
+                }
                 match result {
                     Ok(bytes) => {
                         let parsed = std::str::from_utf8(&bytes)
@@ -616,8 +732,11 @@ impl EditorView {
                                 }
                                 this.plugin_store_note = Some(
                                     tf(
-                                        "在线插件目录已合并（{count} 个条目）",
-                                        &[("count", online.to_string())],
+                                        "在线插件目录已合并（{count} 个条目，含审核通过的投稿 {approved} 个）",
+                                        &[
+                                            ("count", online.to_string()),
+                                            ("approved", approved_count.to_string()),
+                                        ],
                                     )
                                     .into(),
                                 );
@@ -628,6 +747,16 @@ impl EditorView {
                                 this.report(error, cx);
                             }
                         }
+                    }
+                    Err(_) if approved_count > 0 => {
+                        this.plugin_store_note = Some(
+                            tf(
+                                "审核通过的投稿已合并（{approved} 个），内置精选插件照常可装",
+                                &[("approved", approved_count.to_string())],
+                            )
+                            .into(),
+                        );
+                        this.report(t("商店投稿已更新"), cx);
                     }
                     Err(_) => {
                         this.plugin_store_note = Some(

@@ -370,6 +370,47 @@ impl EditorView {
         .detach();
     }
 
+    /// Fetches recent sign-ins so a foreign-login warning can
+    /// be checked after the fact (settings「账号」list below).
+    pub(super) fn do_account_login_history(&mut self, cx: &mut Context<Self>) {
+        let (endpoint, token) = {
+            let online = self.shared.online.read(cx);
+            (online.server_endpoint(), online.account_token().to_owned())
+        };
+        let (Some(endpoint), false) = (endpoint, token.is_empty()) else {
+            self.report(t("先登录账号，再看登录记录"), cx);
+            return;
+        };
+        self.account_note = t("正在查询登录记录…").to_owned();
+        cx.notify();
+        let work =
+            cx.background_spawn(
+                async move { eirvan_update::account_login_history(&endpoint, &token) },
+            );
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(history) => {
+                        this.account_note = if history.is_empty() {
+                            t("暂无登录记录").to_owned()
+                        } else {
+                            tf(
+                                "最近 {count} 次登录记录在下方，标「异地」的请确认是不是你本人",
+                                &[("count", history.len().to_string())],
+                            )
+                        };
+                        this.account_login_history = history;
+                    }
+                    Err(error) => this.report(error.message, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(super) fn do_account_change_password(&mut self, cx: &mut Context<Self>) {
         let old = self.account_password_input.read(cx).value().to_string();
         let new = self.account_new_password_input.read(cx).value().to_string();
@@ -703,6 +744,15 @@ impl EditorView {
                                 })),
                         )
                         .child(
+                            Button::new("account-login-history")
+                                .small()
+                                .ghost()
+                                .label(t("查看登录记录"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dispatch(Command::AccountLoginHistory, window, cx);
+                                })),
+                        )
+                        .child(
                             Button::new("account-logout")
                                 .small()
                                 .ghost()
@@ -729,6 +779,53 @@ impl EditorView {
                             this.dispatch(Command::AccountChangePassword, window, cx);
                         })),
                 )
+                .children(self.account_login_history.iter().take(10).map(|entry| {
+                    let place = [
+                        entry.country.clone(),
+                        entry.region.clone(),
+                        entry.city.clone(),
+                    ]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                    let place = if place.is_empty() {
+                        t("地点未知").to_owned()
+                    } else {
+                        place
+                    };
+                    div()
+                        .text_xs()
+                        .text_color(if entry.foreign {
+                            cx.theme().danger
+                        } else {
+                            cx.theme().muted_foreground
+                        })
+                        .child(tf(
+                            "{at} UTC · {place} · {device}{foreign}",
+                            &[
+                                ("at", eirvan_update::format_unix_ms(entry.at_ms)),
+                                ("place", place),
+                                (
+                                    "device",
+                                    if entry.device_code.is_empty() {
+                                        t("官网登录").to_owned()
+                                    } else {
+                                        entry.device_code.clone()
+                                    },
+                                ),
+                                (
+                                    "foreign",
+                                    if entry.foreign {
+                                        t(" · 异地").to_owned()
+                                    } else {
+                                        String::new()
+                                    },
+                                ),
+                            ],
+                        ))
+                        .into_any_element()
+                }))
                 .when(!self.account_foreign_note.is_empty(), |this| {
                     this.child(
                         div()

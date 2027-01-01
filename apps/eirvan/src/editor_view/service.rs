@@ -167,8 +167,71 @@ impl EditorView {
                             this.dispatch(Command::UploadDiagnostics, window, cx);
                         })),
                 ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(
+                        "发布者给的签名黑名单文件（eirvan-blacklist.json）可以手动导入：离线时也按名单判定封禁，签名不对的文件会被拒绝。",
+                    )),
+            )
+            .child(
+                h_flex().child(
+                    Button::new("import-blacklist")
+                        .small()
+                        .ghost()
+                        .flex_none()
+                        .label(t("导入黑名单文件"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.dispatch(Command::ImportBlacklist, window, cx);
+                        })),
+                ),
             );
         rows.into_any_element()
+    }
+
+    /// Picks a publisher-signed blacklist export and imports it
+    /// into the online center (signature + pinned-key check
+    /// there). A ban naming this device takes effect at once.
+    pub(super) fn do_import_blacklist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t("选择发布者导出的签名黑名单文件").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.first()
+            {
+                let path = path.clone();
+                this.update_in(cx, |this, _, cx| {
+                    let message = match std::fs::read_to_string(&path) {
+                        Ok(text) => {
+                            let mut result = Err(String::new());
+                            this.shared.online.update(cx, |online, _cx| {
+                                result = online.import_blacklist_export(&text);
+                            });
+                            match result {
+                                Ok(count) => tf(
+                                    "黑名单已导入：共 {count} 条，离线时也按这份名单判定",
+                                    &[("count", count.to_string())],
+                                ),
+                                Err(error) => error,
+                            }
+                        }
+                        Err(error) => {
+                            tf("读黑名单文件失败：{error}", &[("error", error.to_string())])
+                        }
+                    };
+                    this.report(message, cx);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Picks a file as the store submission payload.
