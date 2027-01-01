@@ -29,7 +29,7 @@ use eirvan_settings::optimize::{
 /// 文件与同步 / 插件 / 资源包 / 更新 / 关于. Theme is its own
 /// category (cards + store + dark schedule). Indices are the
 /// `settings_category` state.
-pub(super) const SETTINGS_CATEGORIES: [&str; 8] = [
+pub(super) const SETTINGS_CATEGORIES: [&str; 9] = [
     "界面",
     "主题",
     "编辑",
@@ -38,6 +38,7 @@ pub(super) const SETTINGS_CATEGORIES: [&str; 8] = [
     "资源包",
     "更新",
     "关于",
+    "AI 模型",
 ];
 
 /// Every settings section as (category index, search keywords).
@@ -69,8 +70,8 @@ pub(super) const SETTINGS_SECTIONS: &[(u8, &str)] = &[
     (3, "webdav 同步 sync"),
     (2, "ocr 图片识别 image"),
     (
-        2,
-        "ai 续写 润色 接入 服务商 接口 模型 上下文 发送范围 温度 超时 流式 测试连接 writing provider endpoint model temperature stream",
+        8,
+        "ai 模型配置 续写 润色 接入 服务商 接口 模型 上下文 发送范围 温度 超时 流式 测试连接 writing provider endpoint model temperature stream",
     ),
     (2, "触控板 手势 touchpad gestures"),
     (0, "护眼 夜间 恢复 night eye session restore"),
@@ -502,18 +503,32 @@ impl EditorView {
             ))
             .child(self.setting_row(
                 t("自动保存间隔"),
-                t("点右侧切换：10 秒 / 30 秒 / 1 分钟 / 2 分钟 / 5 分钟。"),
+                t("下拉选择：10 秒 / 30 秒 / 1 分钟 / 2 分钟 / 5 分钟。"),
                 Button::new("auto-save-interval")
                     .ghost()
                     .small()
                     .flex_none()
-                    .label(tf(
-                        "{secs} 秒",
-                        &[("secs", settings.clamped_auto_save_interval().to_string())],
+                    .label(format!(
+                        "{} \u{25be}",
+                        tf(
+                            "{secs} 秒",
+                            &[("secs", settings.clamped_auto_save_interval().to_string())],
+                        )
                     ))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.dispatch(Command::CycleAutoSaveInterval, window, cx);
-                    })),
+                    .on_click(cx.listener(
+                        |this, event: &gpui::ClickEvent, window, cx| {
+                            let position = event.position();
+                            this.dispatch(
+                                Command::GlassMenuAt(
+                                    super::GlassMenuKind::SettingsChoice(2),
+                                    position.x.as_f32(),
+                                    position.y.as_f32() + 18.,
+                                ),
+                                window,
+                                cx,
+                            );
+                        },
+                    )),
                 cx,
             ))
             .into_any_element()
@@ -529,11 +544,22 @@ impl EditorView {
                     .ghost()
                     .small()
                     .flex_none()
-                    .label(settings.animation_mode.label())
+                    .label(format!("{} \u{25be}", settings.animation_mode.label()))
                     .selected(settings.animation_mode.enabled())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.dispatch(Command::CycleAnimationMode, window, cx);
-                    })),
+                    .on_click(cx.listener(
+                        |this, event: &gpui::ClickEvent, window, cx| {
+                            let position = event.position();
+                            this.dispatch(
+                                Command::GlassMenuAt(
+                                    super::GlassMenuKind::SettingsChoice(0),
+                                    position.x.as_f32(),
+                                    position.y.as_f32() + 18.,
+                                ),
+                                window,
+                                cx,
+                            );
+                        },
+                    )),
                 cx,
             ))
             .child(self.setting_row(

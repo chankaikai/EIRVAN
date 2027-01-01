@@ -115,6 +115,10 @@ pub(super) struct SpanStyle {
     pub code: bool,
     pub strike: bool,
     pub link: bool,
+    pub underline: bool,
+    pub highlight: bool,
+    pub sup: bool,
+    pub sub: bool,
 }
 
 /// One preview block parsed into display text + segment map.
@@ -230,6 +234,24 @@ impl<'a> Builder<'a> {
         self.stack.retain(|(held, _, _)| *held != pair);
     }
 
+    /// Closes an HTML tag pair opened by `open` (the stack entry
+    /// whose close text is `</name>`); unmatched closers stay
+    /// structural so they never show either.
+    fn close_tag(&mut self, range: Range<usize>, name: &str) {
+        let close_text = format!("</{name}>");
+        if let Some((pair, _, _)) = self
+            .stack
+            .iter()
+            .rev()
+            .find(|(_, _, close)| *close == close_text)
+            .cloned()
+        {
+            self.close(range, pair, false);
+        } else {
+            self.structural(range);
+        }
+    }
+
     fn fixed(&mut self, range: Range<usize>, glyph: &str, literal: bool) {
         if range.is_empty() {
             return;
@@ -303,14 +325,24 @@ impl HiddenMarkup {
             .filter(|seg| seg.kind == SegKind::Text && !seg.display.is_empty())
             .filter_map(|seg| {
                 let open = &seg.style_open;
-                let bold = open.contains("**") || open.contains("__");
+                let bold = open.contains("**")
+                    || open.contains("__")
+                    || open.contains("<b>")
+                    || open.contains("<strong>");
                 let rest = open.replace("**", "").replace("__", "");
                 let style = SpanStyle {
                     bold,
-                    italic: rest.contains('*') || rest.contains('_'),
+                    italic: rest.contains('*')
+                        || rest.contains('_')
+                        || open.contains("<i>")
+                        || open.contains("<em>"),
                     code: open.contains('`'),
-                    strike: open.contains("~~"),
+                    strike: open.contains("~~") || open.contains("<s>") || open.contains("<del>"),
                     link: open.contains('['),
+                    underline: open.contains("<u>"),
+                    highlight: open.contains("==") || open.contains("<mark>"),
+                    sup: open.contains("<sup>"),
+                    sub: open.contains("<sub>"),
                 };
                 (style != SpanStyle::default()).then(|| (seg.display.clone(), style))
             })
@@ -528,7 +560,27 @@ impl HiddenMarkup {
         }
         let (prefix, suffix) = common_affixes(&old, new_display);
         let inserted = &new_display[prefix..new_display.len() - suffix];
-        let target = self.insertion_target(prefix);
+        // Typing at an empty pair's display position (no-selection
+        // format insert: caret inside `<b></b>`/`[[]]`/`<sup></sup>`)
+        // belongs INSIDE the pair, not in the preceding text —
+        // the diff alone cannot tell, the pair's position can.
+        let empty_pair_close = (!inserted.is_empty())
+            .then(|| {
+                self.segs.windows(2).position(|pair| {
+                    pair[0].kind == SegKind::Open
+                        && pair[1].kind == SegKind::Close
+                        && pair[0].pair == pair[1].pair
+                        && pair[0].display.start == prefix
+                        && pair[0].display.is_empty()
+                })
+            })
+            .flatten()
+            .map(|open| open + 1);
+        let target = if empty_pair_close.is_some() {
+            None
+        } else {
+            self.insertion_target(prefix)
+        };
 
         // Emit pieces segment by segment, then clean up marker
         // pairs whose text is gone.
@@ -582,12 +634,15 @@ impl HiddenMarkup {
             });
         }
         if !inserted_done && !inserted.is_empty() {
-            // No visible text to attach to (empty heading/fence):
-            // insert before closing markers, else at the end.
-            let at = pieces
-                .iter()
-                .position(|piece| piece.kind == SegKind::Close)
-                .unwrap_or(pieces.len());
+            // Empty pair at the caret, else no visible text to
+            // attach to (empty heading/fence): insert before the
+            // closing marker, else at the end.
+            let at = empty_pair_close.unwrap_or_else(|| {
+                pieces
+                    .iter()
+                    .position(|piece| piece.kind == SegKind::Close)
+                    .unwrap_or(pieces.len())
+            });
             source_caret = pieces[..at]
                 .iter()
                 .map(|piece| piece.text.len())
@@ -1103,11 +1158,22 @@ fn parse_line_content(builder: &mut Builder, range: Range<usize>, indent: usize)
     let text = &source[range.clone()];
     let quote_prefix = builder.line_prefix.clone().unwrap_or_default();
 
+    // Callout marker `[!note]`: shows as a card title chip,
+    // never raw syntax, while editing the card body.
+    if let Some(inner) = text
+        .strip_prefix("[!")
+        .and_then(|rest| rest.strip_suffix(']'))
+        && !inner.trim().is_empty()
+    {
+        builder.fixed(range.clone(), &format!("▸ {}", inner.trim()), false);
+        return;
+    }
+
     // ATX heading.
     let hashes = text.bytes().take_while(|b| *b == b'#').count();
-    if (1..=6).contains(&hashes)
-        && (text.len() == hashes || text[hashes..].starts_with([' ', '\t']))
-    {
+    // `#标题` (no space, common CJK habit) is a heading too:
+    // rendered as one and edited without the hashes showing.
+    if (1..=6).contains(&hashes) && (text.len() == hashes || !text[hashes..].starts_with('#')) {
         let spaces = text[hashes..].len() - text[hashes..].trim_start_matches([' ', '\t']).len();
         let body_at = range.start + hashes + spaces;
         builder.structural(range.start..body_at);
@@ -1276,6 +1342,13 @@ fn match_code_span(
     plain_start: &mut usize,
 ) -> Option<usize> {
     let source = builder.source;
+    // Empty pair `` from the no-selection inline-code command.
+    if source[at..end].starts_with("``") && !source[at + 2..end].starts_with('`') {
+        flush_plain(builder, *plain_start, at);
+        let pair = builder.open(at..at + 1, "`", false);
+        builder.close(at + 1..at + 2, pair, false);
+        return Some(at + 2);
+    }
     let ticks = source[at..end].bytes().take_while(|b| *b == b'`').count();
     let fence = "`".repeat(ticks);
     let inner_start = at + ticks;
@@ -1287,7 +1360,12 @@ fn match_code_span(
     }
     let inner = &source[inner_start..close];
     if inner.is_empty() {
-        return None;
+        // Empty pair `` `` from the no-selection format command:
+        // folds away, caret/typing lands inside.
+        flush_plain(builder, *plain_start, at);
+        let pair = builder.open(at..inner_start, &fence, false);
+        builder.close(close..after, pair, false);
+        return Some(after);
     }
     flush_plain(builder, *plain_start, at);
     // Markdown trims one framing space pair inside code spans.
@@ -1393,8 +1471,16 @@ fn match_wiki(
     }
     let close = source[at + 2..end].find("]]")? + at + 2;
     let inner = &source[at + 2..close];
-    if inner.is_empty() || inner.contains('\n') {
+    if inner.contains('\n') {
         return None;
+    }
+    if inner.is_empty() {
+        // `[[]]` just inserted: folds away, typing the note
+        // name (with candidate menu) fills it.
+        flush_plain(builder, *plain_start, at);
+        let pair = builder.open(at..at + 2, "]]", false);
+        builder.close(close..close + 2, pair, false);
+        return Some(close + 2);
     }
     flush_plain(builder, *plain_start, at);
     if let Some(pipe) = inner.find('|') {
@@ -1473,7 +1559,18 @@ fn match_angle(
             || inner[name.len()..].starts_with([' ', '\t']))
     {
         flush_plain(builder, *plain_start, at);
-        builder.structural(at..close + 1);
+        // Paired tags (<sup>…</sup>, <u>…</u>) open/close like
+        // emphasis markers: an empty pair folds away and typing
+        // lands inside; the style stack also feeds the live
+        // styled-span overlay. Block tags with attributes
+        // (<div align=…>) stay structural.
+        if inner.starts_with('/') {
+            builder.close_tag(at..close + 1, &name);
+        } else if inner.len() == name.len() {
+            builder.open(at..close + 1, &format!("</{name}>"), false);
+        } else {
+            builder.structural(at..close + 1);
+        }
         return Some(close + 1);
     }
     None
@@ -1498,6 +1595,23 @@ fn match_emphasis(
         '$' => &["$"],
         _ => return None,
     };
+    // Empty pair from the no-selection format command
+    // (`****`, `~~~~`, `====`, `$$`, `**` for italic): folds
+    // away entirely, typing lands inside the markers.
+    for marker in markers {
+        // Single-char markers: `**` is also a bold opener, so it
+        // is an empty italic pair only when no later `**` closes
+        // a bold span on this line.
+        let empty_pair = rest.starts_with(&format!("{marker}{marker}"))
+            && (marker.len() > 1
+                || !rest[marker.len() * 2..].contains(&format!("{marker}{marker}")));
+        if empty_pair {
+            flush_plain(builder, *plain_start, at);
+            let pair = builder.open(at..at + marker.len(), marker, false);
+            builder.close(at + marker.len()..at + marker.len() * 2, pair, false);
+            return Some(at + marker.len() * 2);
+        }
+    }
     for marker in markers {
         if !rest.starts_with(marker) {
             continue;
@@ -1597,6 +1711,16 @@ mod tests {
             display("| 列一 | 列二 |\n| --- | --- |\n| 甲 | 乙 |"),
             "列一\t列二\n甲\t乙"
         );
+        // Empty pairs (no-selection format insert) fold away.
+        assert_eq!(display("前****后"), "前后");
+        assert_eq!(display("<sup></sup>"), "");
+        assert_eq!(display("x<sub>2</sub>"), "x2");
+        assert_eq!(display("[[]]"), "");
+        assert_eq!(display("``"), "");
+        assert_eq!(display("[](url)"), "");
+        // Heading without a space after the hashes.
+        assert_eq!(display("#标题一"), "标题一");
+        assert_eq!(display("##标题二 **粗**"), "标题二 粗");
         // Literal markers that are not markup stay visible.
         assert_eq!(display("2 * 3 = 6"), "2 * 3 = 6");
         assert_eq!(display("a_b_c"), "a_b_c");
@@ -1757,6 +1881,20 @@ mod tests {
             edit("```python\na = 1\n```", "a = 1\n\nb = 2").source,
             "```python\na = 1\n\nb = 2\n```"
         );
+    }
+
+    #[test]
+    fn typing_into_empty_pair_lands_inside() {
+        assert_eq!(edit("<b></b>", "粗").source, "<b>粗</b>");
+        assert_eq!(edit("<sup></sup>", "2").source, "<sup>2</sup>");
+        assert_eq!(edit("[[]]", "笔记").source, "[[笔记]]");
+        assert_eq!(edit("前****后", "前粗后").source, "前**粗**后");
+        // Styled spans carry sup/sub/underline/highlight live.
+        let markup = HiddenMarkup::parse("x<sup>2</sup> <u>线</u> ==光==");
+        let spans = markup.styled_spans();
+        assert!(spans.iter().any(|(_, s)| s.sup));
+        assert!(spans.iter().any(|(_, s)| s.underline));
+        assert!(spans.iter().any(|(_, s)| s.highlight));
     }
 
     #[test]

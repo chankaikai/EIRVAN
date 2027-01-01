@@ -24,12 +24,14 @@ use eirvan_document::{
 use eirvan_i18n::{t, tf};
 use gpui::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Styled as _,
-    Window, div, px,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    input::Input,
+    v_flex,
 };
 
 use super::{Command, EditorView, Mode, TableOpKind};
@@ -124,9 +126,61 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.doc_snapshot(true, cx);
+        // Click feedback for the invisible-state case: no
+        // selection + inline format toggles the format of the
+        // NEXT typed text (Word logic); say so, or it looks
+        // like nothing happened.
+        let empty_inline = matches!(op, FormatOp::Inline(_))
+            && if self.tab().preview_editing.is_some() {
+                self.block_editor.read(cx).selected_range().is_empty()
+            } else {
+                self.tab().editor.read(cx).selected_range().is_empty()
+            };
+        if empty_inline {
+            self.report(t("已切换后续输入格式，直接打字即可，再点一次取消"), cx);
+        }
         if self.folder_active {
             self.report(t("先打开一个文档再使用格式功能"), cx);
             return;
+        }
+        // Block inserts (code/mindmap/mermaid/score/table/rule/
+        // toc) while a preview paragraph holds the caret must
+        // become their OWN block in the document (Typora logic),
+        // not fence text nested inside the paragraph — nested,
+        // the pill bar / live render below never recognised the
+        // block (the mindmap/code "same bug" report). Map the
+        // paragraph selection into document coordinates, leave
+        // paragraph edit, and fall through to the document path
+        // below, which enters the new block for typing.
+        let block_insert = matches!(
+            &op,
+            FormatOp::Template(
+                BlockTemplate::CodeBlock { .. }
+                    | BlockTemplate::MermaidFlowchart
+                    | BlockTemplate::MermaidSequence
+                    | BlockTemplate::HorizontalRule
+                    | BlockTemplate::MathBlock
+            ) | FormatOp::RawBlock(_)
+                | FormatOp::Table(..)
+                | FormatOp::Toc
+        );
+        let mut was_preview_editing = false;
+        if block_insert
+            && let Some(index) = self.tab().preview_editing
+            && let Some(markup) = self.preview_markup.as_ref()
+        {
+            was_preview_editing = true;
+            let display_range = self.block_editor.read(cx).selected_range();
+            let range = markup.display_range_to_source(display_range);
+            let block_start = self.tab().session.block_byte_range(index).start;
+            let doc_range = block_start + range.start..block_start + range.end;
+            self.tab_mut().preview_editing = None;
+            self.tab_mut().preview_edit_insert = false;
+            self.preview_markup = None;
+            let editor = self.tab().editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_selected_range(doc_range, cx);
+            });
         }
         if self.tab().preview_editing.is_some() {
             // WYSIWYG: the block editor holds display text with
@@ -174,7 +228,8 @@ impl EditorView {
                     | BlockTemplate::MermaidFlowchart
                     | BlockTemplate::MermaidSequence
             ) | FormatOp::RawBlock(_)
-        ) && self.tab().mode == Mode::Preview;
+                | FormatOp::Table(..)
+        ) && (self.tab().mode == Mode::Preview || was_preview_editing);
         if new_text != text {
             editor.update(cx, |editor, cx| {
                 editor.set_value(new_text.clone(), window, cx);
@@ -370,9 +425,97 @@ impl EditorView {
         (self.active, range.start, range.end)
     }
 
-    /// Visual table-size picker: hover the grid to choose rows x
-    /// columns, click to insert; +/- steppers customise beyond the
-    /// grid (up to 20 x 12). Modal glass dialog like the others.
+    /// Settings row: preview table row height slider (segment
+    /// track 24..=64px) with a live sample table to try it on.
+    pub(super) fn table_height_settings_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let height = self.shared.settings().clamped_table_row_height();
+        let theme = cx.theme().clone();
+        let mut track = h_flex().gap_0p5().items_center();
+        for step in 0..=10usize {
+            let value = 24. + step as f32 * 4.;
+            let lit = value <= height + 0.1;
+            track = track.child(
+                div()
+                    .id(("table-height-seg", step))
+                    .w(px(16.))
+                    .h(px(10.))
+                    .rounded_full()
+                    .bg(if lit {
+                        theme.primary
+                    } else {
+                        theme.muted.opacity(0.5)
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.dispatch(Command::TableRowHeight(value), window, cx);
+                        }),
+                    ),
+            );
+        }
+        let sample_row = |label: &'static str, header: bool| {
+            h_flex()
+                .items_stretch()
+                .when(header, |this| this.bg(theme.primary.opacity(0.10)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(height))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .child(t(label)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(height))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .border_l_1()
+                        .border_color(theme.border.opacity(0.45))
+                        .child(t("示例")),
+                )
+        };
+        v_flex()
+            .gap_1()
+            .py_1()
+            .child(
+                h_flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .child(div().text_sm().child(t("表格行高")))
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(tf(
+                                "当前 {height}px，预览表格每行高度，点滑杆试",
+                                &[("height", format!("{height:.0}"))],
+                            ))),
+                    )
+                    .child(track),
+            )
+            .child(
+                v_flex()
+                    .rounded(px(super::design::radius::CARD))
+                    .border_1()
+                    .border_color(theme.border.opacity(0.72))
+                    .overflow_hidden()
+                    .child(sample_row("表头", true))
+                    .child(
+                        sample_row("内容", false)
+                            .border_t_1()
+                            .border_color(theme.border.opacity(0.45)),
+                    ),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn table_picker_overlay(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (rows, cols) = self.table_picker.unwrap_or((3, 3));
         let mut grid = v_flex().gap_0p5();
@@ -407,7 +550,15 @@ impl EditorView {
                             MouseButton::Left,
                             cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.dispatch(Command::InsertTable(row, col), window, cx);
+                                this.dispatch(Command::TablePickerHover(row, col), window, cx);
+                            }),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                let (rows, cols) = this.table_picker.unwrap_or((row, col));
+                                this.dispatch(Command::InsertTable(rows, cols), window, cx);
                             }),
                         ),
                 );
@@ -471,6 +622,24 @@ impl EditorView {
             )
             .child(
                 h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(div().text_xs().child(t("行数")))
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .child(Input::new(&self.table_rows_input).cleanable(true).small()),
+                    )
+                    .child(div().text_xs().child(t("列数")))
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .child(Input::new(&self.table_cols_input).cleanable(true).small()),
+                    )
+                    .child(div().text_xs().child(t("填数字后点插入表格"))),
+            )
+            .child(
+                h_flex()
                     .justify_end()
                     .gap_2()
                     .child(
@@ -487,7 +656,32 @@ impl EditorView {
                             .small()
                             .label(t("插入表格"))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.dispatch(Command::InsertTable(rows, cols), window, cx);
+                                // Typed numbers win over the grid
+                                // when they parse in range.
+                                let typed_rows = this
+                                    .table_rows_input
+                                    .read(cx)
+                                    .value()
+                                    .trim()
+                                    .parse::<usize>()
+                                    .ok()
+                                    .filter(|n| (1..=20).contains(n));
+                                let typed_cols = this
+                                    .table_cols_input
+                                    .read(cx)
+                                    .value()
+                                    .trim()
+                                    .parse::<usize>()
+                                    .ok()
+                                    .filter(|n| (1..=12).contains(n));
+                                this.dispatch(
+                                    Command::InsertTable(
+                                        typed_rows.unwrap_or(rows),
+                                        typed_cols.unwrap_or(cols),
+                                    ),
+                                    window,
+                                    cx,
+                                );
                             })),
                     ),
             );

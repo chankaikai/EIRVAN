@@ -527,12 +527,13 @@ impl EditorView {
     // ---- 字体 ----
 
     pub(super) fn set_font_family(&mut self, target: u8, family: String, cx: &mut Context<Self>) {
-        self.shared.update_settings(|settings| {
-            if target == 0 {
-                settings.ui_font_family = family.clone();
-            } else {
-                settings.editor_font_family = family.clone();
-            }
+        self.shared.update_settings(|settings| match target {
+            0 => settings.ui_font_family = family.clone(),
+            2 => settings.cn_heading_font_family = family.clone(),
+            3 => settings.cn_body_font_family = family.clone(),
+            4 => settings.en_heading_font_family = family.clone(),
+            5 => settings.en_body_font_family = family.clone(),
+            _ => settings.editor_font_family = family.clone(),
         });
         self.shared.apply_fonts(cx);
         self.report(tf("已切换字体：{family}", &[("family", family)]), cx);
@@ -540,12 +541,13 @@ impl EditorView {
     }
 
     pub(super) fn clear_font_family(&mut self, target: u8, cx: &mut Context<Self>) {
-        self.shared.update_settings(|settings| {
-            if target == 0 {
-                settings.ui_font_family.clear();
-            } else {
-                settings.editor_font_family.clear();
-            }
+        self.shared.update_settings(|settings| match target {
+            0 => settings.ui_font_family.clear(),
+            2 => settings.cn_heading_font_family.clear(),
+            3 => settings.cn_body_font_family.clear(),
+            4 => settings.en_heading_font_family.clear(),
+            5 => settings.en_body_font_family.clear(),
+            _ => settings.editor_font_family.clear(),
         });
         self.shared.apply_fonts(cx);
         self.report(t("已恢复主题默认字体"), cx);
@@ -632,13 +634,309 @@ impl EditorView {
         cx.notify();
     }
 
+    /// Settings「编辑」字体与排版：中文/英文 × 标题/正文下拉
+    /// (system font list panel), body colour chips, 字号/行距/
+    /// 段距 sliders, per-item reset + reset all. Everything
+    /// applies live to the preview.
+    pub(super) fn font_typography_settings_rows(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let settings = self.shared.settings();
+        let fonts: [(u8, &'static str, String); 4] = [
+            (
+                2,
+                t("中文字体 · 标题"),
+                settings.cn_heading_font_family.clone(),
+            ),
+            (
+                3,
+                t("中文字体 · 正文"),
+                settings.cn_body_font_family.clone(),
+            ),
+            (
+                4,
+                t("英文字体 · 标题"),
+                settings.en_heading_font_family.clone(),
+            ),
+            (
+                5,
+                t("英文字体 · 正文"),
+                settings.en_body_font_family.clone(),
+            ),
+        ];
+        let mut col = v_flex().gap_1();
+        for (target, label, current) in fonts {
+            let shown = if current.is_empty() {
+                t("默认").to_owned()
+            } else {
+                current
+            };
+            col = col.child(
+                h_flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .py_1()
+                    .child(div().flex_1().min_w(px(150.)).text_sm().child(label))
+                    .child(
+                        Button::new(("font-pick", target as usize))
+                            .ghost()
+                            .small()
+                            .flex_none()
+                            .label(format!("{shown} \u{25be}"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.dispatch(Command::OpenFontTarget(target), window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(("font-reset", target as usize))
+                            .ghost()
+                            .xsmall()
+                            .flex_none()
+                            .label(t("重置"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.dispatch(Command::ClearFontFamily(target), window, cx);
+                            })),
+                    ),
+            );
+        }
+        // Body colour chips + reset.
+        let colors: [(&str, &str); 8] = [
+            ("", "默认"),
+            ("#1f2328", "墨黑"),
+            ("#444c56", "深灰"),
+            ("#6a737d", "灰"),
+            ("#0b5394", "深蓝"),
+            ("#137333", "深绿"),
+            ("#a50e0e", "暗红"),
+            ("#7b2d8b", "紫"),
+        ];
+        let mut color_row = h_flex().items_center().flex_wrap().gap_1().py_1().child(
+            div()
+                .flex_1()
+                .min_w(px(150.))
+                .text_sm()
+                .child(t("正文字体颜色")),
+        );
+        for (color_at, (hex, name)) in colors.into_iter().enumerate() {
+            let selected = settings.body_font_color == hex;
+            let value = hex.to_owned();
+            color_row = color_row.child(
+                Button::new(("font-color", color_at))
+                    .ghost()
+                    .xsmall()
+                    .flex_none()
+                    .label(t(name))
+                    .selected(selected)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Command::SetFontColor(value.clone()), window, cx);
+                    })),
+            );
+        }
+        col = col.child(color_row);
+        // Sliders: 字号 / 行距 / 段距 (segment bars, click to set).
+        let sliders: [(u8, &'static str, f32, f32, f32, String); 3] = [
+            (
+                0,
+                t("字号"),
+                settings.editor_font_scale,
+                0.7,
+                2.0,
+                format!("{:.0}%", settings.editor_font_scale * 100.),
+            ),
+            (
+                1,
+                t("行距"),
+                settings.clamped_editor_line_height(),
+                1.1,
+                2.4,
+                format!("{:.1}", settings.clamped_editor_line_height()),
+            ),
+            (
+                2,
+                t("段距"),
+                settings.clamped_paragraph_spacing(),
+                0.,
+                32.,
+                format!("{:.0}px", settings.clamped_paragraph_spacing()),
+            ),
+        ];
+        for (which, label, value, min, max, shown) in sliders {
+            let mut bar = h_flex().gap_0p5().items_center();
+            for seg in 0..20usize {
+                let seg_value = min + (max - min) * (seg as f32 + 1.) / 20.;
+                let lit = value >= seg_value - (max - min) / 40.;
+                bar = bar.child(
+                    div()
+                        .id(("typo-seg", which as usize * 100 + seg))
+                        .w(px(9.))
+                        .h(px(14.))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(if lit {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().muted.opacity(0.6)
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dispatch(Command::TypographySet(which, seg_value), window, cx);
+                        })),
+                );
+            }
+            col = col.child(
+                h_flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .py_1()
+                    .child(div().flex_1().min_w(px(150.)).text_sm().child(label))
+                    .child(bar)
+                    .child(
+                        div()
+                            .w(px(52.))
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(shown),
+                    ),
+            );
+        }
+        col.child(
+            h_flex().py_1().child(
+                Button::new("typo-reset-all")
+                    .ghost()
+                    .small()
+                    .flex_none()
+                    .label(t("字体与排版全部重置"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dispatch(Command::ResetTypographyFonts, window, cx);
+                    })),
+            ),
+        )
+        .into_any_element()
+    }
+
+    /// Settings「编辑」提醒框 DIY: title, colour, add/delete.
+    /// The ribbon 提示卡 dropdown lists exactly these cards.
+    pub(super) fn callout_settings_rows(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let settings = self.shared.settings();
+        let palette: [&str; 8] = [
+            "#0969da", "#1a7f37", "#8250df", "#9a6700", "#cf222e", "#0f766e", "#57606a", "#bf3989",
+        ];
+        let mut col = v_flex().gap_1();
+        for (index, (id, title, color)) in settings.callouts.iter().enumerate() {
+            let swatch = u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0x57606a);
+            let mut row = h_flex()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .py_1()
+                .child(
+                    div()
+                        .w(px(12.))
+                        .h(px(12.))
+                        .rounded_full()
+                        .flex_none()
+                        .bg(gpui::rgb(swatch)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(120.))
+                        .text_sm()
+                        .child(format!("{title}  [!{id}]")),
+                );
+            for (at, hex) in palette.into_iter().enumerate() {
+                let value = hex.to_owned();
+                let selected = color == hex;
+                row = row.child(
+                    div()
+                        .id(("callout-color", index * 100 + at))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .flex_none()
+                        .bg(gpui::rgb(
+                            u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0),
+                        ))
+                        .when(selected, |this| {
+                            this.border_2().border_color(cx.theme().foreground)
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dispatch(Command::CalloutColor(index, value.clone()), window, cx);
+                        })),
+                );
+            }
+            row = row
+                .child(
+                    Button::new(("callout-rename", index))
+                        .ghost()
+                        .xsmall()
+                        .flex_none()
+                        .label(t("改标题"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dispatch(Command::CalloutRenameBegin(index), window, cx);
+                        })),
+                )
+                .child(
+                    Button::new(("callout-delete", index))
+                        .ghost()
+                        .xsmall()
+                        .flex_none()
+                        .label(t("删除"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dispatch(Command::CalloutDelete(index), window, cx);
+                        })),
+                );
+            col = col.child(row);
+        }
+        if self.callout_editing.is_some() {
+            col = col.child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(160.))
+                            .child(Input::new(&self.callout_title_input).cleanable(true)),
+                    )
+                    .child(
+                        Button::new("callout-rename-save")
+                            .primary()
+                            .small()
+                            .flex_none()
+                            .label(t("保存标题"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::CalloutRenameSave, window, cx);
+                            })),
+                    ),
+            );
+        }
+        col.child(
+            h_flex().py_1().child(
+                Button::new("callout-add")
+                    .ghost()
+                    .small()
+                    .flex_none()
+                    .label(t("+ 添加提醒框"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dispatch(Command::CalloutAdd, window, cx);
+                    })),
+            ),
+        )
+        .into_any_element()
+    }
+
     fn fonts_overlay(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let settings = self.shared.settings();
         let target = self.font_target;
-        let current = if target == 0 {
-            settings.ui_font_family.clone()
-        } else {
-            settings.editor_font_family.clone()
+        let current = match target {
+            0 => settings.ui_font_family.clone(),
+            2 => settings.cn_heading_font_family.clone(),
+            3 => settings.cn_body_font_family.clone(),
+            4 => settings.en_heading_font_family.clone(),
+            5 => settings.en_body_font_family.clone(),
+            _ => settings.editor_font_family.clone(),
         };
         let query = self
             .font_search_input
@@ -712,6 +1010,50 @@ impl EditorView {
                             .selected(target == 1)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.dispatch(Command::FontTarget(1), window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("font-target-2")
+                            .ghost()
+                            .small()
+                            .flex_none()
+                            .label(t("中文标题"))
+                            .selected(target == 2)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::FontTarget(2), window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("font-target-3")
+                            .ghost()
+                            .small()
+                            .flex_none()
+                            .label(t("中文正文"))
+                            .selected(target == 3)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::FontTarget(3), window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("font-target-4")
+                            .ghost()
+                            .small()
+                            .flex_none()
+                            .label(t("英文标题"))
+                            .selected(target == 4)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::FontTarget(4), window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("font-target-5")
+                            .ghost()
+                            .small()
+                            .flex_none()
+                            .label(t("英文正文"))
+                            .selected(target == 5)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::FontTarget(5), window, cx);
                             })),
                     )
                     .child(div().flex_1())

@@ -104,10 +104,10 @@ pub(super) fn slider_value_for_key(
 /// the drawer takes the window minus a 16px reveal of the
 /// document behind it, and rows wrap their control below the
 /// text (see `setting_row`).
-pub(super) const SETTINGS_DRAWER_WIDTH: f32 = 480.;
+pub(super) const SETTINGS_DRAWER_WIDTH: f32 = 960.;
 
 pub(super) fn settings_drawer_width(viewport_w: f32) -> f32 {
-    SETTINGS_DRAWER_WIDTH.min((viewport_w - 16.).max(280.))
+    SETTINGS_DRAWER_WIDTH.min((viewport_w - 32.).max(320.))
 }
 
 /// One library entry's painted rectangle (window coordinates),
@@ -443,19 +443,15 @@ mod tests {
 
     #[test]
     fn settings_drawer_width_is_fixed_then_window_bound() {
-        // Normal windows: the designed 480px, whatever the
-        // window width (the old dock panel squeezed settings to
-        // the tab group's width and the nav breakpoint read the
-        // whole viewport, so a wide window with a narrow panel
-        // crushed the content).
-        assert_eq!(settings_drawer_width(1920.), 480.);
-        assert_eq!(settings_drawer_width(800.), 480.);
-        assert_eq!(settings_drawer_width(496.), 480.);
-        // Narrow windows: window minus a 16px reveal, floored so
+        // Claude-desktop-style settings page: left category nav
+        // + right content, designed 960px wide.
+        assert_eq!(settings_drawer_width(1920.), 960.);
+        assert_eq!(settings_drawer_width(1200.), 960.);
+        assert_eq!(settings_drawer_width(800.), 768.);
+        // Narrow windows: window minus a 32px reveal, floored so
         // rows stay operable.
-        assert_eq!(settings_drawer_width(420.), 404.);
-        assert_eq!(settings_drawer_width(300.), 284.);
-        assert_eq!(settings_drawer_width(200.), 280.);
+        assert_eq!(settings_drawer_width(496.), 464.);
+        assert_eq!(settings_drawer_width(300.), 320.);
     }
 
     #[test]

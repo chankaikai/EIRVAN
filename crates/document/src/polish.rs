@@ -114,6 +114,9 @@ pub fn search_matches_pinyin(query: &str, haystack: &str) -> bool {
 /// newlines inside quotes and `|` escaping are handled; ragged rows
 /// are padded, the first row becomes the header.
 pub fn tabular_to_markdown_table(text: &str) -> Option<String> {
+    if text.contains("<table") || text.contains("<TABLE") {
+        return html_table_to_markdown(text);
+    }
     let text = text.trim_end_matches(['\r', '\n']);
     if text.is_empty() {
         return None;
@@ -158,6 +161,94 @@ pub fn tabular_to_markdown_table(text: &str) -> Option<String> {
         out.push_str(&render(row));
     }
     Some(out)
+}
+
+/// `<table>` HTML (copied table markup) -> Markdown table:
+/// rows from `<tr>`, cells from `<td>`/`<th>`, inner tags
+/// stripped, entities decoded, whitespace collapsed.
+pub fn html_table_to_markdown(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut at = 0usize;
+    while let Some(found) = lower[at..].find("<tr") {
+        let row_start = at + found;
+        let row_end = lower[row_start..]
+            .find("</tr>")
+            .map(|end| row_start + end)
+            .unwrap_or(html.len());
+        let row_html = &html[row_start..row_end];
+        let row_lower = &lower[row_start..row_end];
+        let mut cells = Vec::new();
+        let mut cell_at = 0usize;
+        loop {
+            let td = row_lower[cell_at..].find("<td").map(|f| cell_at + f);
+            let th = row_lower[cell_at..].find("<th").map(|f| cell_at + f);
+            let Some(start) = [td, th].into_iter().flatten().min() else {
+                break;
+            };
+            let Some(open_end) = row_html[start..].find('>') else {
+                break;
+            };
+            let inner_start = start + open_end + 1;
+            let inner_end = ["</td>", "</th>"]
+                .iter()
+                .filter_map(|tag| row_lower[inner_start..].find(tag).map(|f| inner_start + f))
+                .min()
+                .unwrap_or(row_html.len());
+            cells.push(strip_html_text(&row_html[inner_start..inner_end]));
+            cell_at = inner_end;
+        }
+        if cells.iter().any(|cell| !cell.is_empty()) {
+            rows.push(cells);
+        }
+        at = row_end + 5;
+        if at >= html.len() {
+            break;
+        }
+    }
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if rows.len() < 2 || cols < 2 {
+        return None;
+    }
+    let render = |row: &[String]| {
+        let cells: Vec<String> = (0..cols)
+            .map(|i| {
+                row.get(i)
+                    .map(|cell| cell.replace('|', "\\|"))
+                    .unwrap_or_default()
+            })
+            .collect();
+        format!("| {} |", cells.join(" | "))
+    };
+    let mut out = render(&rows[0]);
+    out.push('\n');
+    out.push_str(&format!("|{}", " --- |".repeat(cols)));
+    for row in &rows[1..] {
+        out.push('\n');
+        out.push_str(&render(row));
+    }
+    Some(out)
+}
+
+fn strip_html_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn parse_csv(text: &str) -> Vec<Vec<String>> {
@@ -298,6 +389,15 @@ mod tests {
     fn csv_quotes_pipes_and_ragged_rows() {
         let md = tabular_to_markdown_table("a,b\n\"x,y\",p|q\nonly\n").unwrap();
         assert_eq!(md, "| a | b |\n| --- | --- |\n| x,y | p\\|q |\n| only |  |");
+    }
+
+    #[test]
+    fn html_table_becomes_markdown() {
+        let md = tabular_to_markdown_table(
+            "<table><tr><th>姓名</th><th>年龄</th></tr><tr><td>张<b>三</b></td><td>20</td></tr></table>",
+        )
+        .unwrap();
+        assert_eq!(md, "| 姓名 | 年龄 |\n| --- | --- |\n| 张三 | 20 |");
     }
 
     #[test]

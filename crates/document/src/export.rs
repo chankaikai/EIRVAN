@@ -28,6 +28,8 @@ pub enum ExportBlock {
         text: String,
     },
     Quote(String),
+    /// Callout card `> [!note]` + body lines.
+    Callout(String, String),
     Code(String),
     Table(Vec<Vec<String>>),
     Rule,
@@ -144,7 +146,29 @@ pub fn parse_blocks(markdown: &str) -> Vec<ExportBlock> {
         }
         if let Some(rest) = trimmed.strip_prefix('>') {
             flush_para(&mut para, &mut blocks);
-            blocks.push(ExportBlock::Quote(rest.trim().to_owned()));
+            let rest = rest.trim();
+            if let Some(id) = rest
+                .strip_prefix("[!")
+                .and_then(|r| r.strip_suffix(']'))
+                .map(|r| r.trim().to_lowercase())
+                .filter(|id| {
+                    !id.is_empty()
+                        && id
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                })
+            {
+                blocks.push(ExportBlock::Callout(id, String::new()));
+            } else if let Some(ExportBlock::Callout(_, body)) = blocks.last_mut()
+                && !rest.is_empty()
+            {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(rest);
+            } else if !rest.is_empty() {
+                blocks.push(ExportBlock::Quote(rest.to_owned()));
+            }
             continue;
         }
         para.push(trimmed.to_owned());
@@ -159,7 +183,7 @@ pub fn parse_blocks(markdown: &str) -> Vec<ExportBlock> {
 
 fn heading_text(trimmed: &str) -> Option<(u8, String)> {
     let hashes = trimmed.chars().take_while(|c| *c == '#').count();
-    if (1..=6).contains(&hashes) && trimmed[hashes..].starts_with(' ') {
+    if (1..=6).contains(&hashes) && !trimmed[hashes..].starts_with('#') {
         Some((
             hashes as u8,
             trimmed[hashes..]
@@ -252,9 +276,59 @@ pub fn parse_runs(text: &str) -> Vec<Run> {
         if matched {
             continue;
         }
-        if rest.starts_with("![") {
-            // Image: keep alt text only (export does not embed images yet).
-            i += 1;
+        if rest.starts_with("![")
+            && let Some(close) = rest.find("](")
+            && let Some(end) = rest[close..].find(')')
+        {
+            // Image: alt text only (no embedding yet), and the
+            // Obsidian width suffix `|50%` never prints.
+            let alt = rest[2..close].split('|').next().unwrap_or("");
+            if !alt.is_empty() {
+                if !plain.is_empty() {
+                    runs.push((std::mem::take(&mut plain), false, false, false));
+                }
+                runs.push((format!("[图片：{alt}]"), false, false, false));
+            }
+            i += close + end + 1;
+            continue;
+        }
+        if rest.starts_with("[[")
+            && let Some(end) = rest.find("]]")
+        {
+            // Wiki link: alias after | wins, else the target.
+            let inner = &rest[2..end];
+            let shown = inner.rsplit('|').next().unwrap_or(inner);
+            if !plain.is_empty() {
+                runs.push((std::mem::take(&mut plain), false, false, false));
+            }
+            runs.push((shown.to_owned(), false, false, false));
+            i += end + 2;
+            continue;
+        }
+        if rest.starts_with('<')
+            && let Some(end) = rest.find('>')
+        {
+            // Inline HTML (<b>/<u>/<sup>/<mark>/<div align>…):
+            // tags never print, inner text flows as plain runs.
+            let tag = &rest[1..end];
+            if tag
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '/')
+            {
+                i += end + 1;
+                continue;
+            }
+        }
+        if rest.starts_with("[^")
+            && let Some(end) = rest.find(']')
+        {
+            // Footnote reference prints as [n].
+            if !plain.is_empty() {
+                runs.push((std::mem::take(&mut plain), false, false, false));
+            }
+            runs.push((format!("[{}]", &rest[2..end]), false, false, false));
+            i += end + 1;
             continue;
         }
         if rest.starts_with('[')
@@ -318,9 +392,9 @@ pub fn split_slides(doc_title: &str, markdown: &str) -> Vec<Slide> {
                 started = true;
             }
             ExportBlock::Heading(_, text) => current.lines.push(plain_text(&text)),
-            ExportBlock::Paragraph(text) | ExportBlock::Quote(text) => {
-                current.lines.push(plain_text(&text))
-            }
+            ExportBlock::Paragraph(text)
+            | ExportBlock::Quote(text)
+            | ExportBlock::Callout(_, text) => current.lines.push(plain_text(&text)),
             ExportBlock::ListItem { checked, text, .. } => {
                 let mark = match checked {
                     Some(true) => "☑ ",
@@ -456,6 +530,13 @@ pub fn export_docx_with_watermark(
             ExportBlock::Paragraph(text) => {
                 ordered_counter = 0;
                 body.push_str(&docx_paragraph(None, &text, 0));
+            }
+            ExportBlock::Callout(id, text) => {
+                body.push_str(&docx_paragraph(
+                    Some("Quote"),
+                    &format!("[{id}] {text}"),
+                    360,
+                ));
             }
             ExportBlock::Quote(text) => {
                 body.push_str(&docx_paragraph(Some("Quote"), &text, 360));
@@ -660,6 +741,8 @@ struct PdfLine {
     color: (f32, f32, f32),
     /// Quote lines also get the theme quote bar at the left.
     quote: bool,
+    /// Bar/background tint for callout lines.
+    bar: Option<(f32, f32, f32)>,
     /// H1/H2 get a short accent rule under the line.
     accent_rule: bool,
 }
@@ -841,7 +924,7 @@ impl PdfFont {
 /// family and body size. Colours are `(r, g, b)` in 0..=1 and
 /// always painted opaque. `Default` is the old plain look
 /// (white page, black text) so unthemed callers do not change.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PdfTheme {
     pub background: (f32, f32, f32),
     pub foreground: (f32, f32, f32),
@@ -857,6 +940,9 @@ pub struct PdfTheme {
     pub font: PdfFont,
     /// Body text size in points (headings scale from it).
     pub base_size: f32,
+    /// User callout cards (id, title, #rrggbb) so exported
+    /// cards match the preview's titles/colours.
+    pub callouts: Vec<(String, String, String)>,
 }
 
 impl Default for PdfTheme {
@@ -875,6 +961,7 @@ impl Default for PdfTheme {
             table_border: (0.6, 0.6, 0.6),
             font: PdfFont::Sans,
             base_size: 11.0,
+            callouts: Vec::new(),
         }
     }
 }
@@ -941,7 +1028,7 @@ pub fn export_pdf_themed(
     watermark: Option<&Watermark>,
     theme: &PdfTheme,
 ) -> Vec<u8> {
-    let theme = theme.clamped();
+    let theme = theme.clone().clamped();
     let watermark = watermark.and_then(|w| w.normalized());
     let content_w = PAGE_W - MARGIN * 2.0;
     // Flatten to drawable items: text lines, table rows, rules, code bg.
@@ -973,6 +1060,7 @@ pub fn export_pdf_themed(
                 space_before: if i == 0 { space } else { 0.0 },
                 color,
                 quote: false,
+                bar: None,
                 accent_rule: accent_rule && i == 0,
             }));
         }
@@ -1019,6 +1107,63 @@ pub fn export_pdf_themed(
                     false,
                 );
             }
+            ExportBlock::Callout(id, body) => {
+                ordered_counter = 0;
+                let (title, hex) = theme
+                    .callouts
+                    .iter()
+                    .find(|(held, _, _)| held == &id)
+                    .map(|(_, title, color)| (title.clone(), color.clone()))
+                    .unwrap_or_else(|| {
+                        let (title, hex) = match id.as_str() {
+                            "note" => ("提示", "#0969da"),
+                            "tip" => ("技巧", "#1a7f37"),
+                            "important" => ("重要", "#8250df"),
+                            "warning" => ("警告", "#9a6700"),
+                            "caution" => ("注意", "#cf222e"),
+                            "summary" => ("总结", "#0f766e"),
+                            "preface" => ("前言", "#57606a"),
+                            _ => (id.as_str(), "#57606a"),
+                        };
+                        (title.to_owned(), hex.to_owned())
+                    });
+                let color = {
+                    let h = hex.trim_start_matches('#');
+                    let byte = |i: usize| {
+                        u8::from_str_radix(h.get(i..i + 2).unwrap_or("0"), 16).unwrap_or(0) as f32
+                            / 255.
+                    };
+                    (byte(0), byte(2), byte(4))
+                };
+                items.push(Item::Line(PdfLine {
+                    text: title,
+                    size: base,
+                    bold: true,
+                    code: false,
+                    indent: 18.0,
+                    space_before: 8.0,
+                    color,
+                    quote: true,
+                    bar: Some(color),
+                    accent_rule: false,
+                }));
+                for raw in body.lines() {
+                    for line in wrap_text(&plain_text(raw), base, content_w - 18.0) {
+                        items.push(Item::Line(PdfLine {
+                            text: line,
+                            size: base,
+                            bold: false,
+                            code: false,
+                            indent: 18.0,
+                            space_before: 0.0,
+                            color: theme.foreground,
+                            quote: true,
+                            bar: Some(color),
+                            accent_rule: false,
+                        }));
+                    }
+                }
+            }
             ExportBlock::Quote(text) => {
                 for (i, line) in wrap_text(&plain_text(&text), base, content_w - 18.0)
                     .into_iter()
@@ -1033,6 +1178,7 @@ pub fn export_pdf_themed(
                         space_before: if i == 0 { 6.0 } else { 0.0 },
                         color: theme.quote_foreground,
                         quote: true,
+                        bar: None,
                         accent_rule: false,
                     }));
                 }
@@ -1076,6 +1222,7 @@ pub fn export_pdf_themed(
                             space_before: 0.0,
                             color: theme.code_foreground,
                             quote: false,
+                            bar: None,
                             accent_rule: false,
                         }));
                     }
@@ -1120,7 +1267,23 @@ pub fn export_pdf_themed(
                     ));
                 }
                 if line.quote {
-                    stream.push_str(&pdf_color(theme.quote_bar, false));
+                    if let Some(bar) = line.bar {
+                        // Callout tint: colour mixed toward page bg.
+                        let tint = (
+                            bar.0 * 0.10 + theme.background.0 * 0.90,
+                            bar.1 * 0.10 + theme.background.1 * 0.90,
+                            bar.2 * 0.10 + theme.background.2 * 0.90,
+                        );
+                        stream.push_str(&pdf_color(tint, false));
+                        stream.push_str(&format!(
+                            "{:.1} {:.1} {:.1} {:.1} re f\n",
+                            MARGIN,
+                            y - 3.0,
+                            content_w,
+                            leading
+                        ));
+                    }
+                    stream.push_str(&pdf_color(line.bar.unwrap_or(theme.quote_bar), false));
                     stream.push_str(&format!(
                         "{:.1} {:.1} 3.0 {:.1} re f\n",
                         MARGIN + 4.0,
@@ -1355,6 +1518,25 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn pdf_preview_parity_syntax() {
+        // No-space heading, callout, wiki, image width, html.
+        let blocks = parse_blocks(
+            "#标题\n\n> [!warning]\n> 小心 **粗**\n\n正文 [[笔记|别名]] ![图|50%](a.png) <u>下划</u> [^1]",
+        );
+        assert!(matches!(&blocks[0], ExportBlock::Heading(1, t) if t == "标题"));
+        assert!(
+            matches!(&blocks[1], ExportBlock::Callout(id, body) if id == "warning" && body.contains("小心"))
+        );
+        assert_eq!(
+            plain_text("[[笔记|别名]] ![图|50%](a.png) <u>下划</u> [^1]"),
+            "别名 [图片：图] 下划 [1]"
+        );
+        let pdf = export_pdf("t", "> [!warning]\n> 小心");
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(!text.contains("[!warning]"));
     }
 
     #[test]

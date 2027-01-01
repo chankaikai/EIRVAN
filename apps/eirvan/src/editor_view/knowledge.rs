@@ -99,6 +99,7 @@ pub(super) struct BacklinksState {
 pub(super) struct WikiComplete {
     pub(super) query: String,
     pub(super) candidates: Vec<String>,
+    pub(super) selected: usize,
 }
 
 pub(super) struct SpeechState {
@@ -499,24 +500,101 @@ impl EditorView {
 
     // ---- Wiki links ----
 
-    /// Refreshes the `[[` completion popup from the source editor's
-    /// cursor. Called on editor text changes; candidates come from
-    /// a short-lived cache of vault note names.
+    /// Refreshes the `[[` completion popup (Obsidian logic:
+    /// typing `[[` opens note-name candidates, fuzzy-filtered as
+    /// you type, ↑↓/Enter or click to insert `[[name]]`). Works
+    /// in both surfaces: source editor caret, and preview focus
+    /// paragraph (caret mapped into the hidden source). Called
+    /// on text changes; candidates come from a short-lived cache
+    /// of vault note names.
     pub(super) fn update_wiki_completion(&mut self, cx: &mut Context<Self>) {
         if !self.feature("wiki_links", cx) {
             self.wiki_complete = None;
             return;
         }
-        let editor = self.tab().editor.clone();
-        let text = editor.read(cx).value().to_string();
-        let cursor = editor.read(cx).selected_range().end;
+        let (text, cursor) = if self.tab().preview_editing.is_some() {
+            let Some(markup) = self.preview_markup.as_ref() else {
+                self.wiki_complete = None;
+                return;
+            };
+            let caret = self.block_editor.read(cx).selected_range().end;
+            (
+                markup.source().to_owned(),
+                markup.display_to_source_insertion(caret),
+            )
+        } else {
+            let editor = self.tab().editor.clone();
+            (
+                editor.read(cx).value().to_string(),
+                editor.read(cx).selected_range().end,
+            )
+        };
         let Some((_, query)) = wiki_completion_context(&text, cursor) else {
             self.wiki_complete = None;
             return;
         };
         let names = self.wiki_note_names();
         let candidates = wiki_candidates(&query, &names, 8);
-        self.wiki_complete = Some(WikiComplete { query, candidates });
+        let selected = self
+            .wiki_complete
+            .as_ref()
+            .map(|held| held.selected.min(candidates.len().saturating_sub(1)))
+            .unwrap_or(0);
+        self.wiki_complete = Some(WikiComplete {
+            query,
+            candidates,
+            selected,
+        });
+    }
+
+    /// Capture-phase keys for the wiki candidate menu (same
+    /// contract as code completion): navigation/confirm/dismiss
+    /// only, typing passes through and re-filters.
+    pub(super) fn wiki_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.wiki_complete.is_none() {
+            return false;
+        }
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform {
+            return false;
+        }
+        match event.keystroke.key.as_str() {
+            "down" | "up" => {
+                let delta: isize = if event.keystroke.key == "down" { 1 } else { -1 };
+                if let Some(complete) = &mut self.wiki_complete
+                    && !complete.candidates.is_empty()
+                {
+                    let len = complete.candidates.len() as isize;
+                    complete.selected =
+                        (complete.selected as isize + delta).rem_euclid(len) as usize;
+                }
+                cx.notify();
+                true
+            }
+            "enter" | "tab" => {
+                let name = self
+                    .wiki_complete
+                    .as_ref()
+                    .and_then(|complete| complete.candidates.get(complete.selected).cloned());
+                match name {
+                    Some(name) => {
+                        self.dispatch(Command::WikiCompletePick(name), window, cx);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            "escape" => {
+                self.dispatch(Command::CloseWikiComplete, window, cx);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn wiki_note_names(&mut self) -> Vec<String> {
@@ -553,23 +631,26 @@ impl EditorView {
             return;
         }
         if self.tab().preview_editing.is_some() {
-            // WYSIWYG: insert the wiki link into the hidden
-            // source and select its display text, so no `[[ ]]`
-            // syntax ever shows; typing replaces the placeholder
-            // name inside the link.
+            // WYSIWYG + Obsidian logic: insert an EMPTY link
+            // `[[]]` into the hidden source, caret inside it,
+            // candidate menu open — no placeholder word ever
+            // shows as document text; typing the name fuzzy-
+            // filters candidates.
             let Some(markup) = self.preview_markup.as_ref() else {
                 return;
             };
             let source = markup.source().to_owned();
             let display_range = self.block_editor.read(cx).selected_range();
             let range = markup.display_range_to_source(display_range);
-            let placeholder = t("笔记名");
-            let inserted = format!("[[{placeholder}]]");
+            // Selected text becomes the link target (Obsidian:
+            // selecting text then [[ wraps it).
+            let selected = source[range.clone()].to_owned();
+            let inserted = format!("[[{selected}]]");
             let mut next = String::with_capacity(source.len() + inserted.len());
             next.push_str(&source[..range.start]);
             next.push_str(&inserted);
             next.push_str(&source[range.end..]);
-            let selection = range.start + 2..range.start + 2 + placeholder.len();
+            let selection = range.start + 2 + selected.len()..range.start + 2 + selected.len();
             let markup = super::wysiwyg::HiddenMarkup::parse(&next);
             let display = markup.display().to_owned();
             let display_selection =
@@ -582,6 +663,7 @@ impl EditorView {
                 editor.focus(window, cx);
             });
             self.apply_block_source(&next, selection.end, window, cx);
+            self.update_wiki_completion(cx);
             cx.notify();
             return;
         }
@@ -596,6 +678,44 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab().preview_editing.is_some() {
+            let Some(markup) = self.preview_markup.as_ref() else {
+                self.wiki_complete = None;
+                return;
+            };
+            let text = markup.source().to_owned();
+            let caret = self.block_editor.read(cx).selected_range().end;
+            let cursor = markup.display_to_source_insertion(caret);
+            let Some((open, _)) = wiki_completion_context(&text, cursor) else {
+                self.wiki_complete = None;
+                cx.notify();
+                return;
+            };
+            let mut end = cursor;
+            if text[end..].starts_with("]]") {
+                end += 2;
+            }
+            let inserted = format!("[[{name}]]");
+            let mut next = String::with_capacity(text.len() + inserted.len());
+            next.push_str(&text[..open]);
+            next.push_str(&inserted);
+            next.push_str(&text[end..]);
+            let after = open + inserted.len();
+            let markup = super::wysiwyg::HiddenMarkup::parse(&next);
+            let display = markup.display().to_owned();
+            let display_caret = markup.source_to_display(after.min(next.len()));
+            self.preview_markup = Some(markup);
+            let editor = self.block_editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_value(display, window, cx);
+                editor.set_selected_range(display_caret..display_caret, cx);
+                editor.focus(window, cx);
+            });
+            self.wiki_complete = None;
+            self.apply_block_source(&next, after, window, cx);
+            cx.notify();
+            return;
+        }
         let editor = self.tab().editor.clone();
         let text = editor.read(cx).value().to_string();
         let cursor = editor.read(cx).selected_range().end;
@@ -737,7 +857,7 @@ impl EditorView {
                         }),
                     )
                     .child(div().text_xs().child(tf(
-                        "双向链接补全：[[{query}",
+                        "双向链接：[[{query}（↑↓ 选择 · Enter 插入）",
                         &[("query", complete.query.clone())],
                     )))
                     .child(div().flex_1())
@@ -767,10 +887,12 @@ impl EditorView {
         }
         for (index, name) in complete.candidates.iter().enumerate() {
             let name = name.clone();
+            let selected = index == complete.selected;
             panel = panel.child(
                 Button::new(("wiki-candidate", index))
                     .ghost()
                     .small()
+                    .when(selected, |this| this.primary())
                     .label(name.clone())
                     .on_mouse_down(
                         MouseButton::Left,

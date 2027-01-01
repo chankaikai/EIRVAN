@@ -945,11 +945,28 @@ impl EditorView {
                         ),
                 )
                 .child(
-                    div()
-                        .id("ai-fields-scroll")
-                        .max_h(px(300.))
-                        .overflow_y_scroll()
-                        .child(self.ai_fields("ai-panel", cx)),
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(t("模型配置在设置「AI 模型」里，续写与润色共用")),
+                        )
+                        .child(
+                            Button::new("ai-open-model-settings")
+                                .ghost()
+                                .small()
+                                .flex_none()
+                                .icon(gpui_kit_assets::IconName::Settings)
+                                .label(t("模型配置"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dispatch(Command::SettingsCategory(8), window, cx);
+                                })),
+                        ),
                 )
                 .when(running, |this| this.child(self.skeleton_lines(3, cx)))
                 .child(
@@ -998,8 +1015,9 @@ impl EditorView {
         )
     }
 
-    /// AI settings section for the settings page: the same
-    /// detailed fields as the panel.
+    /// AI model configuration, settings「AI 模型」category only
+    /// (connection test included); 续写/润色 share this config
+    /// and their panel only shows status + this entry.
     pub(super) fn ai_settings_section(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         v_flex()
             .gap_2()

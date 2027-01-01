@@ -49,20 +49,47 @@ impl EditorView {
     pub(super) fn pdf_theme(&self) -> PdfTheme {
         let package = self.shared.current_theme();
         let tokens = &package.colors;
+        // Theme tokens may be translucent (glass); composite
+        // over the page background so PDF colours match what
+        // the preview actually shows instead of raw RGB.
+        let bg = eirvan_theme::parse_color(&tokens.background)
+            .map(|(r, g, b, a)| {
+                let base = if (r + g + b) / 3. > 0.5 { 1. } else { 0. };
+                (
+                    r * a + base * (1. - a),
+                    g * a + base * (1. - a),
+                    b * a + base * (1. - a),
+                )
+            })
+            .unwrap_or((1., 1., 1.));
         let rgb = |value: &str, fallback: (f32, f32, f32)| {
             eirvan_theme::parse_color(value)
-                .map(|(r, g, b, _)| (r, g, b))
+                .map(|(r, g, b, a)| {
+                    (
+                        r * a + bg.0 * (1. - a),
+                        g * a + bg.1 * (1. - a),
+                        b * a + bg.2 * (1. - a),
+                    )
+                })
                 .unwrap_or(fallback)
         };
         let settings = self.shared.settings();
-        let family = if !settings.ui_font_family.trim().is_empty() {
-            settings.ui_font_family.as_str()
-        } else {
-            settings.editor_font_family.as_str()
-        };
+        let family = [
+            settings.en_body_font_family.as_str(),
+            settings.cn_body_font_family.as_str(),
+            settings.ui_font_family.as_str(),
+            settings.editor_font_family.as_str(),
+        ]
+        .into_iter()
+        .find(|name| !name.trim().is_empty())
+        .unwrap_or("");
         PdfTheme {
-            background: rgb(&tokens.background, (1., 1., 1.)),
-            foreground: rgb(&tokens.foreground, (0., 0., 0.)),
+            background: bg,
+            foreground: if settings.body_font_color.len() == 7 {
+                rgb(&settings.body_font_color, (0., 0., 0.))
+            } else {
+                rgb(&tokens.foreground, (0., 0., 0.))
+            },
             heading: rgb(&tokens.foreground, (0., 0., 0.)),
             accent: rgb(&tokens.primary, (0.2, 0.4, 0.9)),
             muted: rgb(&tokens.muted_foreground, (0.4, 0.4, 0.4)),
@@ -73,7 +100,8 @@ impl EditorView {
             table_header_background: rgb(&tokens.muted, (0.92, 0.92, 0.92)),
             table_border: rgb(&tokens.border, (0.6, 0.6, 0.6)),
             font: PdfFont::from_family(family),
-            base_size: package.font_size.clamp(9., 13.),
+            base_size: (package.font_size * settings.clamped_editor_font_scale()).clamp(9., 14.),
+            callouts: settings.callouts.clone(),
         }
     }
 
@@ -192,9 +220,19 @@ impl EditorView {
                     },
                 )
             }
+            // NOTE: Hsla::opacity(f) MULTIPLIES alpha, so
+            // opacity(1.) on a translucent glass theme colour
+            // stays translucent — that was the see-through
+            // presentation background. Force alpha to 1.
             None => (
-                cx.theme().background.opacity(1.),
-                cx.theme().foreground.opacity(1.),
+                gpui::Hsla {
+                    a: 1.,
+                    ..cx.theme().background
+                },
+                gpui::Hsla {
+                    a: 1.,
+                    ..cx.theme().foreground
+                },
             ),
         };
         Some(

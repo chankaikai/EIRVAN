@@ -548,6 +548,8 @@ enum Command {
     /// Alt/acrylic) in settings「界面」; dispatch checks the
     /// remote `window_glass` switch like every other entry.
     CycleWindowGlass,
+    /// Settings dropdown direct pick: 0 关闭 1 Mica 2 Mica Alt 3 Acrylic.
+    SetWindowGlass(u8),
     /// Cycle the window-control button group style (Mac dots
     /// left / Mac dots right / Windows caption right) in
     /// settings「界面」. The buttons themselves stay exempt
@@ -584,6 +586,8 @@ enum Command {
     /// Animation suite strength cycle （完整/减弱/关闭）,
     /// settings「界面」→「动画效果」/ tool search.
     CycleAnimationMode,
+    /// Settings dropdown direct pick: 0 完整 1 减弱 2 关闭.
+    SetAnimationMode(u8),
     /// Update popup: 等会更新 (dismiss for this version / ready).
     DismissUpdatePopup,
     /// Update popup: 看说明 expand/collapse release notes.
@@ -799,6 +803,17 @@ enum Command {
     /// Table sync edit on preview block index (add/delete row/col,
     /// column alignment); source and preview stay in sync.
     TableOp(usize, TableOpKind),
+    /// Select a preview table (frame + toolbar); clicking the
+    /// selected table again edits its cells.
+    SelectTable(usize),
+    /// Preview: click an image block to select it; the ratio
+    /// dropdown + 5%..200% slider appear under it.
+    SelectImage(usize),
+    /// Resize image block to percent of column width
+    /// (stored Obsidian-style as `![alt|50%](src)`).
+    ImageResize(usize, u16),
+    /// Preview table row height from settings (px).
+    TableRowHeight(f32),
     /// Toggle a task-list checkbox: (preview block index, line in block).
     ToggleTask(usize, usize),
     /// Code-block pill bar: toggle the language picker for a
@@ -1213,7 +1228,10 @@ enum Command {
     /// stable name ("fold-background", ...).
     ToggleSettingsFold(&'static str),
     ToggleAutoSave,
+    #[allow(dead_code)]
     CycleAutoSaveInterval,
+    /// Settings dropdown direct pick (seconds).
+    SetAutoSaveInterval(u32),
     ToggleAccessibility(u8),
     TogglePerfPanel,
     ClearCaches,
@@ -1235,6 +1253,24 @@ enum Command {
     FontTarget(u8),
     SetFontFamily(u8, String),
     ClearFontFamily(u8),
+    /// Open the system-font dropdown panel for one target:
+    /// 0 界面 1 编辑 2 中文标题 3 中文正文 4 英文标题 5 英文正文.
+    OpenFontTarget(u8),
+    /// Document body font colour (#rrggbb, empty = theme).
+    SetFontColor(String),
+    /// Typography slider: 0 字号比例 1 行距 2 段距px.
+    TypographySet(u8, f32),
+    /// Reset fonts + colour + 字号/行距/段距 to defaults.
+    ResetTypographyFonts,
+    /// Insert a callout card by id (ribbon 提示卡 dropdown).
+    CalloutInsert(String),
+    /// Settings callout DIY: add / delete / recolour / rename
+    /// (rename reads the settings title input).
+    CalloutAdd,
+    CalloutDelete(usize),
+    CalloutColor(usize, String),
+    CalloutRenameBegin(usize),
+    CalloutRenameSave,
     ImportFont,
     DeleteImportedFont(String),
     OpenPrintPreview,
@@ -1360,7 +1396,7 @@ impl Command {
             Command::ClosePanel(_) => "dock",
             Command::ToggleTabOverflow => "multi_tab",
             Command::ToggleRibbonPin => "ribbon_pin",
-            Command::CycleWindowGlass => "window_glass",
+            Command::CycleWindowGlass | Command::SetWindowGlass(_) => "window_glass",
             Command::CycleWindowControlStyle | Command::SetWindowControlStyle(_) => {
                 "window_controls"
             }
@@ -1394,7 +1430,7 @@ impl Command {
             Command::CheckUpdates | Command::DownloadUpdate | Command::RestartUpdate => {
                 "check_updates"
             }
-            Command::CycleAnimationMode => "animations",
+            Command::CycleAnimationMode | Command::SetAnimationMode(_) => "animations",
             Command::DismissUpdatePopup | Command::ToggleUpdateNotes => "update_popup",
             Command::OpenGuide
             | Command::GuideNext
@@ -1536,6 +1572,9 @@ impl Command {
             | Command::TablePickerHover(..)
             | Command::InsertTable(..)
             | Command::TableOp(..)
+            | Command::SelectTable(_)
+            | Command::SelectImage(_)
+            | Command::ImageResize(..)
             | Command::ToggleTask(..) => "markdown_format",
             Command::CodeLangToggle(_)
             | Command::CodeLangPick(..)
@@ -1804,6 +1843,15 @@ impl Command {
             | Command::FontStep(_)
             | Command::LineHeightStep(_)
             | Command::TypographyPreset(_)
+            | Command::TableRowHeight(_)
+            | Command::TypographySet(..)
+            | Command::ResetTypographyFonts
+            | Command::CalloutInsert(_)
+            | Command::CalloutAdd
+            | Command::CalloutDelete(_)
+            | Command::CalloutColor(..)
+            | Command::CalloutRenameBegin(_)
+            | Command::CalloutRenameSave
             | Command::TypographyReset => "typography",
             Command::OpenDocProperties
             | Command::CloseDocProperties
@@ -1825,7 +1873,9 @@ impl Command {
             Command::SettingsCategory(_)
             | Command::ClearSettingsSearch
             | Command::ToggleSettingsFold(_) => "settings",
-            Command::ToggleAutoSave | Command::CycleAutoSaveInterval => "auto_save",
+            Command::ToggleAutoSave
+            | Command::CycleAutoSaveInterval
+            | Command::SetAutoSaveInterval(_) => "auto_save",
             Command::ToggleAccessibility(_) => "accessibility",
             Command::TogglePerfPanel | Command::ClearCaches => "performance_panel",
             Command::OpenOnboarding | Command::OnboardingNext | Command::FinishOnboarding => {
@@ -1838,6 +1888,8 @@ impl Command {
             | Command::FontTarget(_)
             | Command::SetFontFamily(..)
             | Command::ClearFontFamily(_)
+            | Command::OpenFontTarget(_)
+            | Command::SetFontColor(_)
             | Command::ImportFont
             | Command::DeleteImportedFont(_) => "font_manager",
             Command::OpenPrintPreview
@@ -2187,6 +2239,34 @@ fn parse_active_time_bias(output: &str) -> Option<i64> {
 /// period can be an hour off). `TZ` in simple `UTC+8`/`CST-8` form
 /// is honoured first; anything unresolvable falls back to UTC
 /// rather than guessing.
+/// Version timestamp for the time-machine panel: relative for
+/// recent, local date+clock for older.
+fn version_time_label(created_at_ms: u64) -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|held| held.as_millis() as u64)
+        .unwrap_or(created_at_ms);
+    let age_secs = now_ms.saturating_sub(created_at_ms) / 1000;
+    if age_secs < 60 {
+        return t("刚刚").to_owned();
+    }
+    if age_secs < 3600 {
+        return tf("{n} 分钟前", &[("n", (age_secs / 60).to_string())]);
+    }
+    let local_secs = (created_at_ms / 1000) as i64 + local_utc_offset_secs();
+    let days = local_secs.div_euclid(86_400);
+    let secs = local_secs.rem_euclid(86_400);
+    let (year, month, day) = eirvan_document::productivity::civil_from_days(days);
+    if age_secs < 86_400 {
+        return format!("{:02}:{:02}", secs / 3600, (secs % 3600) / 60);
+    }
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60
+    )
+}
+
 fn local_utc_offset_secs() -> i64 {
     static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *OFFSET.get_or_init(|| {
@@ -3205,6 +3285,16 @@ pub struct EditorView {
     /// Table size picker open: hovered (rows, cols) for the visual
     /// grid; custom row/col counts use the same state.
     table_picker: Option<(usize, usize)>,
+    /// Numeric row/col inputs beside the picker grid.
+    table_rows_input: Entity<InputState>,
+    table_cols_input: Entity<InputState>,
+    /// Preview table currently selected (toolbar target).
+    selected_table: Option<usize>,
+    /// Preview image currently selected (size toolbar target).
+    selected_image: Option<usize>,
+    /// Settings callout rename input + row being renamed.
+    callout_title_input: Entity<InputState>,
+    callout_editing: Option<usize>,
     /// Last seen editor selection (tab, start, end) for realtime
     /// word-count refresh; the component has no selection event.
     selection_sig: (usize, usize, usize),
@@ -3249,6 +3339,8 @@ pub struct EditorView {
     /// auto-save does not spam the status bar per document.
     last_autosave: Option<std::time::Instant>,
     quiet_save: bool,
+    /// Last automatic writing-history snapshot （时光机）.
+    last_auto_version: Option<std::time::Instant>,
     /// Performance panel: smoothed frame interval + first-frame
     /// startup time (ms since shared state creation).
     perf_last_frame: Option<std::time::Instant>,
@@ -3904,6 +3996,7 @@ impl EditorView {
                 if matches!(event, InputEvent::Change) {
                     this.apply_block_edit(&block_editor.read(cx).value(), window, cx);
                     this.update_code_completion_preview(cx);
+                    this.update_wiki_completion(cx);
                 }
             },
         );
@@ -3927,6 +4020,21 @@ impl EditorView {
                 }
             },
         );
+        let table_rows_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(t("行数"))
+        });
+        let table_cols_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(t("列数"))
+        });
+        let callout_title_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(t("提醒框标题"))
+        });
         let name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .context_menu(false)
@@ -4656,6 +4764,12 @@ impl EditorView {
             ribbon: RibbonTab::Home,
             ribbon_peek: false,
             table_picker: None,
+            table_rows_input,
+            table_cols_input,
+            selected_table: None,
+            selected_image: None,
+            callout_title_input,
+            callout_editing: None,
             selection_sig: (0, 0, 0),
             settings_open: false,
             settings_category: 0,
@@ -4679,6 +4793,7 @@ impl EditorView {
             snapshots_cache: Vec::new(),
             notif_filter: 0,
             last_autosave: None,
+            last_auto_version: None,
             quiet_save: false,
             perf_last_frame: None,
             perf_frame_ms: 0.,
@@ -5151,6 +5266,7 @@ impl EditorView {
                         this.typing_click(cx);
                         this.check_word_goal(cx);
                         this.record_writing(tab_id, cx);
+                        this.maybe_auto_version(cx);
                         if this
                             .tabs
                             .get(this.active)
@@ -8194,6 +8310,26 @@ impl EditorView {
                 );
                 cx.notify();
             }
+            Command::SetWindowGlass(which) => {
+                let glass = match which {
+                    0 => eirvan_settings::WindowGlass::Off,
+                    2 => eirvan_settings::WindowGlass::MicaAlt,
+                    3 => eirvan_settings::WindowGlass::Acrylic,
+                    _ => eirvan_settings::WindowGlass::Mica,
+                };
+                self.shared.update_settings(|settings| {
+                    settings.window_glass = glass;
+                });
+                self.shared.apply_selected_theme(cx);
+                self.report(
+                    tf(
+                        "真毛玻璃：{material}",
+                        &[("material", glass.label().to_owned())],
+                    ),
+                    cx,
+                );
+                cx.notify();
+            }
             Command::CycleWindowGlass => {
                 let glass = self.shared.settings().window_glass.next();
                 self.shared.update_settings(|settings| {
@@ -8350,6 +8486,22 @@ impl EditorView {
                 cx.notify();
             }
             Command::CycleAnimationMode => self.cycle_animation_mode(cx),
+            Command::SetAnimationMode(which) => {
+                let mode = match which {
+                    1 => eirvan_settings::AnimationMode::Reduced,
+                    2 => eirvan_settings::AnimationMode::Off,
+                    _ => eirvan_settings::AnimationMode::Full,
+                };
+                self.shared
+                    .update_settings(|settings| settings.animation_mode = mode);
+                self.sync_motion_global(cx);
+                self.report(
+                    tf("动画效果：{mode}", &[("mode", mode.label().to_owned())]),
+                    cx,
+                );
+                self.shared.notify_all(cx);
+                cx.notify();
+            }
             Command::DismissUpdatePopup => self.dismiss_update_popup(cx),
             Command::ToggleUpdateNotes => {
                 let open = !self.shared.update_notes_open.get();
@@ -9543,6 +9695,10 @@ impl EditorView {
             Command::InsertToc => self.apply_format(markdown_format::FormatOp::Toc, window, cx),
             Command::OpenTablePicker => {
                 self.table_picker = Some((3, 3));
+                let rows = self.table_rows_input.clone();
+                let cols = self.table_cols_input.clone();
+                rows.update(cx, |input, cx| input.set_value("3", window, cx));
+                cols.update(cx, |input, cx| input.set_value("3", window, cx));
                 cx.notify();
             }
             Command::TablePickerHover(rows, cols) => {
@@ -9554,6 +9710,45 @@ impl EditorView {
                 self.apply_format(markdown_format::FormatOp::Table(rows, cols), window, cx);
             }
             Command::TableOp(index, op) => self.table_op(index, op, window, cx),
+            Command::SelectTable(index) => {
+                self.selected_table = Some(index);
+                self.report(
+                    t("已选中表格：下方工具栏可增删行列，再点一次表格编辑单元格"),
+                    cx,
+                );
+                cx.notify();
+            }
+            Command::SelectImage(index) => {
+                self.selected_image = Some(index);
+                self.report(
+                    t("已选中图片：下方可选比例或拖滑块调大小，再点一次编辑说明文字"),
+                    cx,
+                );
+                cx.notify();
+            }
+            Command::ImageResize(index, percent) => {
+                if let Some(block) = self.tab().session.blocks().get(index).cloned()
+                    && let Some(next) =
+                        markdown_preview::set_image_percent(block.text.trim(), percent)
+                {
+                    self.selected_image = Some(index);
+                    self.replace_block(index, &next, window, cx);
+                    self.report(
+                        tf(
+                            "图片大小：{percent}%",
+                            &[("percent", percent.clamp(5, 200).to_string())],
+                        ),
+                        cx,
+                    );
+                }
+                cx.notify();
+            }
+            Command::TableRowHeight(height) => {
+                self.shared.update_settings(|settings| {
+                    settings.table_row_height = height.clamp(24., 64.);
+                });
+                cx.notify();
+            }
             Command::ToggleTask(index, line) => self.toggle_task(index, line, window, cx),
             Command::CodeLangToggle(index) => self.code_lang_toggle(index, window, cx),
             Command::CodeLangPick(index, language_id) => {
@@ -10563,7 +10758,7 @@ impl EditorView {
             Command::PhraseFromSelection => self.phrase_from_selection(window, cx),
             Command::PhraseDelete(name) => self.phrase_delete(&name, cx),
             Command::SettingsCategory(category) => {
-                self.settings_category = category.min(7);
+                self.settings_category = category.min(8);
                 if !self.settings_open {
                     self.open_settings_drawer(window, cx);
                 }
@@ -10588,6 +10783,14 @@ impl EditorView {
             }
             Command::ToggleAutoSave => self.toggle_auto_save(cx),
             Command::CycleAutoSaveInterval => self.cycle_auto_save_interval(cx),
+            Command::SetAutoSaveInterval(secs) => {
+                let secs = secs.clamp(5, 3600);
+                self.shared.update_settings(|settings| {
+                    settings.auto_save_interval_secs = secs;
+                });
+                self.shared.notify_all(cx);
+                cx.notify();
+            }
             Command::ToggleAccessibility(which) => self.toggle_accessibility(which, window, cx),
             Command::TogglePerfPanel => self.toggle_perf_panel(cx),
             Command::ClearCaches => self.clear_caches(cx),
@@ -10597,14 +10800,115 @@ impl EditorView {
             Command::ToggleDarkSchedule => self.toggle_dark_schedule(cx),
             Command::DarkScheduleHours(start, end) => self.dark_schedule_hours(start, end, cx),
             Command::CycleScheduleTheme(dark) => self.cycle_schedule_theme(dark, cx),
+            Command::CalloutInsert(id) => {
+                let body = format!("> [!{id}]\n> ");
+                self.apply_format(markdown_format::FormatOp::RawBlock(body), window, cx);
+                self.report(t("已插入提醒框，直接在框里写内容"), cx);
+            }
+            Command::CalloutAdd => {
+                self.shared.update_settings(|settings| {
+                    let n = settings.callouts.len() + 1;
+                    settings.callouts.push((
+                        format!("custom{n}"),
+                        format!("自定义{n}"),
+                        "#0969da".to_owned(),
+                    ));
+                });
+                self.shared.notify_all(cx);
+                cx.notify();
+            }
+            Command::CalloutDelete(index) => {
+                self.shared.update_settings(|settings| {
+                    if index < settings.callouts.len() {
+                        settings.callouts.remove(index);
+                    }
+                });
+                self.callout_editing = None;
+                self.shared.notify_all(cx);
+                cx.notify();
+            }
+            Command::CalloutColor(index, color) => {
+                self.shared.update_settings(|settings| {
+                    if let Some(entry) = settings.callouts.get_mut(index) {
+                        entry.2 = color;
+                    }
+                });
+                self.shared.notify_all(cx);
+                cx.notify();
+            }
+            Command::CalloutRenameBegin(index) => {
+                self.callout_editing = Some(index);
+                if let Some((_, title, _)) = self.shared.settings().callouts.get(index).cloned() {
+                    let input = self.callout_title_input.clone();
+                    input.update(cx, |input, cx| input.set_value(title, window, cx));
+                }
+                cx.notify();
+            }
+            Command::CalloutRenameSave => {
+                let title = self
+                    .callout_title_input
+                    .read(cx)
+                    .value()
+                    .to_string()
+                    .trim()
+                    .to_owned();
+                if let Some(index) = self.callout_editing.take()
+                    && !title.is_empty()
+                {
+                    self.shared.update_settings(|settings| {
+                        if let Some(entry) = settings.callouts.get_mut(index) {
+                            entry.1 = title;
+                        }
+                    });
+                    self.shared.notify_all(cx);
+                }
+                cx.notify();
+            }
             Command::OpenFontManager => self.open_plus_panel(workspace_plus::PlusPanel::Fonts, cx),
             Command::ClosePlusPanel => self.close_plus_panel(cx),
             Command::FontTarget(target) => {
-                self.font_target = target.min(1);
+                self.font_target = target.min(5);
                 cx.notify();
             }
             Command::SetFontFamily(target, family) => self.set_font_family(target, family, cx),
             Command::ClearFontFamily(target) => self.clear_font_family(target, cx),
+            Command::OpenFontTarget(target) => {
+                self.font_target = target.min(5);
+                self.open_plus_panel(workspace_plus::PlusPanel::Fonts, cx);
+            }
+            Command::SetFontColor(color) => {
+                self.shared.update_settings(|settings| {
+                    settings.body_font_color = color;
+                });
+                self.shared.notify_all(cx);
+                cx.notify();
+            }
+            Command::TypographySet(which, value) => {
+                self.shared.update_settings(|settings| match which {
+                    0 => settings.editor_font_scale = value.clamp(0.7, 2.0),
+                    1 => settings.editor_line_height = value.clamp(1.1, 2.4),
+                    _ => settings.paragraph_spacing = value.clamp(0., 32.),
+                });
+                self.shared.notify_all(cx);
+                cx.notify();
+            }
+            Command::ResetTypographyFonts => {
+                self.shared.update_settings(|settings| {
+                    settings.ui_font_family.clear();
+                    settings.editor_font_family.clear();
+                    settings.cn_heading_font_family.clear();
+                    settings.cn_body_font_family.clear();
+                    settings.en_heading_font_family.clear();
+                    settings.en_body_font_family.clear();
+                    settings.body_font_color.clear();
+                    settings.editor_font_scale = 1.0;
+                    settings.editor_line_height = 1.6;
+                    settings.paragraph_spacing = 4.;
+                });
+                self.shared.apply_fonts(cx);
+                self.report(t("字体与排版已重置"), cx);
+                cx.notify();
+            }
             Command::ImportFont => self.import_font(window, cx),
             Command::DeleteImportedFont(file) => self.delete_imported_font(file, cx),
             Command::OpenPrintPreview => {
@@ -10903,6 +11207,7 @@ impl EditorView {
             None => display.len(),
         };
         self.preview_markup = Some(markup);
+        self.selected_table = None;
         self.tab_mut().preview_editing = Some(index);
         self.tab_mut().preview_edit_insert = insert;
         if index < self.tab().preview_items.get() {
@@ -11098,6 +11403,7 @@ impl EditorView {
         }
         let tab_id = self.tab().id;
         self.record_writing(tab_id, cx);
+        self.maybe_auto_version(cx);
         // Sync the source editor with a ranged replace of just
         // this block, keeping its caret where it was; its Change
         // event sees identical text (text_eq) and does not loop.
@@ -11613,9 +11919,14 @@ impl EditorView {
         }
     }
 
-    /// Excel/WPS copy -> Markdown table at the cursor. Ordinary
-    /// Ctrl+V is untouched; this is the explicit command (tool
-    /// search 「表格粘贴」/ bgzt).
+    /// Table copied from another app (Excel/WPS/Word/browser:
+    /// TSV text, CSV, or `<table>` HTML) -> themed Markdown
+    /// table at the caret. Ordinary Ctrl+V with tabular
+    /// clipboard content routes here too (root capture key);
+    /// non-tabular paste is untouched. Preview inserts into the
+    /// focus paragraph's hidden source; source inserts at the
+    /// source caret. Blank lines around it so it is its own
+    /// block and renders as a table at once.
     fn paste_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = cx
             .read_from_clipboard()
@@ -11623,8 +11934,49 @@ impl EditorView {
             .unwrap_or_default();
         match eirvan_document::tabular_to_markdown_table(&text) {
             Some(table) => {
-                let editor = self.tab().editor.clone();
-                editor.update(cx, |e, cx| e.insert(table, window, cx));
+                if self.tab().preview_editing.is_some() {
+                    let Some(markup) = self.preview_markup.as_ref() else {
+                        return;
+                    };
+                    let source = markup.source().to_owned();
+                    let display_range = self.block_editor.read(cx).selected_range();
+                    let range = markup.display_range_to_source(display_range);
+                    let prefix = if range.start == 0 || source[..range.start].ends_with("\n\n") {
+                        ""
+                    } else if source[..range.start].ends_with('\n') {
+                        "\n"
+                    } else {
+                        "\n\n"
+                    };
+                    let suffix =
+                        if range.end >= source.len() || source[range.end..].starts_with("\n\n") {
+                            ""
+                        } else if source[range.end..].starts_with('\n') {
+                            "\n"
+                        } else {
+                            "\n\n"
+                        };
+                    let inserted = format!("{prefix}{table}{suffix}");
+                    let mut next = String::with_capacity(source.len() + inserted.len());
+                    next.push_str(&source[..range.start]);
+                    next.push_str(&inserted);
+                    next.push_str(&source[range.end..]);
+                    let caret = range.start + inserted.len();
+                    let markup = wysiwyg::HiddenMarkup::parse(&next);
+                    let display = markup.display().to_owned();
+                    let display_caret = markup.source_to_display(caret.min(next.len()));
+                    self.preview_markup = Some(markup);
+                    let editor = self.block_editor.clone();
+                    editor.update(cx, |editor, cx| {
+                        editor.set_value(display, window, cx);
+                        editor.set_selected_range(display_caret..display_caret, cx);
+                        editor.focus(window, cx);
+                    });
+                    self.apply_block_source(&next, caret, window, cx);
+                } else {
+                    let editor = self.tab().editor.clone();
+                    editor.update(cx, |e, cx| e.insert(format!("\n\n{table}\n\n"), window, cx));
+                }
                 self.report(t("已把剪贴板表格粘贴为 Markdown 表格"), cx);
             }
             None => self.report(t("剪贴板里没有表格（先在 Excel 里复制几行几列再试）"), cx),
@@ -11695,6 +12047,26 @@ impl EditorView {
             t("内容没有变化")
         };
         self.report(message, cx);
+    }
+
+    /// Writing-history auto-snapshot (Obsidian File Recovery
+    /// logic: periodic snapshots while writing, restore any):
+    /// at most one per minute, only when content changed since
+    /// the last version (commit dedups). Paragraph rollback and
+    /// whole-document rollback read the same versions.
+    fn maybe_auto_version(&mut self, cx: &Context<Self>) {
+        if !self.feature("history", cx) || self.folder_active {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if self
+            .last_auto_version
+            .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_secs(60))
+        {
+            return;
+        }
+        self.last_auto_version = Some(now);
+        self.tab_mut().session.commit_version(t("写作自动记录"));
     }
 
     fn restore(&mut self, version: VersionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -13824,7 +14196,10 @@ impl EditorView {
             .rounded(px(design::radius::PANEL))
             .border_1()
             .border_color(cx.theme().border.opacity(design::hairline::SHELL))
-            .bg(cx.theme().popover.opacity(1.))
+            .bg(gpui::Hsla {
+                a: 1.,
+                ..cx.theme().popover
+            })
             .shadow_md();
         let feature_on = self.feature(
             match kind {
@@ -14498,9 +14873,9 @@ impl EditorView {
                         Command::OpenAiWriting,
                     ),
                     (
-                        t("AI 接入设置"),
+                        t("AI 模型配置"),
                         "ai settings provider endpoint model api key context temperature timeout stream test connection 接入 设置 服务商 接口地址 模型 上下文长度 发送范围 温度 超时 流式输出 测试连接",
-                        Command::SettingsCategory(2),
+                        Command::SettingsCategory(8),
                     ),
                     (
                         t("选中文字自动翻译"),
@@ -15767,6 +16142,12 @@ impl EditorView {
                     cx,
                 ),
                 self.ribbon_group_rows(
+                    t("提示卡"),
+                    compact,
+                    vec![vec![self.callout_ribbon_button(cx)]],
+                    cx,
+                ),
+                self.ribbon_group_rows(
                     t("代码"),
                     compact,
                     vec![
@@ -16690,6 +17071,52 @@ impl EditorView {
                         },
                     )
                     .into_any_element()
+            }))
+    }
+
+    /// 提示卡 ribbon button: dropdown of the user's callout
+    /// cards (settings DIY), click inserts the card.
+    fn callout_ribbon_button(&self, cx: &mut Context<Self>) -> Button {
+        motion::press_feedback(Button::new("ins-callout"), self.motion_mode(cx))
+            .ghost()
+            .h(px(design::spacing::RIBBON_ROW_H))
+            .min_w(px(48.))
+            .px_1()
+            .tooltip(t("提示卡"))
+            .accessibility_label(t("提示卡"))
+            .child(
+                v_flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_0()
+                            .child(
+                                Icon::new(gpui_kit_assets::IconName::MessageSquare)
+                                    .with_size(px(14.)),
+                            )
+                            .child(
+                                Icon::new(gpui_kit_assets::IconName::ChevronDown)
+                                    .with_size(px(10.)),
+                            ),
+                    )
+                    .when(self.shared.settings().ribbon_labels, |this| {
+                        this.child(div().text_xs().whitespace_nowrap().child(t("提示卡")))
+                    }),
+            )
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                let position = event.position();
+                this.dispatch(
+                    Command::GlassMenuAt(
+                        GlassMenuKind::Callouts,
+                        position.x.as_f32(),
+                        position.y.as_f32() + 20.,
+                    ),
+                    window,
+                    cx,
+                );
             }))
     }
 
@@ -20072,29 +20499,56 @@ impl EditorView {
 
     fn history_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let total = self.tab().session.versions().len();
+        let theme = cx.theme().clone();
         // Virtualized rows (see visible_list_range): version
-        // counts grow with every save, and building every row
-        // each frame taxed workspace resize/animation frames.
-        // Rows are newest-first, so display row r is version
-        // total-1-r. Pitch = small button (28) + gap_1 (4).
+        // counts grow with every save/auto-snapshot, and building
+        // every row each frame taxed resize/animation frames.
+        // Rows newest-first; pitch = row card (44) + gap_1 (4).
         let (range_start, range_end) = visible_list_range(
             total,
             -self.history_scroll.offset().y.as_f32(),
             self.viewport_h,
-            32.,
+            48.,
         );
         let rows: Vec<_> = (range_start..range_end)
             .map(|row| {
                 let index = total - 1 - row;
                 let version = &self.tab().session.versions()[index];
                 let id = version.id;
-                Button::new(("version", index))
-                    .ghost()
-                    .small()
-                    .label(format!("#{} {}", index + 1, version.label))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.dispatch(Command::RestoreVersion(id), window, cx);
-                    }))
+                let label = version.label.clone();
+                let when = version_time_label(version.created_at_ms);
+                let blocks = version.blocks.len();
+                h_flex()
+                    .id(("version-row", index))
+                    .h(px(44.))
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .rounded(px(design::radius::CARD))
+                    .border_1()
+                    .border_color(theme.border.opacity(design::hairline::SHELL))
+                    .bg(theme.popover.opacity(0.55))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().child(format!("#{} {label}", index + 1)))
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(tf(
+                                "{when} · {blocks} 段",
+                                &[("when", when), ("blocks", blocks.to_string())],
+                            ))),
+                    )
+                    .child(
+                        Button::new(("version-restore", index))
+                            .ghost()
+                            .small()
+                            .flex_none()
+                            .icon(gpui_kit_assets::IconName::Clock)
+                            .label(t("回滚"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.dispatch(Command::RestoreVersion(id), window, cx);
+                            })),
+                    )
             })
             .collect();
         v_flex()
@@ -20116,6 +20570,7 @@ impl EditorView {
             .child(
                 h_flex()
                     .items_center()
+                    .gap_1()
                     .child(
                         div()
                             .flex_1()
@@ -20124,6 +20579,16 @@ impl EditorView {
                                 "时光机 · {total} 个版本",
                                 &[("total", (total).to_string())],
                             )),
+                    )
+                    .child(
+                        Button::new("history-record")
+                            .ghost()
+                            .xsmall()
+                            .icon(gpui_kit_assets::IconName::Plus)
+                            .label(t("记录版本"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::SaveVersion, window, cx);
+                            })),
                     )
                     .child(
                         Button::new("close-history")
@@ -20136,15 +20601,25 @@ impl EditorView {
                             })),
                     ),
             )
+            .when(total == 0, |this| {
+                this.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(t(
+                            "还没有版本。写作时每分钟自动记录一次，也可点「记录版本」手动存；回滚整篇点版本行右侧，单段回滚右键段落选「段落历史」。",
+                        )),
+                )
+            })
             .when(range_start > 0, |this| {
-                this.child(div().flex_none().h(px(range_start as f32 * 32. - 4.)))
+                this.child(div().flex_none().h(px(range_start as f32 * 48. - 4.)))
             })
             .children(rows)
             .when(range_end < total, |this| {
                 this.child(
                     div()
                         .flex_none()
-                        .h(px((total - range_end) as f32 * 32. - 4.)),
+                        .h(px((total - range_end) as f32 * 48. - 4.)),
                 )
             })
     }
@@ -21729,6 +22204,17 @@ impl EditorView {
         let code_query = self.code_lang_search.read(cx).value().to_string();
         let code_motion = self.code_motion_ctx(cx);
         let code_blocks_on = self.feature("code_blocks", cx);
+        let table_row_h = settings.clamped_table_row_height();
+        let heading_font = self.doc_font(true);
+        let body_font = self.doc_font(false);
+        let body_color = u32::from_str_radix(settings.body_font_color.trim_start_matches('#'), 16)
+            .ok()
+            .filter(|_| settings.body_font_color.len() == 7)
+            .map(rgb);
+        let paragraph_gap = settings.clamped_paragraph_spacing();
+        let callout_defs = settings.callouts.clone();
+        let selected_table = self.selected_table;
+        let selected_image = self.selected_image;
         // Diagnostics for the focus paragraph while it is a
         // code block (shown under the textarea, live).
         // Focus code block (hidden source; the editor holds
@@ -21865,6 +22351,14 @@ impl EditorView {
                                             gpui::HighlightStyle {
                                                 color: Some(if style.link {
                                                     theme.link
+                                                } else if style.sup || style.sub {
+                                                    // No font-size in
+                                                    // HighlightStyle:
+                                                    // accent colour marks
+                                                    // sup/sub while editing
+                                                    // (rendered form is
+                                                    // raised/shrunk).
+                                                    theme.primary
                                                 } else {
                                                     theme.foreground
                                                 }),
@@ -21874,9 +22368,18 @@ impl EditorView {
                                                 font_style: style
                                                     .italic
                                                     .then_some(gpui::FontStyle::Italic),
-                                                background_color: style
-                                                    .code
-                                                    .then_some(theme.muted.opacity(0.8)),
+                                                background_color: if style.highlight {
+                                                    Some(theme.warning.opacity(0.35))
+                                                } else {
+                                                    style.code.then_some(theme.muted.opacity(0.8))
+                                                },
+                                                underline: style.underline.then_some(
+                                                    gpui::UnderlineStyle {
+                                                        thickness: px(1.),
+                                                        color: Some(theme.foreground),
+                                                        wavy: false,
+                                                    },
+                                                ),
                                                 strikethrough: style.strike.then_some(
                                                     gpui::StrikethroughStyle {
                                                         thickness: px(1.),
@@ -22008,6 +22511,10 @@ impl EditorView {
             let resolver = resolver.clone();
             let kind = markdown_preview::classify(trimmed);
             let is_table = matches!(kind, markdown_preview::BlockKind::Table);
+            let image_percent = match &kind {
+                markdown_preview::BlockKind::Image(_, _, percent) => Some(*percent),
+                _ => None,
+            };
             let fenced = if code_blocks_on {
                 eirvan_document::code::parse_fence(trimmed)
             } else {
@@ -22052,11 +22559,22 @@ impl EditorView {
                         weak.clone(),
                         &theme,
                         resolver,
+                        table_row_h,
+                        selected_table == Some(index),
+                        selected_image == Some(index),
+                        &callout_defs,
                     ),
                 },
             };
-            let toolbar =
-                is_table.then(|| markdown_preview::table_toolbar(index, weak.clone(), &theme));
+            let toolbar = if is_table && selected_table == Some(index) {
+                Some(markdown_preview::table_toolbar(index, weak.clone(), &theme))
+            } else {
+                image_percent
+                    .filter(|_| selected_image == Some(index))
+                    .map(|percent| {
+                        markdown_preview::image_toolbar(index, percent, weak.clone(), &theme)
+                    })
+            };
             // Record painted bounds so a click maps to a caret
             // offset inside this paragraph.
             let bounds_canvas = {
@@ -22079,11 +22597,19 @@ impl EditorView {
                 .inset_0()
             };
             let source = text.trim_end().to_owned();
+            let is_heading = matches!(kind, markdown_preview::BlockKind::Heading(..));
+            let block_font = if is_heading {
+                heading_font.clone()
+            } else {
+                body_font.clone()
+            };
             div()
                 .id(("preview-block", index))
                 .relative()
                 .px_2()
                 .py_1()
+                .when_some(block_font, |this, font| this.font(font))
+                .when_some(body_color, |this, color| this.text_color(color))
                 .when(highlighted.contains(&block_id), |this| {
                     this.rounded(px(design::radius::CARD))
                         .bg(theme.warning.opacity(0.22))
@@ -22121,7 +22647,20 @@ impl EditorView {
                         });
                         if let Some(view) = weak.upgrade() {
                             view.update(cx, |this, cx| {
-                                this.dispatch(Command::EditPreviewBlock(index, offset), window, cx);
+                                // Word-style: first click selects
+                                // the table (frame + add/remove
+                                // toolbar), second click edits.
+                                if is_table && selected_table != Some(index) {
+                                    this.dispatch(Command::SelectTable(index), window, cx);
+                                } else if image_percent.is_some() && selected_image != Some(index) {
+                                    this.dispatch(Command::SelectImage(index), window, cx);
+                                } else {
+                                    this.dispatch(
+                                        Command::EditPreviewBlock(index, offset),
+                                        window,
+                                        cx,
+                                    );
+                                }
                             });
                         }
                     })
@@ -22155,7 +22694,7 @@ impl EditorView {
         v_flex()
             .id("preview")
             .size_full()
-            .gap_1()
+            .gap(px(paragraph_gap))
             .p_4()
             // Focus mode: the preview page centres at a reading
             // measure; ordinary preview fills its pane.
@@ -22213,6 +22752,34 @@ impl EditorView {
         let resolver: ImageResolver = Arc::new(self.image_resolver());
         *self.tab().image_snapshot.borrow_mut() = Some((revision, resolver.clone()));
         resolver
+    }
+
+    /// Document font for heading/body: English family first,
+    /// Chinese family as fallback (or the reverse when only
+    /// Chinese is set); None = theme default.
+    fn doc_font(&self, heading: bool) -> Option<gpui::Font> {
+        let settings = self.shared.settings();
+        let (cn, en) = if heading {
+            (
+                settings.cn_heading_font_family.clone(),
+                settings.en_heading_font_family.clone(),
+            )
+        } else {
+            (
+                settings.cn_body_font_family.clone(),
+                settings.en_body_font_family.clone(),
+            )
+        };
+        if cn.is_empty() && en.is_empty() {
+            return None;
+        }
+        let (family, fallback) = if en.is_empty() { (cn, en) } else { (en, cn) };
+        Some(gpui::Font {
+            family: family.into(),
+            fallbacks: (!fallback.is_empty())
+                .then(|| gpui::FontFallbacks::from_fonts(vec![fallback])),
+            ..Default::default()
+        })
     }
 
     fn document_area(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -22890,7 +23457,7 @@ impl EditorView {
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w(px(220.))
+                    .min_w(px(180.))
                     .child(div().text_sm().child(label))
                     .child(
                         div()
@@ -23060,7 +23627,7 @@ impl EditorView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(px(220.))
+                        .min_w(px(180.))
                         .child(div().text_sm().child(label))
                         .child(
                             div()
@@ -23105,7 +23672,7 @@ impl EditorView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(px(220.))
+                        .min_w(px(180.))
                         .child(div().text_sm().child(label))
                         .child(
                             div()
@@ -23141,14 +23708,9 @@ impl EditorView {
         let searching = !query.trim().is_empty();
         let any_visible = self.settings_any_visible(&query);
         let high_contrast = self.shared.settings().high_contrast;
-        // Categorized settings （界面/编辑/文件/更新/插件/资源包/
-        // 关于）: category chips wrap in the fixed header, the
-        // search box filters sections across all categories.
-        // The old layout put a fixed nav column beside the
-        // content inside a dock panel whose width the user had
-        // to drag wide; in the 480px drawer that column would
-        // crush the rows, so categories are chips above the
-        // content and the content gets the full drawer width.
+        // Categorized settings, Claude-desktop style: left
+        // category nav column, right content; search filters
+        // sections across all categories.
         let nav_buttons: Vec<_> = optimize::SETTINGS_CATEGORIES
             .iter()
             .enumerate()
@@ -23157,8 +23719,13 @@ impl EditorView {
                 let dot = self.colorful_tint(name);
                 h_flex()
                     .flex_none()
+                    .w_full()
+                    .min_w_0()
                     .items_center()
-                    .gap_0p5()
+                    .gap_1()
+                    .px_1()
+                    .rounded(px(design::radius::CONTROL))
+                    .when(selected, |this| this.bg(cx.theme().primary.opacity(0.14)))
                     .when_some(dot, |this, color| {
                         this.child(
                             div()
@@ -23176,7 +23743,8 @@ impl EditorView {
                         )
                         .ghost()
                         .small()
-                        .flex_none()
+                        .flex_1()
+                        .min_w_0()
                         .label(t(name))
                         .selected(selected)
                         .aria_selected(selected)
@@ -23190,7 +23758,8 @@ impl EditorView {
             })
             .collect();
         let width = keyboard_a11y::settings_drawer_width(self.viewport_w);
-        let drawer = v_flex()
+        let drawer = h_flex()
+            .items_stretch()
             .id("settings-drawer")
             .absolute()
             .left_0()
@@ -23230,17 +23799,23 @@ impl EditorView {
                     );
                 }),
             )
-            // Fixed header in normal flow: title/close, then the
-            // search row, then category chips. Nothing here is
-            // absolutely positioned, so it can never overlap the
-            // scrolling content below.
+            // Claude-desktop-style settings: left category nav
+            // column (title, search, categories, account at the
+            // bottom), right scrolling content. Every row is
+            // bounded: labels flex_1/min_w_0 and wrap, controls
+            // flex_none, so text and switches never overflow.
             .child(
                 v_flex()
                     .flex_none()
+                    .w(px(212.))
+                    .h_full()
+                    .min_h_0()
                     .gap_2()
-                    .px_4()
-                    .pt_4()
-                    .pb_2()
+                    .px_3()
+                    .py_4()
+                    .border_r_1()
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+                    .bg(cx.theme().muted.opacity(0.35))
                     .child(
                         h_flex()
                             .items_center()
@@ -23299,11 +23874,13 @@ impl EditorView {
                             }),
                     )
                     .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_1()
+                        v_flex()
+                            .flex_none()
+                            .w_full()
+                            .gap_0p5()
                             .children(nav_buttons),
                     )
+                    .child(div().flex_1())
                     // Account strip pinned at the top of
                     // settings: login/register is one tap from
                     // opening settings, never buried under 激活.
@@ -23466,7 +24043,7 @@ impl EditorView {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(220.))
+                                        .min_w(px(180.))
                                         .child(div().text_sm().child(t("设备上报（默认关）")))
                                         .child(
                                             div()
@@ -23504,7 +24081,7 @@ impl EditorView {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(220.))
+                                        .min_w(px(180.))
                                         .child(div().text_sm().child(t("使用统计（匿名，默认开）")))
                                         .child(
                                             div()
@@ -23570,7 +24147,7 @@ impl EditorView {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .min_w(px(220.))
+                                    .min_w(px(180.))
                                     .child(div().text_sm().child(t("合并文档输出位置"))),
                             )
                             .child(
@@ -23634,7 +24211,7 @@ impl EditorView {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .min_w(px(220.))
+                                    .min_w(px(180.))
                                     .child(div().text_sm().child(t("演示背景"))),
                             )
                             .child(
@@ -23710,7 +24287,7 @@ impl EditorView {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .min_w(px(220.))
+                                    .min_w(px(180.))
                                     .child(div().text_sm().child(t("真毛玻璃"))),
                             )
                             .child(
@@ -23718,55 +24295,65 @@ impl EditorView {
                                     .ghost()
                                     .small()
                                     .flex_none()
-                                    .label(self.shared.settings().window_glass.label())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.dispatch(Command::CycleWindowGlass, window, cx);
-                                    })),
+                                    .label(format!(
+                                        "{} \u{25be}",
+                                        self.shared.settings().window_glass.label()
+                                    ))
+                                    .on_click(cx.listener(
+                                        |this, event: &gpui::ClickEvent, window, cx| {
+                                            let position = event.position();
+                                            this.dispatch(
+                                                Command::GlassMenuAt(
+                                                    GlassMenuKind::SettingsChoice(1),
+                                                    position.x.as_f32(),
+                                                    position.y.as_f32() + 18.,
+                                                ),
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    )),
                             ),
                     )
                     .child(
-                        v_flex()
-                            .gap_1()
+                        h_flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
                             .py_1()
                             .child(
-                                v_flex()
-                                    .min_w_0()
-                                    .child(div().text_sm().child(t("窗口按钮组风格"))),
+                                div()
+                                    .flex_1()
+                                    .min_w(px(180.))
+                                    .text_sm()
+                                    .child(t("窗口按钮组风格")),
                             )
                             .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .gap_1()
-                                    .children(
-                                        eirvan_settings::WindowControlStyle::ALL
-                                            .into_iter()
-                                            .enumerate()
-                                            .map(|(index, style)| {
-                                                let selected = self
-                                                    .shared
-                                                    .settings()
-                                                    .window_control_style
-                                                    == style;
-                                                Button::new(("window-control-style", index))
-                                                    .ghost()
-                                                    .small()
-                                                    .flex_none()
-                                                    .label(style.label())
-                                                    .selected(selected)
-                                                    .aria_selected(selected)
-                                                    .on_click(cx.listener(
-                                                        move |this, _, window, cx| {
-                                                            this.dispatch(
-                                                                Command::SetWindowControlStyle(
-                                                                    style,
-                                                                ),
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        },
-                                                    ))
-                                            }),
-                                    ),
+                                Button::new("window-control-style")
+                                    .ghost()
+                                    .small()
+                                    .flex_none()
+                                    .label(format!(
+                                        "{} \u{25be}",
+                                        self.shared
+                                            .settings()
+                                            .window_control_style
+                                            .label()
+                                    ))
+                                    .on_click(cx.listener(
+                                        |this, event: &gpui::ClickEvent, window, cx| {
+                                            let position = event.position();
+                                            this.dispatch(
+                                                Command::GlassMenuAt(
+                                                    GlassMenuKind::SettingsChoice(3),
+                                                    position.x.as_f32(),
+                                                    position.y.as_f32() + 18.,
+                                                ),
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    )),
                             ),
                     )
                     .child(self.view_scale_settings_row(
@@ -24010,13 +24597,13 @@ impl EditorView {
                         },
                     )
                     .when(
-                        self.settings_section_visible(2, "ai 续写 润色 接入 服务商 接口 模型 上下文 发送范围 温度 超时 流式 测试连接 writing provider endpoint model temperature stream", &query),
+                        self.settings_section_visible(8, "ai 模型配置 续写 润色 接入 服务商 接口 模型 上下文 发送范围 温度 超时 流式 测试连接 writing provider endpoint model temperature stream", &query),
                         |this| {
                             this.when(self.feature("ai_writing", cx), |this| {
                         this.child(self.settings_fold(
                             "fold-ai",
-                            t("AI 续写/润色"),
-                            t("服务商、接口地址、模型、上下文、温度、超时与流式输出"),
+                            t("AI 模型配置"),
+                            t("续写与润色共用：服务商、接口地址、模型、上下文、温度、超时、流式输出与连接测试"),
                             searching,
                             self.ai_settings_section(cx),
                             cx,
@@ -24073,7 +24660,7 @@ impl EditorView {
                         },
                     )
                     .when(
-                        self.settings_section_visible(2, "字号 行距 快捷短语 font line height phrases", &query),
+                        self.settings_section_visible(2, "字号 行距 表格行高 快捷短语 font line height table row phrases", &query),
                         |this| {
                             this.when(
                         self.feature("typography", cx) || self.feature("quick_phrases", cx),
@@ -24088,7 +24675,7 @@ impl EditorView {
                                         .child(
                                             v_flex()
                                                 .flex_1()
-                                                .min_w(px(220.))
+                                                .min_w(px(180.))
                                                 .child(div().text_sm().child(t("字号 / 行距")))
                                                 .child(
                                                     div()
@@ -24135,6 +24722,10 @@ impl EditorView {
                                                 })),
                                         ),
                                 )
+                                .child(self.table_height_settings_row(cx))
+                                .child(self.font_typography_settings_rows(cx))
+                                .child(section(t("提醒框"), cx))
+                                .child(self.callout_settings_rows(cx))
                                 .child(
                                     h_flex()
                                         .items_center()
@@ -24144,7 +24735,7 @@ impl EditorView {
                                         .child(
                                             v_flex()
                                                 .flex_1()
-                                                .min_w(px(220.))
+                                                .min_w(px(180.))
                                                 .child(div().text_sm().child(t("快捷短语")))
                                                 .child(
                                                     div()
@@ -24205,7 +24796,7 @@ impl EditorView {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(220.))
+                                        .min_w(px(180.))
                                         .child(div().text_sm().child(t("设备码")))
                                         .child(
                                             div()
@@ -24667,7 +25258,7 @@ impl EditorView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(px(220.))
+                        .min_w(px(180.))
                         .child(div().text_sm().child(t("自定义背景")))
                         .child(
                             div()
@@ -27278,8 +27869,9 @@ impl EditorView {
                     .child(t("这一段还没有记录过的历史版本。记录版本或保存 .van 后再改它，这里会出现旧状态。")),
             );
         }
-        for (row, (version, _created, text)) in revisions.into_iter().enumerate().rev() {
+        for (row, (version, created, text)) in revisions.into_iter().enumerate().rev() {
             let preview: String = text.trim().chars().take(120).collect();
+            let when = version_time_label(created);
             list = list.child(
                 h_flex()
                     .items_center()
@@ -27288,7 +27880,18 @@ impl EditorView {
                     .rounded(px(design::radius::CARD))
                     .border_1()
                     .border_color(cx.theme().border.opacity(design::hairline::SHELL))
-                    .child(div().flex_1().min_w_0().text_sm().child(preview))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().child(preview))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(when),
+                            ),
+                    )
                     .child(
                         Button::new(("restore-block", row))
                             .small()
@@ -29019,11 +29622,36 @@ impl Render for EditorView {
                     window.prevent_default();
                     return;
                 }
+                // Ctrl+V with a table on the clipboard (copied
+                // from Excel/WPS/Word/browser) converts to a
+                // themed Markdown table automatically; ordinary
+                // paste passes through untouched.
+                if event.keystroke.modifiers.control
+                    && !event.keystroke.modifiers.alt
+                    && !event.keystroke.modifiers.shift
+                    && event.keystroke.key.as_str() == "v"
+                    && !this.folder_active
+                    && !this.settings_open
+                    && this.active_search.is_none()
+                    && this.find_replace.is_none()
+                    && (this.tab().preview_editing.is_some() || this.tab().mode == Mode::Source)
+                    && cx
+                        .read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .is_some_and(|text| {
+                            eirvan_document::tabular_to_markdown_table(&text).is_some()
+                        })
+                {
+                    this.dispatch(Command::PasteTable, window, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 // Code-block dropdowns (language picker /
                 // completion) take navigation keys before
                 // the focused editor or search box sees
                 // them; typing keys pass through untouched.
-                if this.code_key_down(event, window, cx) {
+                if this.code_key_down(event, window, cx) || this.wiki_key_down(event, window, cx) {
                     cx.stop_propagation();
                     window.prevent_default();
                 }

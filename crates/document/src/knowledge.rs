@@ -286,30 +286,42 @@ pub fn wiki_completion_context(text: &str, cursor: usize) -> Option<(usize, Stri
     Some((open, query.to_owned()))
 }
 
-/// Completion candidates for a typed query: prefix matches first,
-/// then substring matches, each alphabetical; capped.
+/// Completion candidates for a typed query, fuzzy: prefix
+/// matches first, then substring, then subsequence / pinyin
+/// initials (typing `bj` finds 笔记）; each alphabetical, capped.
 pub fn wiki_candidates(query: &str, names: &[String], cap: usize) -> Vec<String> {
     let wanted = normalize_note_name(query);
     let mut prefix: Vec<&String> = Vec::new();
     let mut contains: Vec<&String> = Vec::new();
+    let mut fuzzy: Vec<&String> = Vec::new();
     for name in names {
         let normalized = normalize_note_name(name);
         if wanted.is_empty() || normalized.starts_with(&wanted) {
             prefix.push(name);
         } else if normalized.contains(&wanted) {
             contains.push(name);
+        } else if is_subsequence(&wanted, &normalized)
+            || crate::polish::search_matches_pinyin(query, name)
+        {
+            fuzzy.push(name);
         }
     }
-    prefix.sort();
-    prefix.dedup();
-    contains.sort();
-    contains.dedup();
+    for list in [&mut prefix, &mut contains, &mut fuzzy] {
+        list.sort();
+        list.dedup();
+    }
     prefix
         .into_iter()
         .chain(contains)
+        .chain(fuzzy)
         .take(cap)
         .cloned()
         .collect()
+}
+
+fn is_subsequence(needle: &str, haystack: &str) -> bool {
+    let mut chars = haystack.chars();
+    needle.chars().all(|want| chars.any(|held| held == want))
 }
 
 /// Backlinks: indices of documents (given as `(stem, text)`) that
@@ -727,6 +739,10 @@ mod tests {
         assert_eq!(resolve_wiki_target("不存在", &notes), None);
         let names: Vec<String> = notes.iter().map(|(name, _)| name.clone()).collect();
         assert_eq!(wiki_candidates("笔", &names, 8), ["笔记甲"]);
+        // Fuzzy: subsequence and pinyin initials.
+        let names = vec!["写作笔记".to_owned(), "读书摘抄".to_owned()];
+        assert_eq!(wiki_candidates("写记", &names, 8), ["写作笔记"]);
+        assert_eq!(wiki_candidates("xzbj", &names, 8), ["写作笔记"]);
         assert_eq!(wiki_candidates("", &names, 8).len(), 2); // deduped
     }
 

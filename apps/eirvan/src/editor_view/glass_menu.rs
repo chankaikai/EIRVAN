@@ -76,6 +76,13 @@ pub enum GlassMenuKind {
     Shell,
     /// 「更多标题」dropdown from the ribbon （四/五/六级标题）.
     MoreHeadings,
+    /// Settings choice dropdown: 0 动画效果 1 真毛玻璃
+    /// 2 自动保存间隔 3 窗口按钮组风格. Width fits the text.
+    SettingsChoice(u8),
+    /// Image ratio presets for one preview image block.
+    ImageRatio(usize),
+    /// Ribbon 提示卡 dropdown: the user's callout cards.
+    Callouts,
 }
 
 pub struct GlassMenuState {
@@ -276,8 +283,43 @@ fn next_actionable(entries: &[MenuEntry], current: Option<usize>, delta: i32) ->
     None
 }
 
-const MENU_WIDTH: f32 = 272.;
-const SUBMENU_WIDTH: f32 = 208.;
+/// Panel width fits the widest row's text (the old fixed 272px
+/// made short menus like 更多标题 absurdly wide): label estimate
+/// (CJK ~14px, Latin ~7.5px at menu font size) + icon/check slot
+/// + shortcut + submenu arrow + padding, clamped.
+fn menu_text_width(text: &str) -> f32 {
+    text.chars()
+        .map(|ch| {
+            if (ch as u32) >= 0x1100 {
+                14.
+            } else if ch == ' ' {
+                4.
+            } else {
+                7.5
+            }
+        })
+        .sum()
+}
+
+fn menu_panel_width(entries: &[MenuEntry]) -> f32 {
+    let mut width = 148f32;
+    for entry in entries {
+        let row = match entry {
+            MenuEntry::Item {
+                label, shortcut, ..
+            } => {
+                52. + menu_text_width(label)
+                    + shortcut.map_or(0., |held| 16. + menu_text_width(held))
+            }
+            MenuEntry::Submenu { label, .. } => 70. + menu_text_width(label),
+            MenuEntry::ColorRow { .. } => 232.,
+            MenuEntry::ScaleRow { .. } => 248.,
+            MenuEntry::Separator => 0.,
+        };
+        width = width.max(row);
+    }
+    width.clamp(148., 300.)
+}
 
 /// Exact row metrics. Every row is a fixed height (never derived
 /// from font line-height, which is ~1.618× the font size in GPUI
@@ -401,6 +443,99 @@ impl EditorView {
                     Command::FormatHeading(6),
                 ),
             ],
+
+            GlassMenuKind::ImageRatio(index) => [25u16, 50, 75, 100, 125, 150, 175, 200]
+                .into_iter()
+                .map(|percent| {
+                    MenuEntry::item(
+                        &format!("glass-image-ratio-{percent}"),
+                        format!("{percent}%"),
+                        I::Image,
+                        Command::ImageResize(*index, percent),
+                    )
+                })
+                .collect(),
+            GlassMenuKind::SettingsChoice(which) => {
+                let settings = self.shared.settings();
+                match which {
+                    0 => [
+                        (0u8, eirvan_settings::AnimationMode::Full),
+                        (1, eirvan_settings::AnimationMode::Reduced),
+                        (2, eirvan_settings::AnimationMode::Off),
+                    ]
+                    .into_iter()
+                    .map(|(value, mode)| {
+                        MenuEntry::item(
+                            &format!("glass-anim-{value}"),
+                            mode.label(),
+                            I::Sparkles,
+                            Command::SetAnimationMode(value),
+                        )
+                        .checked(settings.animation_mode == mode)
+                    })
+                    .collect(),
+                    1 => [
+                        (0u8, eirvan_settings::WindowGlass::Off),
+                        (1, eirvan_settings::WindowGlass::Mica),
+                        (2, eirvan_settings::WindowGlass::MicaAlt),
+                        (3, eirvan_settings::WindowGlass::Acrylic),
+                    ]
+                    .into_iter()
+                    .map(|(value, glass)| {
+                        MenuEntry::item(
+                            &format!("glass-window-glass-{value}"),
+                            glass.label(),
+                            I::Layers,
+                            Command::SetWindowGlass(value),
+                        )
+                        .checked(settings.window_glass == glass)
+                    })
+                    .collect(),
+                    2 => [10u32, 30, 60, 120, 300]
+                        .into_iter()
+                        .map(|secs| {
+                            MenuEntry::item(
+                                &format!("glass-autosave-{secs}"),
+                                if secs < 60 {
+                                    format!("{secs} 秒")
+                                } else {
+                                    format!("{} 分钟", secs / 60)
+                                },
+                                I::Save,
+                                Command::SetAutoSaveInterval(secs),
+                            )
+                            .checked(settings.clamped_auto_save_interval() == secs)
+                        })
+                        .collect(),
+                    _ => eirvan_settings::WindowControlStyle::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(value, style)| {
+                            MenuEntry::item(
+                                &format!("glass-window-controls-{value}"),
+                                style.label(),
+                                I::AppWindow,
+                                Command::SetWindowControlStyle(style),
+                            )
+                            .checked(settings.window_control_style == style)
+                        })
+                        .collect(),
+                }
+            }
+            GlassMenuKind::Callouts => self
+                .shared
+                .settings()
+                .callouts
+                .iter()
+                .map(|(id, title, _)| {
+                    MenuEntry::item(
+                        &format!("glass-callout-{id}"),
+                        title.clone(),
+                        I::MessageSquare,
+                        Command::CalloutInsert(id.clone()),
+                    )
+                })
+                .collect(),
             GlassMenuKind::PreviewBlank => vec![
                 MenuEntry::item(
                     "glass-preview-add",
@@ -2317,10 +2452,11 @@ impl EditorView {
         // scrolls inside its panel instead of running off-screen.
         let max_height = (self.viewport_h - MENU_MARGIN * 2.).max(MENU_ROW_H * 2.);
         let menu_height = menu_panel_height(&entries).min(max_height);
+        let menu_width = menu_panel_width(&entries);
         let (menu_x, menu_y) = flip_menu_position(
             menu.x,
             menu.y,
-            MENU_WIDTH,
+            menu_width,
             menu_height,
             self.viewport_w,
             self.viewport_h,
@@ -2329,7 +2465,7 @@ impl EditorView {
             "glass-context-menu",
             menu_x,
             menu_y,
-            MENU_WIDTH,
+            menu_width,
             menu_height,
             &entries,
             false,
@@ -2341,10 +2477,11 @@ impl EditorView {
             && let Some(MenuEntry::Submenu { children, .. }) = entries.get(open)
         {
             // Submenu opens to the right, flipping left near the edge.
-            let sub_x = if menu_x + MENU_WIDTH + SUBMENU_WIDTH + 12. <= self.viewport_w {
-                menu_x + MENU_WIDTH + 4.
+            let sub_width = menu_panel_width(children);
+            let sub_x = if menu_x + menu_width + sub_width + 12. <= self.viewport_w {
+                menu_x + menu_width + 4.
             } else {
-                (menu_x - SUBMENU_WIDTH - 4.).max(MENU_MARGIN)
+                (menu_x - sub_width - 4.).max(MENU_MARGIN)
             };
             // Align with the parent row's actual position: exact
             // heights of the rows above it, shifted by how far
@@ -2356,7 +2493,7 @@ impl EditorView {
             let (_, sub_y) = clamp_menu_position(
                 sub_x,
                 sub_y,
-                SUBMENU_WIDTH,
+                sub_width,
                 sub_height,
                 self.viewport_w,
                 self.viewport_h,
@@ -2365,7 +2502,7 @@ impl EditorView {
                 "glass-context-submenu",
                 sub_x,
                 sub_y,
-                SUBMENU_WIDTH,
+                sub_width,
                 sub_height,
                 children,
                 true,
@@ -2570,6 +2707,37 @@ mod tests {
         // 28 + 9 + 28 + 28 rows, 6px padding ×2, 1px border ×2.
         assert_eq!(menu_panel_height(&entries), 107.);
         assert_eq!(menu_panel_height(&[]), 14.);
+    }
+
+    #[test]
+    fn menu_width_fits_text() {
+        // 更多标题： three short labels -> narrow panel, not 272.
+        let entries = vec![
+            MenuEntry::item(
+                "a",
+                "四级标题",
+                gpui_kit_assets::IconName::Heading,
+                Command::FormatHeading(4),
+            ),
+            MenuEntry::item(
+                "b",
+                "五级标题",
+                gpui_kit_assets::IconName::Heading,
+                Command::FormatHeading(5),
+            ),
+        ];
+        assert!(menu_panel_width(&entries) < 170.);
+        // Long label + shortcut widens, clamped at 300.
+        let entries = vec![
+            MenuEntry::item(
+                "a",
+                "这是一个很长很长的菜单项名称啊",
+                gpui_kit_assets::IconName::Heading,
+                Command::FormatHeading(4),
+            )
+            .shortcut("Ctrl+Shift+Alt+H"),
+        ];
+        assert!(menu_panel_width(&entries) > 240.);
     }
 
     #[test]

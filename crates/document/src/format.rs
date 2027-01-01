@@ -151,18 +151,18 @@ pub enum InlineFormat {
 }
 
 impl InlineFormat {
-    /// `(open, close, placeholder)` markers for this format.
-    fn markers(self) -> (&'static str, &'static str, &'static str) {
+    /// `(open, close)` markers for this format.
+    fn markers(self) -> (&'static str, &'static str) {
         match self {
-            InlineFormat::Bold => ("**", "**", "文本"),
-            InlineFormat::Italic => ("*", "*", "文本"),
-            InlineFormat::Underline => ("<u>", "</u>", "文本"),
-            InlineFormat::Strikethrough => ("~~", "~~", "文本"),
-            InlineFormat::Highlight => ("==", "==", "文本"),
-            InlineFormat::Superscript => ("<sup>", "</sup>", "上标"),
-            InlineFormat::Subscript => ("<sub>", "</sub>", "下标"),
-            InlineFormat::InlineCode => ("`", "`", "代码"),
-            InlineFormat::InlineMath => ("$", "$", "x"),
+            InlineFormat::Bold => ("**", "**"),
+            InlineFormat::Italic => ("*", "*"),
+            InlineFormat::Underline => ("<u>", "</u>"),
+            InlineFormat::Strikethrough => ("~~", "~~"),
+            InlineFormat::Highlight => ("==", "=="),
+            InlineFormat::Superscript => ("<sup>", "</sup>"),
+            InlineFormat::Subscript => ("<sub>", "</sub>"),
+            InlineFormat::InlineCode => ("`", "`"),
+            InlineFormat::InlineMath => ("$", "$"),
         }
     }
 
@@ -196,21 +196,47 @@ fn run_contains(format: InlineFormat, run: usize, needed: usize) -> bool {
 /// - Selection already marked (markers inside the selection or hugging it
 ///   from outside) → markers removed, inner text selected.
 /// - Selection unmarked → markers added, original text stays selected.
-/// - Empty range → markers plus a placeholder are inserted and the
-///   placeholder is selected so typing replaces it.
+/// - Empty range → Word-style: empty markers are inserted with
+///   the caret between them, so the next typed text carries the
+///   format (never placeholder words like 文本/上标 showing as
+///   document text). Pressing again with the caret still inside
+///   the empty pair removes the pair (toggle off).
 pub fn toggle_inline(
     text: &str,
     range: Range<usize>,
     format: InlineFormat,
 ) -> (String, Range<usize>) {
     let range = clamp_range(text, range);
-    let (open, close, placeholder) = format.markers();
+    let (open, close) = format.markers();
 
     if range.is_empty() {
-        let inserted = format!("{open}{placeholder}{close}");
-        let sel_start = range.start + open.len();
-        let selection = sel_start..sel_start + placeholder.len();
-        return (replace_range(text, range, &inserted), selection);
+        // Empty-pair forms: markdown markers where they fold
+        // cleanly, HTML tags where the markdown pair would be
+        // misread alone on a line (`****` is a horizontal rule,
+        // `~~~~` a fence, `====` a setext underline).
+        let (empty_open, empty_close) = match format {
+            InlineFormat::Bold => ("<b>", "</b>"),
+            InlineFormat::Italic => ("<i>", "</i>"),
+            InlineFormat::Strikethrough => ("<s>", "</s>"),
+            InlineFormat::Highlight => ("<mark>", "</mark>"),
+            _ => (open, close),
+        };
+        // Caret already inside an empty pair: toggle it away
+        // instead of nesting another one.
+        for (held_open, held_close) in [(open, close), (empty_open, empty_close)] {
+            if text[..range.start].ends_with(held_open) && text[range.end..].starts_with(held_close)
+            {
+                let mut out =
+                    String::with_capacity(text.len() - held_open.len() - held_close.len());
+                out.push_str(&text[..range.start - held_open.len()]);
+                out.push_str(&text[range.end + held_close.len()..]);
+                let at = range.start - held_open.len();
+                return (out, at..at);
+            }
+        }
+        let inserted = format!("{empty_open}{empty_close}");
+        let at = range.start + empty_open.len();
+        return (replace_range(text, range, &inserted), at..at);
     }
 
     let selected = &text[range.clone()];
@@ -595,7 +621,7 @@ pub fn set_align(text: &str, range: Range<usize>, align: TextAlign) -> (String, 
         None => {
             let raw = &text[lines[first].start..lines[last].content_end];
             if raw.trim().is_empty() {
-                "文本".to_string()
+                String::new()
             } else {
                 raw.to_string()
             }
@@ -705,16 +731,14 @@ pub fn insert_block_template(
         BlockTemplate::Link | BlockTemplate::Image => {
             let is_image = matches!(template, BlockTemplate::Image);
             let bang = if is_image { "!" } else { "" };
-            let (label, target) = if is_image {
-                ("图片说明", "图片路径")
-            } else {
-                ("链接文字", "url")
-            };
+            let target = if is_image { "图片路径" } else { "url" };
             if selected.is_empty() {
-                let inserted = format!("{bang}[{label}]({target})");
-                let sel_start = range.start + bang.len() + 1;
-                let selection = sel_start..sel_start + label.len();
-                (replace_range(text, range, &inserted), selection)
+                // No placeholder words as document text: empty
+                // label, caret inside it, target placeholder
+                // stays in the (hidden) destination.
+                let inserted = format!("{bang}[]({target})");
+                let at = range.start + bang.len() + 1;
+                (replace_range(text, range, &inserted), at..at)
             } else {
                 let escaped = selected.replace(']', "\\]");
                 let inserted = format!("{bang}[{escaped}]({target})");
@@ -734,10 +758,9 @@ pub fn insert_block_template(
                     out.push_str("\n\n");
                 }
             }
-            let placeholder = "脚注内容";
-            out.push_str(&format!("[^{number}]: {placeholder}\n"));
-            let sel_start = out.len() - placeholder.len() - 1;
-            (out, sel_start..sel_start + placeholder.len())
+            out.push_str(&format!("[^{number}]: \n"));
+            let at = out.len() - 1;
+            (out, at..at)
         }
         _ => {
             // Block templates: (body, selection offset in body, sel len).
@@ -784,11 +807,7 @@ pub fn insert_block_template(
                     )
                 }
                 BlockTemplate::MathBlock => {
-                    let inner = if selected.is_empty() {
-                        "x^2".to_string()
-                    } else {
-                        selected.to_string()
-                    };
+                    let inner = selected.to_string();
                     let len = inner.len();
                     (format!("$$\n{inner}\n$$"), 3, len)
                 }
@@ -2637,10 +2656,16 @@ mod tests {
     }
 
     #[test]
-    fn inline_empty_selection_inserts_placeholder() {
+    fn inline_empty_selection_inserts_empty_pair_caret_inside() {
+        // Word-style: no placeholder word becomes document text;
+        // the caret sits between the markers and typing fills it.
         let (text, sel) = toggle_inline("hello", 5..5, InlineFormat::Italic);
-        assert_eq!(text, "hello*文本*");
-        assert_eq!(&text[sel], "文本");
+        assert_eq!(text, "hello<i></i>");
+        assert_eq!(sel, 8..8);
+        // Pressing again inside the empty pair toggles it away.
+        let (text, sel) = toggle_inline(&text, sel, InlineFormat::Italic);
+        assert_eq!(text, "hello");
+        assert_eq!(sel, 5..5);
         for format in [
             InlineFormat::Bold,
             InlineFormat::Underline,
@@ -2652,8 +2677,13 @@ mod tests {
             InlineFormat::InlineMath,
         ] {
             let (text, sel) = toggle_inline("", 0..0, format);
-            assert!(!sel.is_empty(), "{format:?} placeholder selected");
-            assert!(!text[sel].is_empty());
+            assert!(sel.is_empty(), "{format:?} caret inside empty pair");
+            assert!(
+                sel.start > 0 && sel.start < text.len(),
+                "{format:?} caret inside"
+            );
+            let (back, _) = toggle_inline(&text, sel, format);
+            assert_eq!(back, "", "{format:?} empty pair toggles off");
         }
     }
 
@@ -2699,7 +2729,8 @@ mod tests {
         let (text, _) = toggle_inline("你好世界", 1..7, InlineFormat::Bold);
         assert!(text.contains("**你好世**"));
         let (text, sel) = toggle_inline("abc", 99..99, InlineFormat::InlineCode);
-        assert_eq!(&text[sel], "代码");
+        assert_eq!(text, "abc``");
+        assert_eq!(sel, 4..4);
     }
 
     // --- heading / list / quote / align -----------------------------------
@@ -2796,9 +2827,11 @@ mod tests {
         let (text, sel) = set_align("甲\n\n乙", 0..9, TextAlign::Center);
         assert_eq!(text, "<div align=\"center\">\n\n甲\n\n乙\n\n</div>");
         assert_eq!(&text[sel], "甲\n\n乙");
-        // Empty line gets a selected placeholder inside the wrapper.
+        // Empty line: wrapper with empty inner, caret inside —
+        // no placeholder word as document text.
         let (text, sel) = set_align("", 0..0, TextAlign::Center);
-        assert_eq!(&text[sel], "文本");
+        assert_eq!(text, "<div align=\"center\">\n\n\n\n</div>");
+        assert!(sel.is_empty());
         // Inline single-line wrapper unwraps.
         let (text, _) = set_align("<div align=\"right\">hi</div>", 0..0, TextAlign::Right);
         assert_eq!(text, "hi");
@@ -2849,8 +2882,8 @@ mod tests {
     #[test]
     fn template_link_and_image() {
         let (text, sel) = insert_block_template("看", 3..3, &BlockTemplate::Link);
-        assert_eq!(text, "看[链接文字](url)");
-        assert_eq!(&text[sel], "链接文字");
+        assert_eq!(text, "看[](url)");
+        assert_eq!(sel, 4..4);
         let (text, sel) = insert_block_template("官网", 0..6, &BlockTemplate::Link);
         assert_eq!(text, "[官网](url)");
         assert_eq!(&text[sel], "url");
@@ -2862,14 +2895,14 @@ mod tests {
     #[test]
     fn template_footnote_numbers() {
         let (text, sel) = insert_block_template("正文", 6..6, &BlockTemplate::Footnote);
-        assert_eq!(text, "正文[^1]\n\n[^1]: 脚注内容\n");
-        assert_eq!(&text[sel], "脚注内容");
+        assert_eq!(text, "正文[^1]\n\n[^1]: \n");
+        assert!(sel.is_empty());
 
         let src = "甲[^1]乙[^3]\n\n[^1]: 一\n[^3]: 三\n";
         let (text, sel) = insert_block_template(src, 3..3, &BlockTemplate::Footnote);
         assert!(text.starts_with("甲[^4][^1]乙[^3]"), "{text}");
-        assert!(text.contains("[^4]: 脚注内容"));
-        assert_eq!(&text[sel], "脚注内容");
+        assert!(text.contains("[^4]: \n"));
+        assert!(sel.is_empty());
     }
 
     // --- tables -------------------------------------------------------------

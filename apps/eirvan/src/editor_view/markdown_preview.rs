@@ -27,8 +27,8 @@ use eirvan_document::{
 use eirvan_i18n::{t, tf};
 use gpui::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathBuilder,
-    Pixels, Point, StatefulInteractiveElement as _, Styled as _, WeakEntity, canvas, div, point,
-    prelude::FluentBuilder as _, px,
+    Pixels, Point, StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity,
+    canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Sizable as _,
@@ -45,12 +45,25 @@ use super::{Command, EditorView, ImageResolver, TableOpKind};
 /// What a preview block needs beyond plain TextView rendering.
 pub(super) enum BlockKind {
     Plain,
+    /// Horizontal rule alone on the block (native, darker than
+    /// TextView's hairline so it is actually visible).
+    Rule,
+    /// ATX heading, including `#标题` with no space (CJK habit):
+    /// level + body, rendered natively so render and click-edit
+    /// agree and the hashes never show.
+    Heading(u8, String),
     /// Score block: notation kind + body (drawn by score.rs).
     Score(eirvan_score::ScoreKind, String),
     Mermaid(String),
     MathBlock(String),
     Table,
     TaskList,
+    /// Single image block: alt, src, width percent of the
+    /// column (Obsidian `![alt|50%](src)`; default 100).
+    Image(String, String, u16),
+    /// Callout card `> [!note]` + quoted body lines:
+    /// (id, body markdown without quote prefixes).
+    Callout(String, String),
 }
 
 pub(super) fn classify(trimmed: &str) -> BlockKind {
@@ -70,8 +83,25 @@ pub(super) fn classify(trimmed: &str) -> BlockKind {
     if trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 4 {
         return BlockKind::MathBlock(trimmed[2..trimmed.len() - 2].trim().to_owned());
     }
+    if let Some((id, body)) = parse_callout(trimmed) {
+        return BlockKind::Callout(id, body);
+    }
     if parse_table(trimmed).is_some() {
         return BlockKind::Table;
+    }
+    if !trimmed.contains('\n')
+        && let Some((alt, src, percent)) = parse_image_block(trimmed)
+    {
+        return BlockKind::Image(alt, src, percent);
+    }
+    if is_rule(trimmed) {
+        return BlockKind::Rule;
+    }
+    if !trimmed.contains('\n')
+        && let Some(level) = heading_level(trimmed)
+    {
+        let body = trimmed[level as usize..].trim().to_owned();
+        return BlockKind::Heading(level, body);
     }
     let mut any_task = false;
     let all_list = trimmed.lines().all(|line| {
@@ -89,17 +119,95 @@ pub(super) fn classify(trimmed: &str) -> BlockKind {
     BlockKind::Plain
 }
 
+/// Parse a Typora/GitHub callout block:
+/// `> [!note]` first line, then `> body` lines.
+pub(super) fn parse_callout(trimmed: &str) -> Option<(String, String)> {
+    let mut lines = trimmed.lines();
+    let first = lines.next()?.trim();
+    let inner = first.strip_prefix("> [!")?.strip_suffix(']')?;
+    let id = inner.trim().to_lowercase();
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    let mut body = String::new();
+    for line in lines {
+        let line = line.trim_start();
+        let text = line
+            .strip_prefix("> ")
+            .or_else(|| line.strip_prefix('>'))
+            .unwrap_or(line);
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(text);
+    }
+    Some((id, body.trim().to_owned()))
+}
+
+/// Parse a lone `![alt|50%](src)` image block. Percent is the
+/// width share of the text column, clamped 5..=200; no suffix
+/// means 100. Returns (alt without suffix, src, percent).
+pub(super) fn parse_image_block(trimmed: &str) -> Option<(String, String, u16)> {
+    let rest = trimmed.strip_prefix("![")?;
+    let close = rest.find("](")?;
+    let alt_full = &rest[..close];
+    let src = rest[close + 2..].strip_suffix(')')?.trim();
+    if src.is_empty() || src.contains(char::is_whitespace) {
+        return None;
+    }
+    let (alt, percent) = match alt_full.rsplit_once('|') {
+        Some((alt, suffix)) => {
+            let digits = suffix.trim().strip_suffix('%').unwrap_or(suffix.trim());
+            match digits.parse::<u16>() {
+                Ok(value) => (alt.to_owned(), value.clamp(5, 200)),
+                Err(_) => (alt_full.to_owned(), 100),
+            }
+        }
+        None => (alt_full.to_owned(), 100),
+    };
+    Some((alt, src.to_owned(), percent))
+}
+
+/// Rewrite an image block at a new width percent, keeping alt
+/// and src. 100% drops the suffix (plain Markdown again).
+pub(super) fn set_image_percent(trimmed: &str, percent: u16) -> Option<String> {
+    let (alt, src, _) = parse_image_block(trimmed)?;
+    let percent = percent.clamp(5, 200);
+    Some(if percent == 100 {
+        format!("![{alt}]({src})")
+    } else {
+        format!("![{alt}|{percent}%]({src})")
+    })
+}
+
 /// ATX heading level of a block's first line (`#`..`######` + space),
 /// or `None` for anything else. Setext headings stay body-sized in
 /// the focus paragraph; they render as headings once left.
 pub(super) fn heading_level(source: &str) -> Option<u8> {
     let line = source.trim_start().lines().next()?;
     let hashes = line.bytes().take_while(|b| *b == b'#').count();
-    if (1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t']) {
+    // `# 标题` and `#标题` (no space) are both headings.
+    if (1..=6).contains(&hashes) && !line[hashes..].starts_with('#') {
         Some(hashes as u8)
     } else {
         None
     }
+}
+
+/// `---` / `***` / `___` alone (spaces allowed between).
+fn is_rule(trimmed: &str) -> bool {
+    if trimmed.contains('\n') {
+        return false;
+    }
+    let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.len() >= 3
+        && (compact.chars().all(|c| c == '-')
+            || compact.chars().all(|c| c == '*')
+            || compact.chars().all(|c| c == '_'))
 }
 
 /// Typography for the focus paragraph, relative to the rendered
@@ -262,6 +370,7 @@ fn highlight_to_mark(text: &str) -> String {
 
 /// The rendered content of one preview block (without the block
 /// frame / click-to-edit handling, which stays in preview_pane).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn block_content(
     kind: &BlockKind,
     trimmed: &str,
@@ -269,6 +378,10 @@ pub(super) fn block_content(
     weak: WeakEntity<EditorView>,
     theme: &Theme,
     resolver: ImageResolver,
+    table_row_h: f32,
+    table_selected: bool,
+    image_selected: bool,
+    callouts: &[(String, String, String)],
 ) -> gpui::AnyElement {
     match kind {
         BlockKind::Mermaid(src) => mermaid_with_diagnostics(src, theme),
@@ -279,9 +392,119 @@ pub(super) fn block_content(
             .child(math_element(&parse_math(src), 18., theme))
             .into_any_element(),
         BlockKind::TaskList => task_list_element(trimmed, index, weak, theme),
+        BlockKind::Rule => div()
+            .py_2()
+            .child(
+                div()
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(theme.foreground.opacity(0.45)),
+            )
+            .into_any_element(),
+        BlockKind::Heading(level, body) => {
+            let (size, line) = match level {
+                1 => (25., 32.),
+                2 => (19., 26.),
+                3 => (16., 22.),
+                4 => (14., 20.),
+                5 => (13., 19.),
+                _ => (12., 18.),
+            };
+            div()
+                .text_size(px(size))
+                .line_height(px(line))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.foreground)
+                .child(
+                    TextView::markdown(("preview-heading", index), highlight_to_mark(body))
+                        .image_source(move |uri| resolver(uri)),
+                )
+                .into_any_element()
+        }
+
+        BlockKind::Callout(id, body) => {
+            let (title, color_hex) = callouts
+                .iter()
+                .find(|(held, _, _)| held == id)
+                .map(|(_, title, color)| (title.clone(), color.clone()))
+                .unwrap_or_else(|| (id.clone(), "#57606a".to_owned()));
+            let color = gpui::rgb(
+                u32::from_str_radix(color_hex.trim_start_matches('#'), 16).unwrap_or(0x57606a),
+            );
+            let text = eirvan_document::knowledge::wiki_links_to_markdown(&highlight_to_mark(body));
+            div()
+                .rounded(px(design::radius::CARD))
+                .border_1()
+                .border_color(color.opacity(0.45))
+                .bg(color.opacity(0.08))
+                .px_3()
+                .py_2()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .pb_1()
+                        .child(
+                            div()
+                                .w(px(8.))
+                                .h(px(8.))
+                                .rounded_full()
+                                .bg(color)
+                                .flex_none(),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(color)
+                                .child(title),
+                        ),
+                )
+                .when(!body.is_empty(), |this| {
+                    this.child(
+                        TextView::markdown(("preview-callout", index), text)
+                            .image_source(move |uri| resolver(uri)),
+                    )
+                })
+                .into_any_element()
+        }
+        BlockKind::Table => table_element(trimmed, theme, table_row_h, table_selected),
+        BlockKind::Image(alt, src, percent) => {
+            let uri = gpui::SharedUri::from(src.clone());
+            let source = resolver(&uri);
+            v_flex()
+                .items_center()
+                .gap_1()
+                .py_1()
+                .child(
+                    div()
+                        .w(gpui::relative(*percent as f32 / 100.))
+                        .max_w_full()
+                        .when(image_selected, |this| {
+                            this.rounded(px(design::radius::CARD))
+                                .border_1()
+                                .border_color(theme.primary)
+                                .p_1()
+                        })
+                        .child(
+                            gpui::img(source)
+                                .w_full()
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
+                )
+                .when(!alt.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(alt.clone()),
+                    )
+                })
+                .into_any_element()
+        }
         // Score blocks are drawn by score.rs in preview_pane;
         // this fallback (feature off) shows the source as code.
-        BlockKind::Plain | BlockKind::Table | BlockKind::Score(..) => {
+        BlockKind::Plain | BlockKind::Score(..) => {
             // Wiki links [[笔记名]] render as links with an
             // eirvan-wiki: scheme; clicks route back through
             // dispatch (wiki_links switch), other links open in
@@ -305,6 +528,70 @@ pub(super) fn block_content(
                 .into_any_element()
         }
     }
+}
+
+/// Native preview table: themed grid (header tint, hairline
+/// borders from the theme), cell row height from settings so
+/// rows breathe; selected state draws the accent frame the
+/// toolbar then acts on. Cell text shows display form (inline
+/// markers folded), matching click-edit.
+fn table_element(trimmed: &str, theme: &Theme, row_h: f32, selected: bool) -> gpui::AnyElement {
+    let Some(table) = parse_table(trimmed) else {
+        return div().into_any_element();
+    };
+    let cols = table.cols().max(1);
+    let mut grid = v_flex()
+        .rounded(px(design::radius::CARD))
+        .border_1()
+        .border_color(if selected {
+            theme.primary
+        } else {
+            theme.border.opacity(design::hairline::SHELL)
+        })
+        .overflow_hidden();
+    for (row_at, row) in table.cells.iter().enumerate() {
+        let header = row_at == 0;
+        let mut line = h_flex().items_stretch();
+        if header {
+            line = line.bg(theme.primary.opacity(0.10));
+        } else if row_at % 2 == 0 {
+            line = line.bg(theme.muted.opacity(0.35));
+        }
+        for col in 0..cols {
+            let cell = row.get(col).cloned().unwrap_or_default();
+            let display = super::wysiwyg::HiddenMarkup::parse(&cell)
+                .display()
+                .to_owned();
+            let align = table.aligns.get(col).copied().unwrap_or(ColumnAlign::None);
+            let mut cell_el = div()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(row_h))
+                .px_3()
+                .flex()
+                .items_center()
+                .text_sm()
+                .line_height(px(row_h * 0.62))
+                .when(header, |this| this.font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(col > 0, |this| {
+                    this.border_l_1()
+                        .border_color(theme.border.opacity(design::hairline::DIVIDER))
+                });
+            cell_el = match align {
+                ColumnAlign::Center => cell_el.justify_center(),
+                ColumnAlign::Right => cell_el.justify_end(),
+                _ => cell_el.justify_start(),
+            };
+            line = line.child(cell_el.child(display));
+        }
+        if row_at > 0 {
+            line = line
+                .border_t_1()
+                .border_color(theme.border.opacity(design::hairline::DIVIDER));
+        }
+        grid = grid.child(line);
+    }
+    grid.into_any_element()
 }
 
 /// Table sync toolbar under a preview table: add/delete row and
@@ -361,6 +648,88 @@ pub(super) fn table_toolbar(
         ));
     }
     row.into_any_element()
+}
+
+/// Selected-image toolbar: ratio dropdown (25%..200% presets)
+/// plus a 5%..200% segment slider, Word/Typora style. Clicks
+/// stop propagation so they never start paragraph editing.
+pub(super) fn image_toolbar(
+    index: usize,
+    percent: u16,
+    weak: WeakEntity<EditorView>,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    let ratio_weak = weak.clone();
+    let mut slider = h_flex().gap_0p5().items_center();
+    for step in (5..=200u16).step_by(5) {
+        let weak = weak.clone();
+        slider = slider.child(
+            div()
+                .id(("image-size-seg", index * 1000 + step as usize))
+                .w(px(7.))
+                .h(px(14.))
+                .rounded_full()
+                .cursor_pointer()
+                .bg(if step <= percent {
+                    theme.primary
+                } else {
+                    theme.muted.opacity(0.6)
+                })
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(view) = weak.upgrade() {
+                        view.update(cx, |this, cx| {
+                            this.dispatch(Command::ImageResize(index, step), window, cx);
+                        });
+                    }
+                }),
+        );
+    }
+    h_flex()
+        .id(("image-toolbar", index))
+        .gap_2()
+        .pt_1()
+        .items_center()
+        .flex_wrap()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(t("图片大小")),
+        )
+        .child(
+            Button::new(("image-ratio", index))
+                .ghost()
+                .xsmall()
+                .label(format!("{percent}% \u{25be}"))
+                .on_click(move |event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let position = event.position();
+                    if let Some(view) = ratio_weak.upgrade() {
+                        view.update(cx, |this, cx| {
+                            this.dispatch(
+                                Command::GlassMenuAt(
+                                    super::GlassMenuKind::ImageRatio(index),
+                                    position.x.as_f32(),
+                                    position.y.as_f32() + 18.,
+                                ),
+                                window,
+                                cx,
+                            );
+                        });
+                    }
+                }),
+        )
+        .child(slider)
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("5%–200%"),
+        )
+        .into_any_element()
 }
 
 fn task_list_element(
@@ -962,11 +1331,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn callout_parse() {
+        assert_eq!(
+            parse_callout("> [!warning]\n> 小心\n> 第二行"),
+            Some(("warning".to_owned(), "小心\n第二行".to_owned()))
+        );
+        assert_eq!(parse_callout("> 普通引用"), None);
+        assert_eq!(
+            parse_callout("> [!note]"),
+            Some(("note".to_owned(), String::new()))
+        );
+    }
+
+    #[test]
+    fn image_percent_parse_and_rewrite() {
+        assert_eq!(
+            parse_image_block("![图|50%](assets/a.png)"),
+            Some(("图".to_owned(), "assets/a.png".to_owned(), 50))
+        );
+        assert_eq!(
+            parse_image_block("![图](assets/a.png)"),
+            Some(("图".to_owned(), "assets/a.png".to_owned(), 100))
+        );
+        assert_eq!(parse_image_block("文字 ![图](a.png)"), None);
+        assert_eq!(
+            set_image_percent("![图](assets/a.png)", 25).as_deref(),
+            Some("![图|25%](assets/a.png)")
+        );
+        assert_eq!(
+            set_image_percent("![图|25%](assets/a.png)", 100).as_deref(),
+            Some("![图](assets/a.png)")
+        );
+        assert_eq!(
+            set_image_percent("![图](assets/a.png)", 999).as_deref(),
+            Some("![图|200%](assets/a.png)")
+        );
+    }
+
+    #[test]
     fn heading_levels_and_focus_typography() {
         assert_eq!(heading_level("# 标题"), Some(1));
         assert_eq!(heading_level("###### 标题"), Some(6));
         assert_eq!(heading_level("####### 不是标题"), None);
-        assert_eq!(heading_level("#没有空格"), None);
+        assert_eq!(heading_level("#没有空格"), Some(1)); // CJK habit, still a heading
         assert_eq!(heading_level("正文 # 不是"), None);
 
         let h2 = focus_style("## 标题");

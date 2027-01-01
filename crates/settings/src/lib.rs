@@ -875,6 +875,10 @@ pub struct Settings {
     /// `editor_font_scale` above, shared with pinch zoom.
     #[serde(default = "default_line_height")]
     pub editor_line_height: f32,
+    /// Paragraph spacing in preview （段距， px 0..=32,
+    /// default 4 = the old fixed gap).
+    #[serde(default = "default_paragraph_spacing")]
+    pub paragraph_spacing: f32,
     /// User quick phrases （快捷短语）: (name, text) pairs, merged
     /// over the built-ins; `{date}`/`{time}`/`{title}` expand on
     /// insert. Plain user data, exported with the settings.
@@ -934,6 +938,24 @@ pub struct Settings {
     pub ui_font_family: String,
     #[serde(default)]
     pub editor_font_family: String,
+    /// Document fonts by script + role （中文标题/中文正文/
+    /// 英文标题/英文正文）; empty = theme default. Applied in
+    /// preview with the other script as fallback, live.
+    #[serde(default)]
+    pub cn_heading_font_family: String,
+    #[serde(default)]
+    pub cn_body_font_family: String,
+    #[serde(default)]
+    pub en_heading_font_family: String,
+    #[serde(default)]
+    pub en_body_font_family: String,
+    /// Document body font colour as #rrggbb; empty = theme.
+    #[serde(default)]
+    pub body_font_color: String,
+    /// Callout cards （提醒框， Typora/GitHub `> [!note]`):
+    /// (id, title, colour #rrggbb), user-editable in settings.
+    #[serde(default = "default_callouts")]
+    pub callouts: Vec<(String, String, String)>,
     #[serde(default)]
     pub imported_fonts: Vec<(String, String)>,
     /// Print preview （打印排版预览） choices: paper id
@@ -990,10 +1012,19 @@ pub struct Settings {
     /// 「主题」→「频谱」→ 乐谱高亮颜色.
     #[serde(default = "default_spectrum_color")]
     pub score_highlight_color: String,
+    /// Preview table cell row height in px (24..=64, default
+    /// 36): cells get real breathing room; settings「编辑」
+    /// slider tries it live on a sample table.
+    #[serde(default = "default_table_row_height")]
+    pub table_row_height: f32,
 }
 
 fn default_presentation_bg_color() -> String {
     "#20242E".to_owned()
+}
+
+fn default_table_row_height() -> f32 {
+    36.
 }
 
 fn default_auto_save_interval() -> u32 {
@@ -1026,6 +1057,25 @@ fn default_print_margin() -> usize {
 
 fn default_print_font_pt() -> f32 {
     12.
+}
+
+fn default_callouts() -> Vec<(String, String, String)> {
+    [
+        ("note", "提示", "#0969da"),
+        ("tip", "技巧", "#1a7f37"),
+        ("important", "重要", "#8250df"),
+        ("warning", "警告", "#9a6700"),
+        ("caution", "注意", "#cf222e"),
+        ("summary", "总结", "#0f766e"),
+        ("preface", "前言", "#57606a"),
+    ]
+    .into_iter()
+    .map(|(id, title, color)| (id.to_owned(), title.to_owned(), color.to_owned()))
+    .collect()
+}
+
+fn default_paragraph_spacing() -> f32 {
+    4.
 }
 
 fn default_line_height() -> f32 {
@@ -1172,6 +1222,7 @@ impl Default for Settings {
             restore_tabs: Vec::new(),
             restore_active: 0,
             editor_line_height: default_line_height(),
+            paragraph_spacing: default_paragraph_spacing(),
             quick_phrases: Vec::new(),
             auto_save_enabled: true,
             auto_save_interval_secs: default_auto_save_interval(),
@@ -1188,6 +1239,12 @@ impl Default for Settings {
             dark_theme_id: default_dark_theme_id(),
             ui_font_family: String::new(),
             editor_font_family: String::new(),
+            cn_heading_font_family: String::new(),
+            cn_body_font_family: String::new(),
+            en_heading_font_family: String::new(),
+            en_body_font_family: String::new(),
+            body_font_color: String::new(),
+            callouts: default_callouts(),
             imported_fonts: Vec::new(),
             print_paper: default_print_paper(),
             print_landscape: false,
@@ -1205,6 +1262,7 @@ impl Default for Settings {
             spectrum_style: SpectrumStyle::default(),
             spectrum_color: default_spectrum_color(),
             score_highlight_color: default_spectrum_color(),
+            table_row_height: default_table_row_height(),
         }
     }
 }
@@ -1284,6 +1342,24 @@ impl Settings {
             self.editor_line_height.clamp(1.1, 2.4)
         } else {
             default_line_height()
+        }
+    }
+
+    /// Paragraph spacing actually applied (clamped, NaN-proof).
+    pub fn clamped_paragraph_spacing(&self) -> f32 {
+        if self.paragraph_spacing.is_finite() {
+            self.paragraph_spacing.clamp(0., 32.)
+        } else {
+            default_paragraph_spacing()
+        }
+    }
+
+    /// Table row height actually applied (clamped, NaN-proof).
+    pub fn clamped_table_row_height(&self) -> f32 {
+        if self.table_row_height.is_finite() {
+            self.table_row_height.clamp(24., 64.)
+        } else {
+            default_table_row_height()
         }
     }
 
