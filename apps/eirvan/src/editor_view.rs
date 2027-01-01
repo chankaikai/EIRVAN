@@ -14618,23 +14618,58 @@ impl EditorView {
     /// login/register is findable without opening settings.
     /// Logged out it says so; logged in it shows the email.
     fn account_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let email = self.shared.online.read(cx).account_email().to_owned();
-        let label = if email.is_empty() {
-            t("未登录 · 登录/注册").to_owned()
-        } else {
-            email
-        };
-        Button::new("account-entry")
-            .ghost()
-            .small()
+        // Pinned at the far right of the menu bar, left of the
+        // notification bell. Logged out it is a solid primary
+        // 「登录」button (a ghost button here read as blank space
+        // and users reported no login entry at all); logged in
+        // it shows avatar + username. Click opens the account
+        // panel (profile / password / logout / activation).
+        let online = self.shared.online.read(cx);
+        let email = online.account_email().to_owned();
+        let username = online.account_username().to_owned();
+        let avatar = online.account_avatar().to_owned();
+        if email.is_empty() {
+            return Button::new("account-entry")
+                .primary()
+                .small()
+                .flex_none()
+                .label(t("登录"))
+                .tooltip(t("账号：登录 / 注册 / 恢复码重置"))
+                .accessibility_label(t("账号：登录 / 注册 / 恢复码重置"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.dispatch(Command::OpenAccount, window, cx);
+                }))
+                .into_any_element();
+        }
+        let name = if username.is_empty() { email } else { username };
+        h_flex()
+            .id("account-entry")
+            .occlude()
             .flex_none()
-            .icon(gpui_kit_assets::IconName::CircleUser)
-            .label(label)
-            .tooltip(t("账号：登录 / 注册 / 恢复码重置"))
-            .accessibility_label(t("账号：登录 / 注册 / 恢复码重置"))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.dispatch(Command::OpenAccount, window, cx);
-            }))
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_0p5()
+            .rounded_full()
+            .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
+            .child(self.account_avatar_element_for(&name, &avatar, 22.))
+            .child(
+                div()
+                    .max_w(px(140.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_sm()
+                    .child(name),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.dispatch(Command::OpenAccount, window, cx);
+                }),
+            )
+            .into_any_element()
     }
 
     /// Announcement entry point: the bell at the far right of the menu

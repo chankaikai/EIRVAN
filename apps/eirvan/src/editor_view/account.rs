@@ -567,7 +567,7 @@ impl EditorView {
     /// Avatar element: uploaded image, else the mint letter
     /// avatar (username initial, white on mint — same rule as
     /// the site and the admin list).
-    fn account_avatar_element_for(
+    pub(super) fn account_avatar_element_for(
         &self,
         username: &str,
         avatar: &str,
