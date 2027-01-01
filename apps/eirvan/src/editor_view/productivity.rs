@@ -335,181 +335,178 @@ impl EditorView {
                 ))
             };
         v_flex()
-                .w_full()
-                .gap_3()
-                .p_4()
-                .rounded(px(design::radius::PANEL))
-                .border_1()
-                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
-                .bg(cx.theme().popover)
-                .text_color(cx.theme().popover_foreground)
-                .shadow_lg()
-                .occlude()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                                this.dispatch(
-                                    Command::DialogDragBegin(
-                                        "pomodoro",
-                                        event.position.x.as_f32(),
-                                        event.position.y.as_f32(),
-                                    ),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        )
-                        .child(
-                            gpui_component::Icon::new(gpui_kit_assets::IconName::Timer).small(),
-                        )
-                        .child(
-                            div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(t("番茄钟")),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            Button::new("pomodoro-float")
-                                .ghost()
-                                .xsmall()
-                                .icon(gpui_kit_assets::IconName::PictureInPicture2)
-                                .selected(floating)
-                                .tooltip(if floating {
-                                    t("回到工作区")
-                                } else {
-                                    t("悬浮")
-                                })
-                                .accessibility_label(t("番茄钟悬浮开关"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.dispatch(Command::PomodoroFloatToggle, window, cx);
-                                })),
-                        )
-                        .children(floating.then(|| {
-                            Button::new("pomodoro-close")
-                                .ghost()
-                                .xsmall()
-                                .icon(gpui_kit_assets::IconName::Close)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.dispatch(Command::ClosePomodoro, window, cx);
-                                }))
-                        })),
-                )
-                .child(
-                    div()
-                        .text_center()
-                        .text_size(px(40.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(pomo.remaining_label()),
-                )
-                .child(
-                    div()
-                        .text_center()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tf(
-                            "{phase} · 本轮已完成 {done} 个专注 · 今天 {today} 个",
-                            &[
-                                ("phase", Self::pomodoro_phase_label(pomo.phase).to_owned()),
-                                ("done", pomo.completed_focus.to_string()),
-                                ("today", today_stat.pomodoros.to_string()),
-                            ],
-                        )),
-                )
-                .child(
-                    div()
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(cx.theme().muted)
-                        .child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(pomo.progress().clamp(0., 1.)))
-                                .rounded_full()
-                                .bg(cx.theme().primary),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .justify_center()
-                        .child(button(
-                            "pomodoro-toggle",
-                            if pomo.running {
-                                t("暂停")
-                            } else if pomo.phase == PomodoroPhase::Focus {
-                                t("开始专注")
+            .w_full()
+            .gap_3()
+            .p_4()
+            .rounded(px(design::radius::PANEL))
+            .border_1()
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+            .bg(cx.theme().popover)
+            .text_color(cx.theme().popover_foreground)
+            .shadow_lg()
+            .occlude()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                            this.dispatch(
+                                Command::DialogDragBegin(
+                                    "pomodoro",
+                                    event.position.x.as_f32(),
+                                    event.position.y.as_f32(),
+                                ),
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(gpui_component::Icon::new(gpui_kit_assets::IconName::Timer).small())
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(t("番茄钟")),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("pomodoro-float")
+                            .ghost()
+                            .xsmall()
+                            .icon(gpui_kit_assets::IconName::PictureInPicture2)
+                            .selected(floating)
+                            .tooltip(if floating {
+                                t("回到工作区")
                             } else {
-                                t("继续休息")
-                            },
-                            Command::PomodoroToggle,
-                            cx,
-                        ))
-                        .child(button(
-                            "pomodoro-skip",
-                            t("跳过这一段"),
-                            Command::PomodoroSkip,
-                            cx,
-                        ))
-                        .child(button(
-                            "pomodoro-reset",
-                            t("重置"),
-                            Command::PomodoroReset,
-                            cx,
-                        )),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(tf(
-                                    "专注 {focus} 分钟",
-                                    &[("focus", pomo.config.focus_min.to_string())],
-                                )),
-                        )
-                        .child(button(
-                            "pomodoro-focus-minus",
-                            "−5",
-                            Command::PomodoroAdjustFocus(-5),
-                            cx,
-                        ))
-                        .child(button(
-                            "pomodoro-focus-plus",
-                            "+5",
-                            Command::PomodoroAdjustFocus(5),
-                            cx,
-                        ))
-                        .child(button(
-                            "pomodoro-preset-25",
-                            "25/5",
-                            Command::PomodoroPreset(0),
-                            cx,
-                        ))
-                        .child(button(
-                            "pomodoro-preset-50",
-                            "50/10",
-                            Command::PomodoroPreset(1),
-                            cx,
-                        ))
-                        .child(button(
-                            "pomodoro-preset-15",
-                            "15/3",
-                            Command::PomodoroPreset(2),
-                            cx,
-                        )),
-                )
-                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t(
-                    "专注结束自动开始休息，休息结束等你点开始。完成的专注记到日历热力图里；状态栏常驻倒计时，点它打开这里。番茄钟在右侧工作区，缩小后图标左侧的悬浮开关可让它悬浮，再点切回工作区。",
-                )))
-                .into_any_element()
+                                t("悬浮")
+                            })
+                            .accessibility_label(t("番茄钟悬浮开关"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::PomodoroFloatToggle, window, cx);
+                            })),
+                    )
+                    .children(floating.then(|| {
+                        Button::new("pomodoro-close")
+                            .ghost()
+                            .xsmall()
+                            .icon(gpui_kit_assets::IconName::Close)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::ClosePomodoro, window, cx);
+                            }))
+                    })),
+            )
+            .child(
+                div()
+                    .text_center()
+                    .text_size(px(40.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(pomo.remaining_label()),
+            )
+            .child(
+                div()
+                    .text_center()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tf(
+                        "{phase} · 本轮已完成 {done} 个专注 · 今天 {today} 个",
+                        &[
+                            ("phase", Self::pomodoro_phase_label(pomo.phase).to_owned()),
+                            ("done", pomo.completed_focus.to_string()),
+                            ("today", today_stat.pomodoros.to_string()),
+                        ],
+                    )),
+            )
+            .child(
+                div().h(px(6.)).rounded_full().bg(cx.theme().muted).child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(pomo.progress().clamp(0., 1.)))
+                        .rounded_full()
+                        .bg(cx.theme().primary),
+                ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_center()
+                    .child(button(
+                        "pomodoro-toggle",
+                        if pomo.running {
+                            t("暂停")
+                        } else if pomo.phase == PomodoroPhase::Focus {
+                            t("开始专注")
+                        } else {
+                            t("继续休息")
+                        },
+                        Command::PomodoroToggle,
+                        cx,
+                    ))
+                    .child(button(
+                        "pomodoro-skip",
+                        t("跳过这一段"),
+                        Command::PomodoroSkip,
+                        cx,
+                    ))
+                    .child(button(
+                        "pomodoro-reset",
+                        t("重置"),
+                        Command::PomodoroReset,
+                        cx,
+                    )),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tf(
+                                "专注 {focus} 分钟",
+                                &[("focus", pomo.config.focus_min.to_string())],
+                            )),
+                    )
+                    .child(button(
+                        "pomodoro-focus-minus",
+                        "−5",
+                        Command::PomodoroAdjustFocus(-5),
+                        cx,
+                    ))
+                    .child(button(
+                        "pomodoro-focus-plus",
+                        "+5",
+                        Command::PomodoroAdjustFocus(5),
+                        cx,
+                    ))
+                    .child(button(
+                        "pomodoro-preset-25",
+                        "25/5",
+                        Command::PomodoroPreset(0),
+                        cx,
+                    ))
+                    .child(button(
+                        "pomodoro-preset-50",
+                        "50/10",
+                        Command::PomodoroPreset(1),
+                        cx,
+                    ))
+                    .child(button(
+                        "pomodoro-preset-15",
+                        "15/3",
+                        Command::PomodoroPreset(2),
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t("完成的专注记到日历热力图里")),
+            )
+            .into_any_element()
     }
 
     // ---- Web clipping ----
@@ -632,6 +629,19 @@ impl EditorView {
 
     fn confirm_web_clip_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pasted = self.clip_paste_input.read(cx).value().to_string();
+        // Pasted just a link (or share text with a link) into the
+        // full-text tab: fetch the article instead of saving the
+        // link's title line as the whole clip.
+        if pasted.chars().count() < 300
+            && let Some(url) = validate_clip_url(&pasted)
+        {
+            self.clip_mode = 0;
+            self.clip_url_input.update(cx, |input, cx| {
+                input.set_value(url, window, cx);
+            });
+            self.confirm_web_clip(window, cx);
+            return;
+        }
         if pasted.trim().is_empty() {
             self.clip_note = t(
                 "先粘贴文章内容：浏览器里选中全文复制，回来点「从剪贴板填入」，或直接粘贴到框里。",
@@ -754,39 +764,30 @@ impl EditorView {
                             ),
                     )
                     .when(!paste, |this| {
-                        this.child(div().text_sm().text_color(cx.theme().muted_foreground).child(t(
-                            "粘贴网页地址，抓取正文转成 Markdown 存进仓库「剪藏」文件夹（没开仓库存当前文档目录），带标题、作者、来源和剪藏日期。微信公众号、知乎、B站、小红书、微博等公开页有专门的正文提取；打开时剪贴板里有网址会自动填好。",
-                        )))
-                        .child(Input::new(&self.clip_url_input))
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t(
-                            "能力边界明说：只抓公开网页，不存你的账号密码、不绕付费墙、不处理验证码。需要登录的文章切到「粘贴全文」：在你自己的浏览器里复制全文，回来粘贴保存。图片保留原网址，不下载到本地。",
-                        )))
+                        this.child(Input::new(&self.clip_url_input).cleanable(true))
                     })
                     .when(paste, |this| {
-                        this.child(div().text_sm().text_color(cx.theme().muted_foreground).child(t(
-                            "在浏览器里打开文章（登录状态在浏览器里），选中全文复制，回来点「从剪贴板填入」或直接粘贴。HTML 和纯文字都行，正文会自动提取、去掉导航广告。上面的网址可填可不填，填了会记为来源。",
-                        )))
-                        .child(Input::new(&self.clip_url_input))
-                        .child(
-                            div()
-                                .h(px(160.))
-                                .child(Textarea::new(&self.clip_paste_input).h_full()),
-                        )
-                        .child(
-                            h_flex().child(
-                                Button::new("clip-paste-clipboard")
-                                    .small()
-                                    .flex_none()
-                                    .label(t("从剪贴板填入"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.dispatch(
-                                            Command::WebClipPasteClipboard,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            ),
-                        )
+                        this.child(Input::new(&self.clip_url_input).cleanable(true))
+                            .child(
+                                div()
+                                    .h(px(160.))
+                                    .child(Textarea::new(&self.clip_paste_input).h_full()),
+                            )
+                            .child(
+                                h_flex().child(
+                                    Button::new("clip-paste-clipboard")
+                                        .small()
+                                        .flex_none()
+                                        .label(t("从剪贴板填入"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.dispatch(
+                                                Command::WebClipPasteClipboard,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                ),
+                            )
                     })
                     .when(!self.clip_note.is_empty(), |this| {
                         this.child(div().text_sm().child(self.clip_note.clone()))
@@ -892,7 +893,12 @@ impl EditorView {
             3 => cx.theme().primary.opacity(0.7),
             _ => cx.theme().primary,
         };
-        // Month calendar (left).
+        // Card + heatmap geometry: the heatmap spans the full
+        // card width, cells sized to fill it (53 week columns).
+        let card_w = (self.viewport_w - 32.).clamp(360., 1080.);
+        let heat_gap = 3.;
+        let cell = (((card_w - 32. - 30. - 52. * heat_gap) / 53.).floor()).clamp(9., 17.);
+        // Month calendar (left, roomy cells).
         let mut month_rows = v_flex().gap_1();
         month_rows = month_rows.child(
             h_flex().gap_1().children(
@@ -908,7 +914,7 @@ impl EditorView {
                 .into_iter()
                 .map(|label| {
                     div()
-                        .w(px(34.))
+                        .w(px(46.))
                         .text_center()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
@@ -918,9 +924,9 @@ impl EditorView {
         );
         for week in month_grid(state.year, state.month) {
             let mut row = h_flex().gap_1();
-            for cell in week {
-                row = match cell {
-                    None => row.child(div().w(px(34.)).h(px(30.))),
+            for cell_day in week {
+                row = match cell_day {
+                    None => row.child(div().w(px(46.)).h(px(40.))),
                     Some(day) => {
                         let (_, _, day_no) = civil_from_days(day);
                         let stat = state.stats.stat(day);
@@ -929,13 +935,13 @@ impl EditorView {
                         row.child(
                             div()
                                 .id(("calendar-day", day as usize))
-                                .w(px(34.))
-                                .h(px(30.))
+                                .w(px(46.))
+                                .h(px(40.))
                                 .rounded(px(design::radius::ROW))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_sm()
+                                .text_base()
                                 .bg(heat_color(level, cx))
                                 .when(selected, |this| {
                                     this.border_2().border_color(cx.theme().primary)
@@ -980,11 +986,109 @@ impl EditorView {
             }
             month_rows = month_rows.child(row);
         }
-        // GitHub-style heatmap: 53 week columns x 7 rows.
+        // Stats tiles (right of the month, filling the space the
+        // old layout left blank).
+        let (year, month, _) = civil_from_days(today);
+        let month_prefix = format!("{year:04}-{month:02}-");
+        let month_words: u64 = state
+            .stats
+            .days
+            .iter()
+            .filter(|(date, _)| date.starts_with(&month_prefix))
+            .map(|(_, day)| day.words)
+            .sum();
+        let active_days = state
+            .stats
+            .days
+            .values()
+            .filter(|day| day.words > 0)
+            .count();
+        let recorded = self.shared.writing_stats.borrow();
+        let tiles: Vec<(String, String)> = vec![
+            (recorded.total_words().to_string(), t("累计字数").to_owned()),
+            (
+                recorded.streak(today).to_string(),
+                t("连续写作（天）").to_owned(),
+            ),
+            (
+                recorded.stat(today).words.to_string(),
+                t("今天字数").to_owned(),
+            ),
+            (
+                recorded.stat(today).pomodoros.to_string(),
+                t("今天番茄").to_owned(),
+            ),
+            (month_words.to_string(), t("本月字数").to_owned()),
+            (active_days.to_string(), t("写作天数").to_owned()),
+            (max_words.to_string(), t("单日最高").to_owned()),
+        ];
+        drop(recorded);
+        let mut tile_grid = v_flex().gap_2().flex_1().min_w_0();
+        for chunk in tiles.chunks(3) {
+            let mut row = h_flex().gap_2();
+            for (value, label) in chunk {
+                row = row.child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .p_3()
+                        .rounded(px(design::radius::CARD))
+                        .bg(cx.theme().muted.opacity(0.45))
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(value.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(label.clone()),
+                        ),
+                );
+            }
+            tile_grid = tile_grid.child(row);
+        }
+        // Full-width heatmap: month labels, weekday labels, cells.
         let columns = heatmap_columns(today, 53);
-        let mut heat = h_flex().gap_0p5();
+        let mut month_labels = h_flex().gap(px(heat_gap)).pl(px(30.));
+        let mut last_month = 0u32;
+        for column in &columns {
+            let (_, column_month, _) = civil_from_days(column[0]);
+            let label = if column_month != last_month {
+                last_month = column_month;
+                tf("{month}月", &[("month", column_month.to_string())])
+            } else {
+                String::new()
+            };
+            month_labels = month_labels.child(
+                div()
+                    .w(px(cell))
+                    .flex_none()
+                    .text_xs()
+                    .whitespace_nowrap()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label),
+            );
+        }
+        let weekday_labels = v_flex().gap(px(heat_gap)).w(px(26.)).flex_none().children(
+            [t("一"), "", t("三"), "", t("五"), "", t("日")]
+                .into_iter()
+                .map(|label| {
+                    div()
+                        .h(px(cell))
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label)
+                }),
+        );
+        let mut heat = h_flex().gap(px(heat_gap));
         for (week_index, column) in columns.iter().enumerate() {
-            let mut col = v_flex().gap_0p5();
+            let mut col = v_flex().gap(px(heat_gap));
             for day in column {
                 let day = *day;
                 let stat = state.stats.stat(day);
@@ -999,9 +1103,10 @@ impl EditorView {
                             "heatmap-cell",
                             (week_index * 7 + day.rem_euclid(7) as usize),
                         ))
-                        .w(px(9.))
-                        .h(px(9.))
-                        .rounded_sm()
+                        .w(px(cell))
+                        .h(px(cell))
+                        .flex_none()
+                        .rounded(px((cell * 0.28).max(2.)))
                         .bg(heat_color(level, cx))
                         .when(day == state.selected, |this| {
                             this.border_1().border_color(cx.theme().foreground)
@@ -1037,17 +1142,6 @@ impl EditorView {
             }
             heat = heat.child(col);
         }
-        let recorded = self.shared.writing_stats.borrow();
-        let summary = tf(
-            "累计记录 {total} 字 · 连续写作 {streak} 天 · 今天 {today_words} 字 / {today_pomos} 个番茄",
-            &[
-                ("total", recorded.total_words().to_string()),
-                ("streak", recorded.streak(today).to_string()),
-                ("today_words", recorded.stat(today).words.to_string()),
-                ("today_pomos", recorded.stat(today).pomodoros.to_string()),
-            ],
-        );
-        drop(recorded);
         Some(
             div()
                 .absolute()
@@ -1065,9 +1159,9 @@ impl EditorView {
                             MouseButton::Left,
                             cx.listener(|_, _, _, cx| cx.stop_propagation()),
                         )
-                        .w(px((self.viewport_w - 32.).clamp(320., 900.)))
-                        .max_w(px(940.))
-                        .max_h(px(680.))
+                        .w(px(card_w))
+                        .max_h(px((self.viewport_h - 32.).clamp(420., 820.)))
+                        .overflow_y_scroll()
                         .gap_3()
                         .p_4()
                         .rounded(px(design::radius::PANEL))
@@ -1082,17 +1176,19 @@ impl EditorView {
                                 .gap_2()
                                 .on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                                        this.dispatch(
-                                            Command::DialogDragBegin(
-                                                "calendar",
-                                                event.position.x.as_f32(),
-                                                event.position.y.as_f32(),
-                                            ),
-                                            window,
-                                            cx,
-                                        );
-                                    }),
+                                    cx.listener(
+                                        |this, event: &gpui::MouseDownEvent, window, cx| {
+                                            this.dispatch(
+                                                Command::DialogDragBegin(
+                                                    "calendar",
+                                                    event.position.x.as_f32(),
+                                                    event.position.y.as_f32(),
+                                                ),
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    ),
                                 )
                                 .child(
                                     gpui_component::Icon::new(
@@ -1150,6 +1246,8 @@ impl EditorView {
                                         .ghost()
                                         .xsmall()
                                         .icon(gpui_kit_assets::IconName::Close)
+                                        .tooltip(t("关闭"))
+                                        .accessibility_label(t("关闭"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.dispatch(Command::CloseCalendar, window, cx);
                                         })),
@@ -1160,8 +1258,14 @@ impl EditorView {
                                 .gap_4()
                                 .items_start()
                                 .child(month_rows)
+                                .child(tile_grid),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_1()
                                 .child(
-                                    v_flex()
+                                    h_flex()
+                                        .items_center()
                                         .gap_2()
                                         .child(
                                             div()
@@ -1169,32 +1273,29 @@ impl EditorView {
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .child(t("最近一年写作热力图")),
                                         )
-                                        .child(heat)
+                                        .child(div().flex_1())
                                         .child(
-                                            h_flex()
-                                                .gap_1()
-                                                .items_center()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(cx.theme().muted_foreground)
-                                                        .child(t("少")),
-                                                )
-                                                .children((0..=4).map(|level| {
-                                                    div()
-                                                        .w(px(9.))
-                                                        .h(px(9.))
-                                                        .rounded_sm()
-                                                        .bg(heat_color(level, cx))
-                                                }))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(cx.theme().muted_foreground)
-                                                        .child(t("多")),
-                                                ),
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(t("少")),
+                                        )
+                                        .children((0..=4).map(|level| {
+                                            div()
+                                                .w(px(cell))
+                                                .h(px(cell))
+                                                .rounded(px((cell * 0.28).max(2.)))
+                                                .bg(heat_color(level, cx))
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(t("多")),
                                         ),
-                                ),
+                                )
+                                .child(month_labels)
+                                .child(h_flex().gap_1().child(weekday_labels).child(heat)),
                         )
                         .child(div().text_sm().child(tf(
                             "{date}：{words} 字 · {pomos} 个番茄",
@@ -1204,15 +1305,14 @@ impl EditorView {
                                 ("pomos", focus_stat.pomodoros.to_string()),
                             ],
                         )))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(summary),
-                        )
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t(
-                            "格子越深当天写得越多，悬停看当天字数，点格子或日期选中。字数按打字新增统计（删字不扣），存在本机用户数据里、不进仓库；开始记录之前的日期用仓库文件修改时间估算。{}",
-                        ).replace("{}", &state.note))),
+                        .when(!state.note.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(state.note.clone()),
+                            )
+                        }),
                 )
                 .into_any_element(),
         )
@@ -1473,7 +1573,7 @@ impl EditorView {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(div().flex_1().child(Input::new(&self.tag_input)))
+                        .child(div().flex_1().child(Input::new(&self.tag_input).cleanable(true)))
                         .child(
                             Button::new("tag-insert")
                                 .small()
@@ -1657,8 +1757,8 @@ impl EditorView {
                         "把「{name}」加密成一个 .eshare 文件发给别人，对方在 EIRVAN 里用口令打开。文件名和正文都加密；口令至少 8 位，忘了无法恢复，请把文件和口令分开告诉对方。",
                         &[("name", self.document_name())],
                     )))
-                    .child(Input::new(&self.share_pw_input))
-                    .child(Input::new(&self.share_pw2_input)),
+                    .child(Input::new(&self.share_pw_input).cleanable(true))
+                    .child(Input::new(&self.share_pw2_input).cleanable(true)),
             ),
             ShareMode::Open => (
                 t("打开加密分享"),
@@ -1675,7 +1775,7 @@ impl EditorView {
                                 .unwrap_or_default(),
                         )],
                     )))
-                    .child(Input::new(&self.share_pw_input)),
+                    .child(Input::new(&self.share_pw_input).cleanable(true)),
             ),
         };
         Some(

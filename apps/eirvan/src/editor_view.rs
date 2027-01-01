@@ -890,6 +890,8 @@ enum Command {
     // tool search all funnel through dispatch, which checks the
     // matching registry switch for every entry point.
     OpenThemeStore,
+    CloseThemeStore,
+    ThemeStoreFilter(u8),
     RefreshThemeStore,
     PreviewStoreTheme(String),
     InstallStoreTheme(String),
@@ -931,6 +933,12 @@ enum Command {
     MusicExportPlaylist,
     MusicExportSongs,
     MusicExtractLink,
+    /// Open the「加入歌单」picker for extracted track index
+    /// (`usize::MAX` = whole extracted list).
+    MusicExtractPick(usize),
+    MusicExtractAddTo(u64),
+    MusicExtractCreateAdd,
+    MusicExtractClose,
     MusicMatchLocal,
     MusicRestoreBuiltin,
     MusicSetSleep(u32),
@@ -1573,6 +1581,8 @@ impl Command {
             }
             Command::CopyInviteText | Command::ClaimInvite => "invite_friends",
             Command::OpenThemeStore
+            | Command::CloseThemeStore
+            | Command::ThemeStoreFilter(_)
             | Command::RefreshThemeStore
             | Command::PreviewStoreTheme(_)
             | Command::InstallStoreTheme(_) => "theme_store",
@@ -1609,6 +1619,10 @@ impl Command {
             | Command::MusicExportPlaylist
             | Command::MusicExportSongs
             | Command::MusicExtractLink
+            | Command::MusicExtractPick(_)
+            | Command::MusicExtractAddTo(_)
+            | Command::MusicExtractCreateAdd
+            | Command::MusicExtractClose
             | Command::MusicMatchLocal
             | Command::MusicRestoreBuiltin
             | Command::MusicSetSleep(_)
@@ -3247,6 +3261,11 @@ pub struct EditorView {
     /// Store theme currently previewed (not saved); leaving
     /// settings reverts to the saved theme.
     theme_preview: Option<String>,
+    /// Standalone theme-store page (centered overlay, not a
+    /// settings section) + its filter chip.
+    theme_store_open: bool,
+    theme_store_filter: u8,
+    theme_store_search: Entity<InputState>,
     /// Plugin-store catalog, same lifecycle as the theme store.
     plugin_store: Vec<eirvan_plugin::store::StoreEntry>,
     plugin_store_note: Option<SharedString>,
@@ -3331,6 +3350,10 @@ pub struct EditorView {
     /// Test-connection state shared by panel + settings section.
     ai_test_running: bool,
     ai_test_note: String,
+    /// Last connection verdict: None = untested, Some(true) =
+    /// reachable, Some(false) = failed. Shown as a status dot
+    /// at the top of the AI panel, before generating.
+    ai_test_ok: Option<bool>,
     ai_result_input: Entity<TextareaState>,
     templates_panel: Option<writing::TemplateState>,
     full_search_panel: Option<writing::FullSearchState>,
@@ -4116,6 +4139,11 @@ impl EditorView {
                 .context_menu(false)
                 .placeholder(t("新用户名（2–24 字）"))
         });
+        let theme_store_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(t("搜主题名、作者"))
+        });
         let faq_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .context_menu(false)
@@ -4712,6 +4740,7 @@ impl EditorView {
             ai_timeout_input,
             ai_test_running: false,
             ai_test_note: String::new(),
+            ai_test_ok: None,
             ai_result_input,
             templates_panel: None,
             full_search_panel: None,
@@ -4790,6 +4819,9 @@ impl EditorView {
             theme_store: Vec::new(), // lazy: ensure_catalogs()
             store_note: None,
             theme_preview: None,
+            theme_store_open: false,
+            theme_store_filter: 0,
+            theme_store_search,
             plugin_store: Vec::new(), // lazy: ensure_catalogs()
             plugin_store_note: None,
             file_search_scope: FileSearchScope::All,
@@ -9556,8 +9588,18 @@ impl EditorView {
                     self.guide_open = false;
                 }
                 self.plugin_panel = None;
-                self.settings_category = 1;
-                self.open_settings_drawer(window, cx);
+                self.leave_settings(cx);
+                self.ensure_catalogs();
+                self.theme_store_open = true;
+                cx.notify();
+            }
+            Command::CloseThemeStore => {
+                self.theme_store_open = false;
+                self.revert_theme_preview(cx);
+                cx.notify();
+            }
+            Command::ThemeStoreFilter(filter) => {
+                self.theme_store_filter = filter;
                 cx.notify();
             }
             Command::OpenPluginStore => {
@@ -9720,7 +9762,17 @@ impl EditorView {
                 cx.notify();
             }
             Command::MusicDeletePlaylist(id) => {
-                if self.music_ui.confirm_delete != Some(id) {
+                let is_builtin = {
+                    let shared = self.shared.music.borrow();
+                    shared
+                        .library
+                        .playlist(id)
+                        .is_some_and(|playlist| playlist.builtin)
+                };
+                if is_builtin {
+                    self.music_ui.note = t("默认氛围音歌单不能删").to_owned();
+                    cx.notify();
+                } else if self.music_ui.confirm_delete != Some(id) {
                     self.music_ui.confirm_delete = Some(id);
                     self.music_ui.note =
                         t("再点一次「确认删除？」删掉这个歌单（歌曲文件不会被删）").to_owned();
@@ -9730,12 +9782,8 @@ impl EditorView {
                     let (removed, was_current) = {
                         let mut shared = self.shared.music.borrow_mut();
                         let was_current = shared.current_playlist == Some(id);
-                        let before = shared.library.playlists.len();
-                        shared
-                            .library
-                            .playlists
-                            .retain(|playlist| playlist.id != id);
-                        (shared.library.playlists.len() != before, was_current)
+                        let removed = shared.library.delete_playlist(id);
+                        (removed, was_current)
                     };
                     if removed {
                         if was_current {
@@ -9784,6 +9832,21 @@ impl EditorView {
             Command::MusicExportPlaylist => self.music_export_playlist(window, cx),
             Command::MusicExportSongs => self.music_export_songs(window, cx),
             Command::MusicExtractLink => self.music_extract_link(window, cx),
+            Command::MusicExtractPick(index) => {
+                self.music_ui.extract_picker = if self.music_ui.extract_picker == Some(index) {
+                    None
+                } else {
+                    Some(index)
+                };
+                cx.notify();
+            }
+            Command::MusicExtractAddTo(id) => self.music_extract_add_to(Some(id), cx),
+            Command::MusicExtractCreateAdd => self.music_extract_add_to(None, cx),
+            Command::MusicExtractClose => {
+                self.music_ui.extracted = None;
+                self.music_ui.extract_picker = None;
+                cx.notify();
+            }
             Command::MusicMatchLocal => self.music_match_local(window, cx),
             Command::MusicRestoreBuiltin => {
                 let restored = {
@@ -12164,6 +12227,21 @@ impl EditorView {
                 h_flex()
                     .items_center()
                     .gap_0p5()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.dispatch(
+                                Command::GlassMenuAt(
+                                    GlassMenuKind::Workspace(kind),
+                                    event.position.x.as_f32(),
+                                    event.position.y.as_f32(),
+                                ),
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
                     .children(float_toggle)
                     .child(icon)
                     .into_any_element()
@@ -12986,7 +13064,7 @@ impl EditorView {
         }
         if self.panel_displayed(PanelKind::Ambient, cx) {
             let content = if self.feature("ambient_sound", cx) {
-                self.music_panel(cx)
+                self.region_menu_wrap(GlassMenuKind::Music, self.music_panel(cx), cx)
             } else {
                 div()
                     .p_3()
@@ -13384,6 +13462,7 @@ impl EditorView {
                         )
                         .child(
                             Input::new(state)
+                                .cleanable(true)
                                 .small()
                                 .prefix(gpui_kit_assets::IconName::Search),
                         ),
@@ -16872,7 +16951,7 @@ impl EditorView {
                     );
                 }),
             )
-            .child(Input::new(&self.name_input).small())
+            .child(Input::new(&self.name_input).cleanable(true).small())
             .children(self.naming_error.as_ref().map(|error| {
                 div()
                     .absolute()
@@ -23200,7 +23279,7 @@ impl EditorView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Input::new(&self.settings_search_input)),
+                                    .child(Input::new(&self.settings_search_input).cleanable(true)),
                             )
                             .when(searching, |this| {
                                 this.child(
@@ -23492,13 +23571,7 @@ impl EditorView {
                                 v_flex()
                                     .flex_1()
                                     .min_w(px(220.))
-                                    .child(div().text_sm().child(t("合并文档输出位置")))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t("合并多个文档时结果放哪里；跨文件夹时按第一个源文件所在目录。点右侧切换。")),
-                                    ),
+                                    .child(div().text_sm().child(t("合并文档输出位置"))),
                             )
                             .child(
                                 Button::new("merge-output")
@@ -23562,13 +23635,7 @@ impl EditorView {
                                 v_flex()
                                     .flex_1()
                                     .min_w(px(220.))
-                                    .child(div().text_sm().child(t("演示背景")))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t("演示模式的背景：跟随主题、黑色、白色或自定义颜色。背景始终不透明，文档文字不会透出来；字色自动配对比色。")),
-                                    ),
+                                    .child(div().text_sm().child(t("演示背景"))),
                             )
                             .child(
                                 Button::new("presentation-bg")
@@ -23644,13 +23711,7 @@ impl EditorView {
                                 v_flex()
                                     .flex_1()
                                     .min_w(px(220.))
-                                    .child(div().text_sm().child(t("真毛玻璃")))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t("窗口透出 Windows 系统材质：Mica 最省电，亚克力实时模糊桌面后面的内容；关掉回到不透明。背景模糊度滑杆同时控制透出多少。")),
-                                    ),
+                                    .child(div().text_sm().child(t("真毛玻璃"))),
                             )
                             .child(
                                 Button::new("window-glass")
@@ -23670,13 +23731,7 @@ impl EditorView {
                             .child(
                                 v_flex()
                                     .min_w_0()
-                                    .child(div().text_sm().child(t("窗口按钮组风格")))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t("标题栏最小化/最大化/关闭按钮的样子和位置，切换立即生效、重启记住")),
-                                    ),
+                                    .child(div().text_sm().child(t("窗口按钮组风格"))),
                             )
                             .child(
                                 h_flex()
@@ -23755,13 +23810,7 @@ impl EditorView {
                                 v_flex()
                                     .flex_1()
                                     .min_w(px(200.))
-                                    .child(div().text_sm().child(t("工作区布局")))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t("面板位置和大小自动保存、重启恢复；可导出为带版本号的 JSON 文件备份或迁移，导入损坏文件不会崩。")),
-                                    ),
+                                    .child(div().text_sm().child(t("工作区布局"))),
                             )
                             .child(
                                 Button::new("export-layout")
@@ -23846,14 +23895,16 @@ impl EditorView {
                         self.settings_section_visible(1, "主题商店 theme store", &query),
                         |this| {
                             this.when(self.feature("theme_store", cx), |this| {
-                        this.child(self.settings_fold(
-                            "fold-theme-store",
-                            t("主题商店"),
-                            t("浏览和安装更多主题，装好后在主题分类里切换"),
-                            searching,
-                            self.theme_store_section(cx),
-                            cx,
-                        ))
+                        this.child(section(t("主题商店"), cx)).child(
+                            Button::new("open-theme-store")
+                                .small()
+                                .flex_none()
+                                .icon(gpui_kit_assets::IconName::Palette)
+                                .label(t("打开主题商店"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dispatch(Command::OpenThemeStore, window, cx);
+                                })),
+                        )
                     })
                         },
                     )
@@ -24289,7 +24340,7 @@ impl EditorView {
                                         div()
                                             .flex_1()
                                             .min_w_0()
-.child(Input::new(&self.activation_input)),
+.child(Input::new(&self.activation_input).cleanable(true)),
                                     )
                                     .child(
                                         Button::new("activate-code")
@@ -24326,7 +24377,7 @@ impl EditorView {
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .child(Input::new(&self.redeem_input)),
+                                                .child(Input::new(&self.redeem_input).cleanable(true)),
                                         )
                                         .child(
                                             Button::new("redeem-code")
@@ -24344,7 +24395,7 @@ impl EditorView {
                                                 )),
                                         ),
                                 )
-                                .child(Input::new(&self.redeem_email_input))
+                                .child(Input::new(&self.redeem_email_input).cleanable(true))
                             })
                                 },
                             )
@@ -24496,7 +24547,7 @@ impl EditorView {
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .child(Input::new(&self.invite_input)),
+                                                .child(Input::new(&self.invite_input).cleanable(true)),
                                         )
                                         .child(
                                             Button::new("claim-invite")
@@ -24663,13 +24714,7 @@ impl EditorView {
                     v_flex()
                         .flex_1()
                         .min_w(px(200.))
-                        .child(div().text_sm().child(t("背景生效区域")))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(t("背景图铺在哪里：打字/预览区、两侧栏、工具栏，或全软件")),
-                        ),
+                        .child(div().text_sm().child(t("背景生效区域"))),
                 )
                 .children(BackgroundScope::ALL.into_iter().map(|scope| {
                     Button::new(("bg-scope", scope as usize))
@@ -27184,7 +27229,7 @@ impl EditorView {
                             );
                         }),
                     )
-                    .child(Input::new(&self.annotation_input).small()),
+                    .child(Input::new(&self.annotation_input).cleanable(true).small()),
             )
             .child(
                 h_flex()
@@ -27329,7 +27374,12 @@ impl EditorView {
                             );
                         }),
                     )
-                    .child(Input::new(&self.pw_input).small().mask_toggle()),
+                    .child(
+                        Input::new(&self.pw_input)
+                            .cleanable(true)
+                            .small()
+                            .mask_toggle(),
+                    ),
             );
         if matches!(
             dialog.kind,
@@ -27352,7 +27402,12 @@ impl EditorView {
                             );
                         }),
                     )
-                    .child(Input::new(&self.pw2_input).small().mask_toggle()),
+                    .child(
+                        Input::new(&self.pw2_input)
+                            .cleanable(true)
+                            .small()
+                            .mask_toggle(),
+                    ),
             );
         }
         if dialog.kind == CryptoKind::ChangePassword {
@@ -27373,7 +27428,12 @@ impl EditorView {
                             );
                         }),
                     )
-                    .child(Input::new(&self.pw3_input).small().mask_toggle()),
+                    .child(
+                        Input::new(&self.pw3_input)
+                            .cleanable(true)
+                            .small()
+                            .mask_toggle(),
+                    ),
             );
         }
         body = body.child(
@@ -27729,7 +27789,7 @@ impl EditorView {
                                         },
                                     ),
                                 )
-                                .child(Input::new(&self.color_input)),
+                                .child(Input::new(&self.color_input).cleanable(true)),
                         ),
                 )
                 .child(
@@ -29056,7 +29116,7 @@ impl Render for EditorView {
             .children((!self.focus_mode).then(|| {
                 self.chrome_enter_wrap(
                     ("chrome-menu-in", self.chrome.focus_seq as usize),
-                    self.menu_bar(cx),
+                    self.region_menu_wrap(GlassMenuKind::Ribbon, self.menu_bar(cx), cx),
                     false,
                     cx,
                 )
@@ -29064,7 +29124,7 @@ impl Render for EditorView {
             .children((!self.focus_mode).then(|| {
                 self.chrome_enter_wrap(
                     ("chrome-ribbon-in", self.chrome.focus_seq as usize),
-                    self.ribbon(compact, cx),
+                    self.region_menu_wrap(GlassMenuKind::Ribbon, self.ribbon(compact, cx), cx),
                     false,
                     cx,
                 )
@@ -29244,7 +29304,11 @@ impl Render for EditorView {
             .children((!self.focus_mode).then(|| {
                 self.chrome_enter_wrap(
                     ("chrome-status-in", self.chrome.focus_seq as usize),
-                    self.status_bar(name.clone(), cx),
+                    self.region_menu_wrap(
+                        GlassMenuKind::StatusBar,
+                        self.status_bar(name.clone(), cx),
+                        cx,
+                    ),
                     true,
                     cx,
                 )
@@ -29331,6 +29395,7 @@ impl Render for EditorView {
             .children(self.tool_dialog_wrap("pomodoro", self.pomodoro_overlay(cx), cx))
             .children(self.tool_dialog_wrap("web-clip", self.web_clip_overlay(cx), cx))
             .children(self.tool_dialog_wrap("calendar", self.calendar_overlay(cx), cx))
+            .children(self.tool_dialog_wrap("theme-store", self.theme_store_overlay(cx), cx))
             .children(self.tool_dialog_wrap("tags", self.tags_overlay(cx), cx))
             .children(self.tool_dialog_wrap("share", self.share_overlay(cx), cx))
             .children(self.tool_dialog_wrap("ai", self.ai_overlay(cx), cx))

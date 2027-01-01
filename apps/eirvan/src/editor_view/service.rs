@@ -121,7 +121,12 @@ impl EditorView {
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.faq_input)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.faq_input).cleanable(true)),
+                    )
                     .child(
                         Button::new("faq-search")
                             .small()
@@ -385,9 +390,9 @@ impl EditorView {
                         t("投稿需要先登录账号（设置「激活」下方「账号」区）。填好名称、介绍、版本号，粘贴内容或选文件（上限 512 KB），登录后点对应按钮投稿。")
                     }),
             )
-            .child(Input::new(&self.store_name_input))
-            .child(Input::new(&self.store_desc_input))
-            .child(Input::new(&self.store_version_input))
+            .child(Input::new(&self.store_name_input).cleanable(true))
+            .child(Input::new(&self.store_desc_input).cleanable(true))
+            .child(Input::new(&self.store_version_input).cleanable(true))
             .child(Textarea::new(&self.store_payload_input))
             .child(
                 h_flex()

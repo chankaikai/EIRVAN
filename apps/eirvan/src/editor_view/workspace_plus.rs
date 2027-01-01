@@ -736,7 +736,7 @@ impl EditorView {
                             })),
                     ),
             )
-            .child(Input::new(&self.font_search_input))
+            .child(Input::new(&self.font_search_input).cleanable(true))
             .child(
                 v_flex()
                     .id("font-list")
@@ -1280,7 +1280,7 @@ impl EditorView {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.keys_search_input)))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.keys_search_input).cleanable(true)))
                     .child(
                         Button::new("keybind-reset-all")
                             .ghost()
@@ -1621,7 +1621,7 @@ impl EditorView {
                         div()
                             .flex_1()
                             .min_w_0()
-.child(Input::new(&self.snapshot_name_input)),
+.child(Input::new(&self.snapshot_name_input).cleanable(true)),
                     )
                     .child(
                         Button::new("snapshot-save")

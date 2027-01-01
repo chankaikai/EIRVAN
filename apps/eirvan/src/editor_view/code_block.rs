@@ -1209,7 +1209,7 @@ fn language_dropdown(
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(|_, _, cx| cx.stop_propagation())
-        .child(Input::new(&search_input).small())
+        .child(Input::new(&search_input).cleanable(true).small())
         .child(list)
         .child(
             div()

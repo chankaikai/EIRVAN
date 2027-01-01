@@ -416,8 +416,8 @@ impl EditorView {
                                     "整个 .van（正文、附件、批注、版本）一起加密，密码至少 8 位、输两遍确认。密码忘了无法恢复，请自己保管。当前已是 .van 时原地设置/修改；还不是 .van 时另存为带密码的 .van。之后保存仍会加密，密码只存在本次运行的内存里。",
                                 )),
                         )
-                        .child(Input::new(&self.share_pw_input))
-                        .child(Input::new(&self.share_pw2_input))
+                        .child(Input::new(&self.share_pw_input).cleanable(true))
+                        .child(Input::new(&self.share_pw2_input).cleanable(true))
                         .child(
                             h_flex()
                                 .gap_2()
@@ -468,7 +468,7 @@ impl EditorView {
                                 &[("path", path.display().to_string())],
                             )),
                     )
-                    .child(Input::new(&self.share_pw_input))
+                    .child(Input::new(&self.share_pw_input).cleanable(true))
                     .child(
                         h_flex()
                             .gap_2()
@@ -535,7 +535,7 @@ impl EditorView {
                                 "输入水印文字（如「内部资料」），导出 PDF 或 Word 时每页斜排半透明水印。水印文字会记住，下次打开自动填好；原文档不受影响。",
                             )),
                     )
-                    .child(Input::new(&self.watermark_input))
+                    .child(Input::new(&self.watermark_input).cleanable(true))
                     .child(
                         h_flex()
                             .gap_2()

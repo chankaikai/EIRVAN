@@ -36,7 +36,7 @@ pub fn valid_heartbeat_interval_sec(sec: u64) -> Option<u64> {
 /// server verdicts (ban, trial, one-click global activation)
 /// never land even though the admin app — fixed earlier —
 /// connects fine.
-pub(crate) fn server_proxy() -> Option<ureq::Proxy> {
+pub fn server_proxy() -> Option<ureq::Proxy> {
     if let Some(proxy) = ureq::Proxy::try_from_env() {
         return Some(proxy);
     }
@@ -61,8 +61,13 @@ fn windows_system_proxy() -> Option<ureq::Proxy> {
 
 #[cfg(windows)]
 fn reg_query(key: &str, value: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt as _;
+    // CREATE_NO_WINDOW: this runs on every heartbeat (proxy
+    // lookup), and without the flag a console window flashed on
+    // screen every few minutes while the app was running.
     let out = std::process::Command::new("reg")
         .args(["query", key, "/v", value])
+        .creation_flags(0x0800_0000)
         .output()
         .ok()?;
     if !out.status.success() {

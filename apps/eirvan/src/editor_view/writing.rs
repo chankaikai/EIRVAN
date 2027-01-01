@@ -388,6 +388,7 @@ impl EditorView {
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .http_status_as_error(false)
+                .proxy(eirvan_update::server_proxy())
                 .timeout_global(Some(Duration::from_secs(timeout_secs)))
                 .build(),
         );
@@ -467,7 +468,9 @@ impl EditorView {
         };
         let settings = self.shared.settings();
         let human_errors = self.feature("human_errors", cx);
+        let model_name = model.clone();
         self.ai_test_running = true;
+        self.ai_test_ok = None;
         self.ai_test_note = t("正在测试连接…（真发一条请求）").to_owned();
         cx.notify();
         let started = std::time::Instant::now();
@@ -490,15 +493,20 @@ impl EditorView {
             let millis = started.elapsed().as_millis();
             this.update_in(cx, |this, _, cx| {
                 this.ai_test_running = false;
+                this.ai_test_ok = Some(result.is_ok());
                 this.ai_test_note = match result {
                     Ok(reply) => tf(
-                        "连接正常：模型回了「{reply}」，用时 {millis} 毫秒",
+                        "连接正常 · {model} · {millis} 毫秒（回了「{reply}」）",
                         &[
-                            ("reply", reply.chars().take(20).collect::<String>()),
+                            ("model", model_name),
                             ("millis", millis.to_string()),
+                            ("reply", reply.chars().take(20).collect::<String>()),
                         ],
                     ),
-                    Err(error) => tf("连接失败：{error}", &[("error", error)]),
+                    Err(error) => tf(
+                        "连接失败 · {model}：{error}",
+                        &[("model", model_name), ("error", error)],
+                    ),
                 };
                 if let Some(state) = &mut this.ai_panel {
                     state.note = this.ai_test_note.clone();
@@ -599,6 +607,7 @@ impl EditorView {
                 }
             };
             this.update_in(cx, |this, window, cx| {
+                this.ai_test_ok = Some(result.is_ok());
                 if let Some(state) = &mut this.ai_panel {
                     state.running = false;
                     state.note = match &result {
@@ -729,21 +738,21 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .child(label(t("接口地址")))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.ai_endpoint_input).small())),
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.ai_endpoint_input).cleanable(true).small())),
             )
             .child(
                 h_flex()
                     .items_center()
                     .gap_2()
                     .child(label(t("模型")))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.ai_model_input).small())),
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.ai_model_input).cleanable(true).small())),
             )
             .child(
                 h_flex()
                     .items_center()
                     .gap_2()
                     .child(label(t("API key")))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.ai_key_input).small())),
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.ai_key_input).cleanable(true).small())),
             )
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t(
                 "key 只存在这台电脑的本地设置里，导出用户数据时会被去掉，只发给你填的这个接口地址。http:// 地址（本地模型除外）key 在网络上可被读到，建议用 https://。本地 Ollama 可以不填 key。",
@@ -754,7 +763,7 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .child(label(t("上下文长度")))
-                    .child(div().w(px(84.)).flex_none().child(Input::new(&self.ai_context_input).small()))
+                    .child(div().w(px(84.)).flex_none().child(Input::new(&self.ai_context_input).cleanable(true).small()))
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t("字（500–128000，润色发两倍）"))),
             )
             .child(
@@ -764,16 +773,13 @@ impl EditorView {
                     .child(label(t("发送范围")))
                     .child(div().flex_1().min_w_0().child(scopes)),
             )
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t(
-                "智能：续写看光标前的内容，润色看选中文字（没选中润色全文）。只发选中文字：没选中会提醒，不发空请求。发全文：整篇都发（仍受上下文长度限制）。",
-            )))
             .child(
                 h_flex()
                     .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(label(t("温度")))
-                    .child(div().w(px(64.)).flex_none().child(Input::new(&self.ai_temperature_input).small()))
+                    .child(div().w(px(64.)).flex_none().child(Input::new(&self.ai_temperature_input).cleanable(true).small()))
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t("0–2，越低越稳，越高越发散"))),
             )
             .child(
@@ -782,7 +788,7 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .child(label(t("超时")))
-                    .child(div().w(px(64.)).flex_none().child(Input::new(&self.ai_timeout_input).small()))
+                    .child(div().w(px(64.)).flex_none().child(Input::new(&self.ai_timeout_input).cleanable(true).small()))
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t("秒（5–600）"))),
             )
             .child(
@@ -835,6 +841,59 @@ impl EditorView {
             .into_any_element()
     }
 
+    /// Connection status, visible before generating: dot +
+    /// verdict (untested / testing / ok with model+latency /
+    /// failure reason) + a test button that is never buried
+    /// at the bottom of the settings scroll.
+    fn ai_status_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let settings = self.shared.settings();
+        let (dot, text) = if self.ai_test_running {
+            (cx.theme().warning, t("正在测试连接…").to_owned())
+        } else if !self.ai_test_note.is_empty() {
+            (
+                if self.ai_test_ok == Some(true) {
+                    cx.theme().success
+                } else {
+                    cx.theme().danger
+                },
+                self.ai_test_note.clone(),
+            )
+        } else if settings.ai_endpoint.trim().is_empty() || settings.ai_model.trim().is_empty() {
+            (
+                cx.theme().muted_foreground,
+                t("还没填接口地址和模型").to_owned(),
+            )
+        } else {
+            (
+                cx.theme().muted_foreground,
+                tf("未测试 · {model}", &[("model", settings.ai_model.clone())]),
+            )
+        };
+        h_flex()
+            .items_center()
+            .gap_2()
+            .p_2()
+            .rounded(px(design::radius::CARD))
+            .bg(cx.theme().muted.opacity(0.4))
+            .child(div().w(px(9.)).h(px(9.)).flex_none().rounded_full().bg(dot))
+            .child(div().flex_1().min_w_0().text_sm().child(text))
+            .child(
+                Button::new("ai-test-connection")
+                    .small()
+                    .flex_none()
+                    .icon(gpui_kit_assets::IconName::PlugZap)
+                    .label(if self.ai_test_running {
+                        t("测试中…")
+                    } else {
+                        t("测试连接")
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dispatch(Command::AiTestConnection, window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn ai_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let state = self.ai_panel.as_ref()?;
         let polish = state.polish;
@@ -849,9 +908,7 @@ impl EditorView {
                     Command::CloseAiWriting,
                     cx,
                 ))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t(
-                    "用你自己的 API key 调用 OpenAI 兼容接口。先选服务商或自己填接口地址、模型和 key，点「测试连接」确认能用，再生成。结果先出现在下方框里，检查后再插入，不会直接改你的文档。",
-                )))
+                .child(self.ai_status_row(cx))
                 .child(
                     h_flex()
                         .gap_2()
@@ -877,7 +934,11 @@ impl EditorView {
                         .child(
                             Button::new("ai-generate")
                                 .small()
-                                .label(if running { t("生成中…") } else { t("生成") })
+                                .label(if running {
+                                    t("生成中…")
+                                } else {
+                                    t("生成")
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.dispatch(Command::AiGenerate, window, cx);
                                 })),
@@ -926,7 +987,12 @@ impl EditorView {
                         ),
                 )
                 .when(!note.is_empty(), |this| {
-                    this.child(div().text_xs().text_color(cx.theme().muted_foreground).child(note))
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(note),
+                    )
                 })
                 .into_any_element(),
         )
@@ -937,9 +1003,7 @@ impl EditorView {
     pub(super) fn ai_settings_section(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         v_flex()
             .gap_2()
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t(
-                "AI 续写/润色用你自己的 API key 调用 OpenAI 兼容接口。入口：菜单「工具」→「AI 续写/润色」、功能区「写作」选项卡、Ctrl+Alt+Shift+A。下面每一项都能改、都能存，改完点「保存设置」，点「测试连接」真发一条请求确认。",
-            )))
+            .child(self.ai_status_row(cx))
             .child(self.ai_fields("ai-settings", cx))
             .into_any_element()
     }
@@ -1377,7 +1441,7 @@ impl EditorView {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(div().flex_1().min_w_0().child(Input::new(&self.full_search_input)))
+                        .child(div().flex_1().min_w_0().child(Input::new(&self.full_search_input).cleanable(true)))
                         .child(
                             Button::new("full-search-run")
                                 .small()

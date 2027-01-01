@@ -860,14 +860,24 @@ pub fn fetch_web_page(url: &str) -> Result<String, SyncError> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .proxy(system_proxy())
             .timeout_global(Some(Duration::from_secs(30)))
             .build(),
     );
     let request = ureq::http::Request::builder()
         .method(ureq::http::Method::GET)
         .uri(url)
-        .header("user-agent", "EIRVAN web clipper")
-        .header("accept", "text/html,application/xhtml+xml")
+        // A plain browser UA: several news sites serve a stub
+        // shell (title only, no article) to unknown agents.
+        .header(
+            "user-agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        )
+        .header(
+            "accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        .header("accept-language", "zh-CN,zh;q=0.9,en;q=0.8")
         .body(Vec::new())
         .map_err(|e| remote_err(tf("请求组装失败：{error}", &[("error", e.to_string())])))?;
     let mut response = agent
@@ -891,11 +901,64 @@ pub fn fetch_web_page(url: &str) -> Result<String, SyncError> {
     Ok(decode_html_bytes(&bytes))
 }
 
-/// HTML bytes to text: UTF-8 first, GB18030 fallback for the many
-/// Chinese pages still served in GBK (detected by invalid UTF-8;
-/// a `<meta charset>` sniff would be nicer but this covers the
-/// common case without a dependency).
+/// System proxy (env, else Windows WinINET registry) so
+/// clipping works where direct connections are blocked.
+fn system_proxy() -> Option<ureq::Proxy> {
+    if let Some(proxy) = ureq::Proxy::try_from_env() {
+        return Some(proxy);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+        let query = |value: &str| -> Option<String> {
+            let out = std::process::Command::new("reg")
+                .args(["query", key, "/v", value])
+                // CREATE_NO_WINDOW: never flash a console.
+                .creation_flags(0x0800_0000)
+                .output()
+                .ok()?;
+            let text = String::from_utf8_lossy(&out.stdout);
+            text.lines()
+                .find(|line| line.contains(value))
+                .and_then(|line| line.split_whitespace().last())
+                .map(str::to_owned)
+        };
+        if query("ProxyEnable")?.trim_end().ends_with("0x1") {
+            let server = query("ProxyServer")?;
+            let addr = server
+                .split(';')
+                .find_map(|part| {
+                    part.split_once('=')
+                        .filter(|(kind, _)| kind.eq_ignore_ascii_case("https"))
+                        .map(|(_, addr)| addr)
+                })
+                .unwrap_or(&server);
+            return ureq::Proxy::new(&format!("http://{}", addr.trim())).ok();
+        }
+    }
+    None
+}
+
+/// HTML bytes to text: honour a declared `<meta charset>`
+/// (GBK pages whose bytes happen to parse as UTF-8 mojibake
+/// otherwise), else UTF-8 with GB18030 fallback.
 fn decode_html_bytes(bytes: &[u8]) -> String {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
+    if let Some(at) = head.find("charset") {
+        let rest = &head[at + 7..];
+        let declared: String = rest
+            .trim_start_matches(['=', ' ', '"', '\''])
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if declared.starts_with("gb") || declared.contains("gbk") || declared.contains("gb2312") {
+            return decode_gb18030(bytes);
+        }
+        if declared.contains("utf-8") || declared.contains("utf8") {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+    }
     match std::str::from_utf8(bytes) {
         Ok(text) => text.to_owned(),
         Err(_) => decode_gb18030(bytes),

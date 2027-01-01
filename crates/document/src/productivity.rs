@@ -579,17 +579,60 @@ pub struct ClippedPage {
 }
 
 /// Only http/https URLs may be clipped (no file://, no javascript:).
+/// Accepts pasted share text too (「标题 https://… 来源」): the
+/// first URL in the text is what gets clipped. Requiring the
+/// paste to be a bare URL was why a copied Sina News share
+/// clipped to just its title line.
 pub fn validate_clip_url(url: &str) -> Option<String> {
-    let url = url.trim();
-    let lower = url.to_ascii_lowercase();
-    if (lower.starts_with("https://") || lower.starts_with("http://"))
-        && url.len() > "https://".len()
-        && !url.chars().any(char::is_whitespace)
-    {
-        Some(url.to_owned())
-    } else {
-        None
+    extract_url_from_text(url)
+}
+
+/// First http(s) URL inside arbitrary pasted text, with prose
+/// punctuation trimmed off the end.
+pub fn extract_url_from_text(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    let start = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| lower.find(scheme))
+        .min()?;
+    let rest = &raw[start..];
+    let end = rest
+        .find(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\''
+                        | '<'
+                        | '>'
+                        | '|'
+                        | '\\'
+                        | '（'
+                        | '）'
+                        | '【'
+                        | '】'
+                        | '《'
+                        | '》'
+                        | '。'
+                        | '，'
+                        | '、'
+                        | '；'
+                        | '：'
+                        | '！'
+                        | '？'
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                )
+        })
+        .unwrap_or(rest.len());
+    let mut url = rest[..end]
+        .trim_end_matches(['.', ',', ';', ':', '!', '?'])
+        .to_owned();
+    while url.ends_with(')') && url.matches('(').count() < url.matches(')').count() {
+        url.pop();
     }
+    (url.len() > "https://".len() && url.contains('.')).then_some(url)
 }
 
 fn decode_entities(text: &str) -> String {
@@ -800,6 +843,95 @@ pub fn clip_site_rule(url: &str) -> Option<ClipSiteRule> {
             title_markers: &["_1RuRku", "title"],
             author_markers: &["name"],
         }
+    } else if host.ends_with("sina.com.cn") || host.ends_with("sina.cn") {
+        ClipSiteRule {
+            site_name: "新浪新闻",
+            content_markers: &[
+                "id='article_content'",
+                "id=\"article_content\"",
+                "id=\"artibody\"",
+                "article-content",
+            ],
+            title_markers: &["main-title", "id=\"artibodyTitle\""],
+            author_markers: &["source ent-source", "date-source"],
+        }
+    } else if host.ends_with("163.com") {
+        ClipSiteRule {
+            site_name: "网易新闻",
+            content_markers: &["post_body", "post_text", "article-content"],
+            title_markers: &["post_title", "article-title"],
+            author_markers: &["post_info", "author"],
+        }
+    } else if host.ends_with("qq.com") {
+        ClipSiteRule {
+            site_name: "腾讯新闻",
+            content_markers: &["content-article", "article-content", "rich_media_content"],
+            title_markers: &["article-title", "title"],
+            author_markers: &["author", "source"],
+        }
+    } else if host.ends_with("sohu.com") {
+        ClipSiteRule {
+            site_name: "搜狐新闻",
+            content_markers: &["article-text", "article-content", "mp-article"],
+            title_markers: &["article-title", "text-title"],
+            author_markers: &["author-name", "user-info"],
+        }
+    } else if host.ends_with("ifeng.com") {
+        ClipSiteRule {
+            site_name: "凤凰网",
+            content_markers: &["main_content", "article-content", "text-3zQ3cZD4"],
+            title_markers: &["topic-title", "article-title"],
+            author_markers: &["source", "author"],
+        }
+    } else if host.ends_with("thepaper.cn") {
+        ClipSiteRule {
+            site_name: "澎湃新闻",
+            content_markers: &["index_cententWrap", "news_txt", "article-content"],
+            title_markers: &["index_title", "news_title"],
+            author_markers: &["index_author", "author"],
+        }
+    } else if host.ends_with("people.com.cn") || host.ends_with("xinhuanet.com") {
+        ClipSiteRule {
+            site_name: "新闻",
+            content_markers: &["rm_txt_con", "detailContent", "article-content", "content"],
+            title_markers: &["col-1-1", "title"],
+            author_markers: &["source", "editor"],
+        }
+    } else if host.ends_with("toutiao.com") || host.ends_with("baijiahao.baidu.com") {
+        ClipSiteRule {
+            site_name: "资讯",
+            content_markers: &["article-content", "article_content", "content"],
+            title_markers: &["article-title", "title"],
+            author_markers: &["author-name", "author"],
+        }
+    } else if host.ends_with("cnblogs.com") {
+        ClipSiteRule {
+            site_name: "博客园",
+            content_markers: &["id=\"cnblogs_post_body\"", "blogpost-body"],
+            title_markers: &["postTitle", "cb_post_title_url"],
+            author_markers: &["profile_block", "author"],
+        }
+    } else if host.ends_with("douban.com") {
+        ClipSiteRule {
+            site_name: "豆瓣",
+            content_markers: &["note-content", "review-content", "article-content"],
+            title_markers: &["note-title", "title"],
+            author_markers: &["author-name", "author"],
+        }
+    } else if host.contains("wikipedia.org") {
+        ClipSiteRule {
+            site_name: "维基百科",
+            content_markers: &["id=\"mw-content-text\"", "mw-parser-output"],
+            title_markers: &["id=\"firstHeading\""],
+            author_markers: &[],
+        }
+    } else if host == "github.com" {
+        ClipSiteRule {
+            site_name: "GitHub",
+            content_markers: &["markdown-body", "readme"],
+            title_markers: &[],
+            author_markers: &[],
+        }
     } else {
         return None;
     };
@@ -853,6 +985,291 @@ fn element_inner_html<'a>(html: &'a str, marker: &str) -> Option<&'a str> {
             pos = next_close + close_pat.len();
         }
     }
+}
+
+/// Readability-style candidate scoring (the principle behind
+/// Mozilla Readability, reimplemented for this parser): every
+/// container is scored by paragraph prose, sentence punctuation
+/// and link density, with class/id names as a prior. The best
+/// container wins when no site rule or semantic tag matched —
+/// this is what makes arbitrary news/blog pages clip to their
+/// article instead of the whole page chrome.
+fn readability_best<'a>(html: &'a str) -> Option<&'a str> {
+    const POSITIVE: &[&str] = &[
+        "article", "content", "post", "entry", "text", "body", "main", "story", "detail",
+    ];
+    const NEGATIVE: &[&str] = &[
+        "nav",
+        "sidebar",
+        "side-bar",
+        "comment",
+        "footer",
+        "header",
+        "menu",
+        "share",
+        "related",
+        "recommend",
+        "advert",
+        "banner",
+        "popup",
+        "login",
+        "breadcrumb",
+        "pagination",
+        "toolbar",
+        "rank",
+        "hot",
+        "follow",
+        "copyright",
+    ];
+    let lower = html.to_ascii_lowercase();
+    let mut best: Option<(f64, &'a str)> = None;
+    let mut pos = 0usize;
+    while let Some(open) = lower[pos..].find('<') {
+        let at = pos + open;
+        pos = at + 1;
+        let name: String = lower[at + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if !matches!(name.as_str(), "div" | "section" | "article" | "main" | "td") {
+            continue;
+        }
+        let Some(tag_end) = html[at..].find('>').map(|i| i + at) else {
+            continue;
+        };
+        let tag = &html[at..tag_end];
+        let ident = format!(
+            "{} {}",
+            attr_value(tag, "class").unwrap_or_default(),
+            attr_value(tag, "id").unwrap_or_default()
+        )
+        .to_ascii_lowercase();
+        if NEGATIVE.iter().any(|word| ident.contains(word))
+            && !POSITIVE.iter().any(|word| ident.contains(word))
+        {
+            continue;
+        }
+        // Inner HTML via the marker path: the opening tag text
+        // itself is a unique-enough marker only when it carries
+        // an id/class; fall back to balancing from this offset.
+        let Some(inner) = inner_html_at(html, at) else {
+            continue;
+        };
+        if inner.len() < 200 {
+            continue;
+        }
+        let text = fragment_text(inner);
+        let text_len = text.chars().count() as f64;
+        if text_len < 200. {
+            continue;
+        }
+        // Paragraph prose: text inside <p>…</p>.
+        let inner_lower = inner.to_ascii_lowercase();
+        let mut para_len = 0f64;
+        let mut para_count = 0f64;
+        let mut scan = 0usize;
+        while let Some(p_at) = inner_lower[scan..].find("<p") {
+            let p_at = scan + p_at;
+            let boundary = inner_lower[p_at + 2..]
+                .chars()
+                .next()
+                .is_none_or(|c| matches!(c, '>' | ' ' | '\t' | '\n'));
+            if !boundary {
+                scan = p_at + 2;
+                continue;
+            }
+            let Some(close) = inner_lower[p_at..].find("</p>") else {
+                break;
+            };
+            let para = fragment_text(&inner[p_at..p_at + close]);
+            let len = para.chars().count();
+            if len >= 20 {
+                para_len += len as f64;
+                para_count += 1.;
+            }
+            scan = p_at + close + 4;
+        }
+        if para_count == 0. {
+            continue;
+        }
+        // Link density: text inside <a>…</a> over total text.
+        let mut link_len = 0f64;
+        let mut scan = 0usize;
+        while let Some(a_at) = inner_lower[scan..].find("<a") {
+            let a_at = scan + a_at;
+            let Some(close) = inner_lower[a_at..].find("</a>") else {
+                break;
+            };
+            link_len += fragment_text(&inner[a_at..a_at + close]).chars().count() as f64;
+            scan = a_at + close + 4;
+        }
+        let link_density = (link_len / text_len.max(1.)).min(1.);
+        let punctuation = text
+            .chars()
+            .filter(|c| matches!(c, '，' | '。' | '、' | '；' | ',' | '.' | '！' | '？'))
+            .count() as f64;
+        let mut score = para_len / 10. + para_count * 8. + punctuation.min(60.);
+        score *= 1. - link_density;
+        // Paragraph ratio: the article container is mostly
+        // paragraphs; a wrapper with sidebars is not.
+        score *= (para_len / text_len.max(1.)).min(1.);
+        if POSITIVE.iter().any(|word| ident.contains(word)) {
+            score += 40.;
+        }
+        if matches!(name.as_str(), "article" | "main") {
+            score += 30.;
+        }
+        // Prefer the tighter container on near-ties: a wrapper
+        // holding the article plus sidebars scores similarly
+        // but clips worse.
+        score -= inner.len() as f64 / 400.;
+        if best.is_none_or(|(held, _)| score > held) {
+            best = Some((score, inner));
+        }
+    }
+    best.map(|(_, inner)| inner)
+}
+
+/// Inner HTML of the element opening at byte offset `tag_start`,
+/// balancing nested tags of the same name.
+fn inner_html_at(html: &str, tag_start: usize) -> Option<&str> {
+    let name: String = html[tag_start + 1..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    let open_end = html[tag_start..].find('>')? + tag_start + 1;
+    if html[tag_start..open_end].ends_with("/>") {
+        return Some("");
+    }
+    let lower = html.to_ascii_lowercase();
+    let open_pat = format!("<{name}");
+    let close_pat = format!("</{name}");
+    let boundary = |at: usize, pat: &str| {
+        lower[at + pat.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| matches!(c, '>' | ' ' | '\t' | '\n' | '/'))
+    };
+    let mut depth = 1usize;
+    let mut pos = open_end;
+    loop {
+        let next_open = lower[pos..].find(&open_pat).map(|i| i + pos);
+        let next_close = lower[pos..].find(&close_pat).map(|i| i + pos)?;
+        if let Some(open_at) = next_open.filter(|at| *at < next_close && boundary(*at, &open_pat)) {
+            depth += 1;
+            pos = open_at + open_pat.len();
+        } else if boundary(next_close, &close_pat) {
+            depth -= 1;
+            if depth == 0 {
+                return Some(&html[open_end..next_close]);
+            }
+            pos = next_close + close_pat.len();
+        } else {
+            pos = next_close + close_pat.len();
+        }
+    }
+}
+
+/// JSON-LD `articleBody`: many news sites embed the full text
+/// as structured data even when the visible DOM is JS-built.
+fn json_ld_article_body(html: &str) -> Option<String> {
+    for marker in ["\"articleBody\":\"", "\"articleBody\": \""] {
+        let Some(at) = html.find(marker) else {
+            continue;
+        };
+        let rest = &html[at + marker.len()..];
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        loop {
+            match chars.next()? {
+                '"' => break,
+                '\\' => match chars.next()? {
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'r' => {}
+                    'u' => {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        if let Ok(code) = u32::from_str_radix(&hex, 16)
+                            && let Some(ch) = char::from_u32(code)
+                        {
+                            out.push(ch);
+                        }
+                    }
+                    other => out.push(other),
+                },
+                ch => out.push(ch),
+            }
+            if out.chars().count() > 200_000 {
+                break;
+            }
+        }
+        let text = decode_entities(out.trim());
+        if text.chars().count() >= 100 {
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// Final Markdown tidy: drop a leading heading that repeats the
+/// title, empty links/images, and share/editor boilerplate
+/// lines, so the clip reads like an article, not a web page.
+fn cleanup_clip_markdown(markdown: &str, title: &str) -> String {
+    const BOILERPLATE: &[&str] = &[
+        "责任编辑",
+        "分享到",
+        "扫一扫",
+        "打开App",
+        "打开APP",
+        "点击查看",
+        "阅读原文",
+        "本文来源",
+        "版权声明",
+        "未经授权",
+        "转载请",
+    ];
+    let mut lines: Vec<String> = Vec::new();
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[]()" || trimmed == "![]()" || trimmed == "---" && lines.is_empty() {
+            continue;
+        }
+        if BOILERPLATE.iter().any(|word| trimmed.starts_with(word)) && trimmed.chars().count() < 60
+        {
+            continue;
+        }
+        lines.push(line.trim_end().to_owned());
+    }
+    // Leading heading duplicating the title.
+    if let Some(first) = lines.iter().position(|line| !line.trim().is_empty()) {
+        let heading = lines[first]
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .to_owned();
+        if !title.is_empty() && heading == title.trim() {
+            lines.remove(first);
+        }
+    }
+    let mut out = String::new();
+    let mut blank = true;
+    for line in lines {
+        if line.trim().is_empty() {
+            if !blank {
+                out.push('\n');
+                blank = true;
+            }
+        } else {
+            out.push_str(line.trim());
+            out.push('\n');
+            blank = false;
+        }
+    }
+    out.trim().to_owned()
 }
 
 /// Visible text of a small HTML fragment (title/author markers).
@@ -1013,6 +1430,15 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
                 break;
             }
         }
+    }
+    // No site rule / semantic tag (or only a stub): score every
+    // container Readability-style and clip the winner. Also
+    // compare when the chosen body is suspiciously short.
+    if (std::ptr::eq(body_html, html) || fragment_text(body_html).chars().count() < 300)
+        && let Some(best) = readability_best(html)
+        && fragment_text(best).chars().count() > fragment_text(body_html).chars().count() / 3
+    {
+        body_html = best;
     }
     let mut title = String::new();
     let mut out = String::new();
@@ -1306,7 +1732,21 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
             markdown.push('\n');
         }
     }
-    let markdown = markdown.trim().to_owned();
+    let mut markdown = markdown.trim().to_owned();
+    // JS-built pages often still embed the full text as JSON-LD;
+    // prefer it when the DOM extraction came up short.
+    if markdown.chars().count() < 300
+        && let Some(body) = json_ld_article_body(html)
+        && body.chars().count() > markdown.chars().count()
+    {
+        markdown = body
+            .split("\n\n")
+            .map(|para| para.trim().replace('\n', "  \n"))
+            .filter(|para| !para.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
+    let markdown = cleanup_clip_markdown(&markdown, &title);
     ClippedPage {
         title: if title.is_empty() {
             markdown
@@ -1572,6 +2012,70 @@ mod tests {
         );
         assert!(page.markdown.contains("粘贴正文段落"));
         assert_eq!(page.site_name, "微信公众号");
+        // Sina News: share text URL + article_content body.
+        assert_eq!(
+            validate_clip_url(
+                "【标题】https://news.sina.com.cn/c/2026-12-31/doc-abc.shtml 来源：新浪"
+            ),
+            Some("https://news.sina.com.cn/c/2026-12-31/doc-abc.shtml".to_owned())
+        );
+        let sina = r#"<html><head><title>新浪标题_新浪新闻</title></head><body>
+        <div class="sina-header">顶栏噪音链接</div>
+        <h1 class="main-title">新浪标题</h1>
+        <div class="article-content clearfix" id='article_content'>
+        <div class="article-content-left"><div class="article" id="article">
+        <p>新浪正文第一段，报道了事件的来龙去脉，内容足够长，值得剪藏保存下来慢慢看。</p>
+        <p>新浪正文第二段，继续补充细节和背景信息，让读者了解全貌，同样写得足够长。</p>
+        </div></div></div>
+        <div class="recommend">相关推荐噪音</div></body></html>"#;
+        let sina_page =
+            html_to_markdown(sina, "https://news.sina.com.cn/c/2026-12-31/doc-abc.shtml");
+        assert_eq!(sina_page.site_name, "新浪新闻");
+        assert!(
+            sina_page.markdown.contains("新浪正文第一段"),
+            "{}",
+            sina_page.markdown
+        );
+        assert!(sina_page.markdown.contains("新浪正文第二段"));
+        assert!(!sina_page.markdown.contains("相关推荐噪音"));
+        assert!(!sina_page.markdown.contains("顶栏噪音"));
+        // Unknown site: Readability scoring picks the article
+        // container over link-heavy chrome.
+        let generic = format!(
+            r#"<body><div class="topbar">{}</div>
+            <div class="wrap"><div class="story-box">
+            <p>{}</p><p>{}</p><p>{}</p>
+            </div><div class="side-links">{}</div></div></body>"#,
+            "<a href='/a'>导航链接文字</a>".repeat(20),
+            "这是一篇没有站点规则的文章，第一段写了很多内容，标点也很多，读起来像正文而不是导航。"
+                .repeat(2),
+            "第二段继续展开，同样是完整的句子，有逗号，有句号，还有更多的细节和说明文字。"
+                .repeat(2),
+            "第三段收尾，总结全文观点，并给出结论，让剪藏下来的文章完整可读，不缺段落。".repeat(2),
+            "<a href='/b'>侧栏推荐链接</a>".repeat(20),
+        );
+        let generic_page = html_to_markdown(&generic, "https://example.com/post/1");
+        assert!(
+            generic_page.markdown.contains("没有站点规则的文章"),
+            "{}",
+            generic_page.markdown
+        );
+        assert!(!generic_page.markdown.contains("侧栏推荐链接"));
+        assert!(!generic_page.markdown.contains("导航链接文字"));
+        // JSON-LD articleBody rescues a JS shell page.
+        let shell = format!(
+            r#"<html><head><title>壳页面</title>
+            <script type="application/ld+json">{{"articleBody":"{}"}}</script>
+            </head><body><div id="app">加载中</div></body></html>"#,
+            "这是结构化数据里的正文，页面本身靠脚本渲染，但正文已经完整地写在这里了，足够长。"
+                .repeat(3)
+        );
+        let shell_page = html_to_markdown(&shell, "https://example.com/js");
+        assert!(
+            shell_page.markdown.contains("结构化数据里的正文"),
+            "{}",
+            shell_page.markdown
+        );
         let note = clip_note(
             &page,
             "https://mp.weixin.qq.com/s/abc",

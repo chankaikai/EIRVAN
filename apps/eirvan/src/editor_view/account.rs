@@ -768,8 +768,8 @@ impl EditorView {
             );
         if email.is_empty() {
             rows = rows
-                .child(Input::new(&self.account_email_input))
-                .child(Input::new(&self.account_password_input))
+                .child(Input::new(&self.account_email_input).cleanable(true))
+                .child(Input::new(&self.account_password_input).cleanable(true))
                 .child(
                     h_flex()
                         .gap_2()
@@ -808,7 +808,7 @@ impl EditorView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Input::new(&self.account_captcha_input)),
+                                    .child(Input::new(&self.account_captcha_input).cleanable(true)),
                             )
                             .child(
                                 Button::new("account-captcha-refresh")
@@ -837,8 +837,8 @@ impl EditorView {
                                 "忘了密码：填邮箱、恢复码和新密码（下方），点「用恢复码重置密码」",
                             )),
                     )
-                    .child(Input::new(&self.account_recovery_input))
-                    .child(Input::new(&self.account_new_password_input))
+                    .child(Input::new(&self.account_recovery_input).cleanable(true))
+                    .child(Input::new(&self.account_new_password_input).cleanable(true))
                     .child(
                         Button::new("account-reset")
                             .small()
@@ -893,7 +893,7 @@ impl EditorView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(Input::new(&self.account_username_input)),
+                                .child(Input::new(&self.account_username_input).cleanable(true)),
                         )
                         .child(
                             Button::new("account-save-profile")
@@ -1042,8 +1042,8 @@ impl EditorView {
                         .text_color(cx.theme().muted_foreground)
                         .child(t("改密码：上方密码框填旧密码，下方填新密码")),
                 )
-                .child(Input::new(&self.account_password_input))
-                .child(Input::new(&self.account_new_password_input))
+                .child(Input::new(&self.account_password_input).cleanable(true))
+                .child(Input::new(&self.account_new_password_input).cleanable(true))
                 .child(
                     h_flex().child(
                         Button::new("account-logout-others")

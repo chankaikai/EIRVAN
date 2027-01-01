@@ -22,10 +22,10 @@
 
 use super::*;
 use eirvan_audio::music::{
-    BUILTIN_TRACKS, COVER_PRESETS, Library, MusicPlayer, PlayMode, PlaybackStatus, Playlist,
-    SLEEP_PRESETS, Track, TrackSource, builtin_track, export_m3u8, import_m3u8, is_audio_path,
-    match_local_files, next_index, parse_extracted, parse_playlist_link, prev_index,
-    probe_duration, title_artist_from_path,
+    BUILTIN_TRACKS, COVER_PRESETS, ExtractedPlaylist, Library, MusicPlayer, PlayMode,
+    PlaybackStatus, Playlist, PlaylistService, SLEEP_PRESETS, Track, TrackSource, builtin_track,
+    export_m3u8, import_m3u8, is_audio_path, match_local_files, next_index, parse_extracted,
+    parse_playlist_link, prev_index, probe_duration, title_artist_from_path,
 };
 
 /// Shared music state: one library + one player per app, so
@@ -87,6 +87,12 @@ pub(super) struct MusicUi {
     /// Playlist awaiting delete confirmation (two-step, so a
     /// stray click cannot wipe a list).
     pub(super) confirm_delete: Option<u64>,
+    /// Last extracted list, shown for picking songs into a
+    /// playlist (extraction no longer auto-creates one).
+    pub(super) extracted: Option<(PlaylistService, ExtractedPlaylist)>,
+    /// Track index whose 「加入歌单」picker is open
+    /// (`usize::MAX` = add the whole extracted list).
+    pub(super) extract_picker: Option<usize>,
 }
 
 fn icon_by_name(name: &str) -> gpui_kit_assets::IconName {
@@ -546,6 +552,8 @@ impl EditorView {
                             artist,
                             source: TrackSource::Local { path },
                             duration,
+                            album: String::new(),
+                            cover_url: String::new(),
                         };
                         let mut shared = this.shared.music.borrow_mut();
                         if shared.library.add_track(playlist_id, track).is_some() {
@@ -818,13 +826,14 @@ impl EditorView {
         .detach();
     }
 
-    /// Extracts a public playlist link's track list into a new
-    /// playlist. Only titles/artists are read (see module docs).
+    /// Extracts a public playlist link's track list and shows
+    /// it for picking into a playlist. Only metadata the share
+    /// page itself lists is read (see module docs).
     pub(super) fn music_extract_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.music_link_input.read(cx).value().to_string();
         let Some(link) = parse_playlist_link(&raw) else {
             self.music_ui.note =
-                t("粘贴主流音乐软件的歌单分享链接（网易云 / QQ音乐 / 酷狗 / 酷我 / Spotify / Apple Music）")
+                t("粘贴歌单分享链接或整段分享文案（网易云 / QQ音乐 / 酷狗 / 酷我 / Spotify / Apple Music）")
                     .to_owned();
             cx.notify();
             return;
@@ -834,102 +843,32 @@ impl EditorView {
         }
         self.music_ui.extracting = true;
         self.music_ui.note = tf(
-            "正在提取{service}歌单清单…",
+            "正在提取{service}歌单…",
             &[("service", t(link.service.label()).to_owned())],
         );
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let fetched = cx
                 .background_executor()
-                .spawn(async move {
-                    let agent = ureq::Agent::new_with_config(
-                        ureq::Agent::config_builder()
-                            .http_status_as_error(false)
-                            .timeout_global(Some(Duration::from_secs(25)))
-                            .build(),
-                    );
-                    let mut request = ureq::http::Request::builder()
-                        .method(ureq::http::Method::GET)
-                        .uri(&link.fetch_url)
-                        .header(
-                            "user-agent",
-                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EIRVAN",
-                        )
-                        .header("accept", "application/json,text/html,*/*");
-                    if let Some(referer) = link.referer {
-                        request = request.header("referer", referer);
-                    }
-                    let request = request
-                        .body(Vec::new())
-                        .map_err(|error| error.to_string())?;
-                    let mut response =
-                        agent.run(request).map_err(|error| error.to_string())?;
-                    let status = response.status().as_u16();
-                    if !(200..=299).contains(&status) {
-                        return Err(format!("HTTP {status}"));
-                    }
-                    use std::io::Read as _;
-                    let mut bytes = Vec::new();
-                    response
-                        .body_mut()
-                        .with_config()
-                        .limit(8 * 1024 * 1024)
-                        .reader()
-                        .read_to_end(&mut bytes)
-                        .map_err(|error| error.to_string())?;
-                    let body = String::from_utf8_lossy(&bytes).into_owned();
-                    parse_extracted(link.service, &body)
-                        .map(|list| (link.service, list))
-                        .ok_or_else(|| "empty".to_owned())
-                })
+                .spawn(async move { fetch_extracted_playlist(link) })
                 .await;
             this.update_in(cx, |this, _, cx| {
                 this.music_ui.extracting = false;
                 match fetched {
                     Ok((service, list)) => {
-                        let name = if list.name.trim().is_empty() {
-                            tf(
-                                "{service}歌单",
-                                &[("service", t(service.label()).to_owned())],
-                            )
-                        } else {
-                            list.name.clone()
-                        };
                         let count = list.tracks.len();
-                        let id = {
-                            let mut shared = this.shared.music.borrow_mut();
-                            let cover =
-                                shared.library.playlists.len() % COVER_PRESETS.len();
-                            let id = shared.library.new_playlist(&name, cover);
-                            for (title, artist) in list.tracks {
-                                shared.library.add_track(
-                                    id,
-                                    Track {
-                                        id: 0,
-                                        title,
-                                        artist,
-                                        source: TrackSource::Remote {
-                                            service: service.id().to_owned(),
-                                            matched: None,
-                                        },
-                                        duration: None,
-                                    },
-                                );
-                            }
-                            id
-                        };
-                        this.save_music_library();
-                        this.music_ui.selected = Some(id);
                         this.music_ui.note = tf(
-                            "提取到歌单「{name}」共 {count} 首。只有歌名歌手清单，没有下载歌曲；点「匹配本地文件」选你已有的音频文件夹，匹配上的就能播。",
-                            &[("name", name), ("count", count.to_string())],
+                            "提取到 {count} 首，点每首右边的「加入歌单」选歌单加入。",
+                            &[("count", count.to_string())],
                         );
+                        this.music_ui.extracted = Some((service, list));
+                        this.music_ui.extract_picker = None;
                     }
-                    Err(_) => {
-                        this.music_ui.note = t(
-                            "这个链接没提取到歌单：可能是私人歌单、需要登录，或平台拦了。换公开歌单的分享链接再试；提取只读歌名歌手清单，不下载歌曲、不绕版权。",
-                        )
-                        .to_owned();
+                    Err(error) => {
+                        this.music_ui.note = tf(
+                            "没提取到歌单（{error}）：换公开歌单的分享链接再试。",
+                            &[("error", error)],
+                        );
                     }
                 }
                 cx.notify();
@@ -937,6 +876,73 @@ impl EditorView {
             .ok();
         })
         .detach();
+    }
+
+    /// Adds one extracted track (or all, `usize::MAX`) to a
+    /// playlist. `None` target creates a new playlist first —
+    /// named after the extracted list for add-all.
+    pub(super) fn music_extract_add_to(&mut self, target: Option<u64>, cx: &mut Context<Self>) {
+        let Some(picker) = self.music_ui.extract_picker else {
+            return;
+        };
+        let Some((service, list)) = self.music_ui.extracted.clone() else {
+            return;
+        };
+        let picked: Vec<_> = if picker == usize::MAX {
+            list.tracks.clone()
+        } else {
+            list.tracks.get(picker).cloned().into_iter().collect()
+        };
+        if picked.is_empty() {
+            return;
+        }
+        let (playlist_id, playlist_name) = {
+            let mut shared = self.shared.music.borrow_mut();
+            let id = match target {
+                Some(id) => id,
+                None => {
+                    let cover = shared.library.playlists.len() % COVER_PRESETS.len();
+                    let name = if picker == usize::MAX && !list.name.trim().is_empty() {
+                        list.name.trim().to_owned()
+                    } else {
+                        let number = shared.library.user_playlists().len() + 1;
+                        tf("我的歌单 {number}", &[("number", number.to_string())])
+                    };
+                    shared.library.new_playlist(&name, cover)
+                }
+            };
+            for track in &picked {
+                shared.library.add_track(
+                    id,
+                    Track {
+                        id: 0,
+                        title: track.title.clone(),
+                        artist: track.artist.clone(),
+                        source: TrackSource::Remote {
+                            service: service.id().to_owned(),
+                            matched: None,
+                        },
+                        duration: None,
+                        album: track.album.clone(),
+                        cover_url: track.cover_url.clone(),
+                    },
+                );
+            }
+            let name = shared
+                .library
+                .playlist(id)
+                .map(|playlist| playlist.name.clone())
+                .unwrap_or_default();
+            (id, name)
+        };
+        self.save_music_library();
+        self.music_ui.selected = Some(playlist_id);
+        self.music_ui.extract_picker = None;
+        self.music_ui.note = tf(
+            "已加入「{name}」{count} 首。",
+            &[("name", playlist_name), ("count", picked.len().to_string())],
+        );
+        cx.notify();
     }
 
     pub(super) fn music_set_sleep(
@@ -966,9 +972,9 @@ impl EditorView {
         cx.notify();
     }
 
-    /// Cover art: custom image if set, else the program-generated
-    /// gradient + icon. Colours desaturate to the theme when
-    /// 缤纷多彩 is off, so the page never shouts against the theme.
+    /// Cover art: custom image if set, else the flat frosted
+    /// tile. Colours desaturate to the theme when 缤纷多彩 is
+    /// off, so the page never shouts against the theme.
     fn music_cover(
         &self,
         playlist: &Playlist,
@@ -993,63 +999,60 @@ impl EditorView {
             }
         }
         let preset = playlist.cover_preset();
-        self.gradient_art(
-            preset.hue_a,
-            preset.hue_b,
-            preset.pattern,
-            preset.icon,
-            size,
-            cx,
-        )
+        self.frosted_art(preset.hue_a, preset.icon, size, cx)
     }
 
-    fn gradient_art(
+    /// Playlist/track tile: flat frosted glass, no gradient.
+    /// One pale solid tint (the preset hue, heavily desaturated),
+    /// a hairline edge and a deeper flat icon — the same
+    /// opaque-frosted language as the rest of the shell.
+    fn frosted_art(
         &self,
-        hue_a: f32,
-        hue_b: f32,
-        pattern: u8,
+        hue: f32,
         icon: &str,
         size: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let colourful = dialog_chrome::colorful_tint(t("氛围音")).is_some();
-        let (color_a, color_b) = if colourful {
+        let dark = cx.theme().background.l < 0.5;
+        let (bg, fg) = if colourful {
             (
                 gpui::Hsla {
-                    h: hue_a,
-                    s: 0.62,
-                    l: 0.52,
+                    h: hue,
+                    s: 0.32,
+                    l: if dark { 0.24 } else { 0.90 },
                     a: 1.,
                 },
                 gpui::Hsla {
-                    h: hue_b,
-                    s: 0.68,
-                    l: 0.38,
+                    h: hue,
+                    s: 0.45,
+                    l: if dark { 0.78 } else { 0.38 },
                     a: 1.,
                 },
             )
         } else {
-            (cx.theme().primary.opacity(0.75), cx.theme().primary)
-        };
-        let angle = match pattern {
-            1 => 180.,
-            2 => 45.,
-            _ => 135.,
+            (
+                cx.theme().primary.opacity(if dark { 0.22 } else { 0.12 }),
+                cx.theme().primary,
+            )
         };
         div()
             .w(px(size))
             .h(px(size))
             .flex_none()
             .rounded(px(design::radius::CARD))
-            .bg(linear_gradient(
-                angle,
-                linear_color_stop(color_a, 0.),
-                linear_color_stop(color_b, 1.),
-            ))
+            .bg(bg)
+            .border_1()
+            .border_color(if dark {
+                gpui::white().opacity(0.14)
+            } else {
+                gpui::black().opacity(0.06)
+            })
+            .shadow_sm()
             .flex()
             .items_center()
             .justify_center()
-            .text_color(gpui::white().opacity(0.92))
+            .text_color(fg)
             .child(Icon::new(icon_by_name(icon)).with_size(px((size * 0.46).max(12.))))
             .into_any_element()
     }
@@ -1057,21 +1060,240 @@ impl EditorView {
     fn track_art(&self, track: &Track, size: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         match &track.source {
             TrackSource::Builtin { id } => match builtin_track(id) {
-                Some(builtin) => {
-                    self.gradient_art(builtin.hue_a, builtin.hue_b, 0, builtin.icon, size, cx)
-                }
-                None => self.gradient_art(0.58, 0.7, 0, "music", size, cx),
+                Some(builtin) => self.frosted_art(builtin.hue_a, builtin.icon, size, cx),
+                None => self.frosted_art(0.58, "music", size, cx),
             },
-            TrackSource::Local { .. } => self.gradient_art(0.75, 0.62, 2, "music", size, cx),
-            TrackSource::Remote { matched, .. } => self.gradient_art(
-                if matched.is_some() { 0.42 } else { 0.6 },
-                0.68,
-                1,
-                if matched.is_some() { "music" } else { "link-2" },
-                size,
-                cx,
-            ),
+            TrackSource::Local { .. } => self.frosted_art(0.75, "music", size, cx),
+            TrackSource::Remote { matched, .. } => {
+                if !track.cover_url.is_empty() {
+                    return div()
+                        .w(px(size))
+                        .h(px(size))
+                        .flex_none()
+                        .rounded(px(design::radius::CARD))
+                        .overflow_hidden()
+                        .bg(cx.theme().muted.opacity(0.5))
+                        .child(
+                            gpui::img(track.cover_url.clone())
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        )
+                        .into_any_element();
+                }
+                self.frosted_art(
+                    if matched.is_some() { 0.42 } else { 0.6 },
+                    if matched.is_some() { "music" } else { "link-2" },
+                    size,
+                    cx,
+                )
+            }
         }
+    }
+
+    /// Extracted list: cover left, title/artist/album, and a
+    /// per-song「加入歌单」that opens the playlist picker
+    /// (user playlists, or create-new when there are none).
+    fn extracted_section(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (service, list) = self.music_ui.extracted.as_ref()?;
+        let user_playlists: Vec<(u64, String)> = {
+            let shared = self.shared.music.borrow();
+            shared
+                .library
+                .user_playlists()
+                .iter()
+                .map(|playlist| (playlist.id, playlist.name.clone()))
+                .collect()
+        };
+        let picker = self.music_ui.extract_picker;
+        let mut section = v_flex()
+            .gap_1()
+            .p_3()
+            .rounded(px(design::radius::PANEL))
+            .border_1()
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(if list.name.trim().is_empty() {
+                                tf(
+                                    "{service}歌单 · {count} 首",
+                                    &[
+                                        ("service", t(service.label()).to_owned()),
+                                        ("count", list.tracks.len().to_string()),
+                                    ],
+                                )
+                            } else {
+                                tf(
+                                    "{name} · {count} 首",
+                                    &[
+                                        ("name", list.name.clone()),
+                                        ("count", list.tracks.len().to_string()),
+                                    ],
+                                )
+                            }),
+                    )
+                    .child(
+                        Button::new("music-extract-add-all")
+                            .small()
+                            .flex_none()
+                            .icon(gpui_kit_assets::IconName::Plus)
+                            .label(t("全部加入歌单"))
+                            .selected(picker == Some(usize::MAX))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::MusicExtractPick(usize::MAX), window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("music-extract-close")
+                            .ghost()
+                            .xsmall()
+                            .flex_none()
+                            .icon(gpui_kit_assets::IconName::Close)
+                            .tooltip(t("关闭提取结果"))
+                            .accessibility_label(t("关闭提取结果"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::MusicExtractClose, window, cx);
+                            })),
+                    ),
+            );
+        if picker == Some(usize::MAX) {
+            section = section.child(self.extract_picker_row(&user_playlists, cx));
+        }
+        for (index, track) in list.tracks.iter().enumerate() {
+            let cover = if track.cover_url.is_empty() {
+                self.frosted_art(0.6, "music", 44., cx)
+            } else {
+                div()
+                    .w(px(44.))
+                    .h(px(44.))
+                    .flex_none()
+                    .rounded(px(design::radius::CARD))
+                    .overflow_hidden()
+                    .bg(cx.theme().muted.opacity(0.5))
+                    .child(
+                        gpui::img(track.cover_url.clone())
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover),
+                    )
+                    .into_any_element()
+            };
+            section = section.child(
+                h_flex()
+                    .id(("music-extracted", index))
+                    .items_center()
+                    .gap_2()
+                    .p_1p5()
+                    .rounded(px(design::radius::CARD))
+                    .bg(if picker == Some(index) {
+                        cx.theme().primary.opacity(0.10)
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .child(cover)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(track.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(if track.album.is_empty() {
+                                        track.artist.clone()
+                                    } else {
+                                        format!("{} · {}", track.artist, track.album)
+                                    }),
+                            ),
+                    )
+                    .child(
+                        Button::new(("music-extract-add", index))
+                            .small()
+                            .flex_none()
+                            .icon(gpui_kit_assets::IconName::Plus)
+                            .label(t("加入歌单"))
+                            .selected(picker == Some(index))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.dispatch(Command::MusicExtractPick(index), window, cx);
+                            })),
+                    ),
+            );
+            if picker == Some(index) {
+                section = section.child(self.extract_picker_row(&user_playlists, cx));
+            }
+        }
+        Some(section.into_any_element())
+    }
+
+    fn extract_picker_row(
+        &self,
+        user_playlists: &[(u64, String)],
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let mut row = h_flex().flex_wrap().items_center().gap_1().pl(px(56.));
+        if user_playlists.is_empty() {
+            row = row.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t("还没有自建歌单")),
+            );
+        } else {
+            row = row.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t("加入到")),
+            );
+            for (id, name) in user_playlists {
+                let id = *id;
+                row = row.child(
+                    Button::new(("music-extract-to", id as usize))
+                        .small()
+                        .flex_none()
+                        .label(name.clone())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dispatch(Command::MusicExtractAddTo(id), window, cx);
+                        })),
+                );
+            }
+        }
+        row.child(
+            Button::new("music-extract-create")
+                .primary()
+                .small()
+                .flex_none()
+                .icon(gpui_kit_assets::IconName::Plus)
+                .label(if user_playlists.is_empty() {
+                    t("新建歌单并加入")
+                } else {
+                    t("新建歌单")
+                })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.dispatch(Command::MusicExtractCreateAdd, window, cx);
+                })),
+        )
+        .into_any_element()
     }
 
     /// The music page panel content.
@@ -1129,7 +1351,7 @@ impl EditorView {
             Some(track) => self.track_art(track, 72., cx),
             None => match selected {
                 Some(playlist) => self.music_cover(playlist, 72., cx),
-                None => self.gradient_art(0.58, 0.7, 0, "music", 72., cx),
+                None => self.frosted_art(0.58, "music", 72., cx),
             },
         };
         now = now.child(
@@ -1350,7 +1572,7 @@ impl EditorView {
                     div()
                         .w(px(110.))
                         .flex_none()
-                        .child(Input::new(&self.music_sleep_input).small()),
+                        .child(Input::new(&self.music_sleep_input).cleanable(true).small()),
                 )
                 .child(
                     Button::new("music-sleep-custom")
@@ -1462,7 +1684,7 @@ impl EditorView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.music_rename_input).small()),
+                            .child(Input::new(&self.music_rename_input).cleanable(true).small()),
                     )
                     .child(
                         Button::new("music-rename-ok")
@@ -1488,10 +1710,7 @@ impl EditorView {
         // ---- Selected playlist header + actions ----
         if let Some(playlist) = selected {
             let playlist_id = playlist.id;
-            let is_first = library
-                .playlists
-                .first()
-                .is_some_and(|first| first.id == playlist_id);
+            let is_builtin = playlist.builtin;
             let mut header = v_flex().gap_2().child(
                 h_flex()
                     .items_center()
@@ -1599,7 +1818,7 @@ impl EditorView {
                         Command::MusicRenamePlaylist(playlist_id),
                         cx,
                     ))
-                    .when(is_first, |this| {
+                    .when(is_builtin, |this| {
                         this.child(action(
                             "music-restore-builtin",
                             t("恢复内置氛围音"),
@@ -1608,26 +1827,28 @@ impl EditorView {
                             cx,
                         ))
                     })
-                    .child(
-                        Button::new("music-delete-playlist")
-                            .ghost()
-                            .small()
-                            .flex_none()
-                            .icon(gpui_kit_assets::IconName::Trash)
-                            .label(if self.music_ui.confirm_delete == Some(playlist_id) {
-                                t("确认删除？")
-                            } else {
-                                t("删除歌单")
-                            })
-                            .text_color(cx.theme().danger)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.dispatch(
-                                    Command::MusicDeletePlaylist(playlist_id),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    ),
+                    .when(!is_builtin, |this| {
+                        this.child(
+                            Button::new("music-delete-playlist")
+                                .ghost()
+                                .small()
+                                .flex_none()
+                                .icon(gpui_kit_assets::IconName::Trash)
+                                .label(if self.music_ui.confirm_delete == Some(playlist_id) {
+                                    t("确认删除？")
+                                } else {
+                                    t("删除歌单")
+                                })
+                                .text_color(cx.theme().danger)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.dispatch(
+                                        Command::MusicDeletePlaylist(playlist_id),
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                    }),
             );
             if self.music_ui.cover_picker {
                 let mut covers = h_flex().flex_wrap().gap_2().items_start();
@@ -1655,14 +1876,7 @@ impl EditorView {
                                     cx,
                                 );
                             }))
-                            .child(self.gradient_art(
-                                preset.hue_a,
-                                preset.hue_b,
-                                preset.pattern,
-                                preset.icon,
-                                52.,
-                                cx,
-                            ))
+                            .child(self.frosted_art(preset.hue_a, preset.icon, 52., cx))
                             .child(div().text_xs().child(t(preset.name))),
                     );
                 }
@@ -1705,9 +1919,7 @@ impl EditorView {
                         .p_3()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(t(
-                            "这个歌单还是空的：点「导入歌曲」加本地音频，或在下面粘贴音乐软件的歌单链接提取清单。",
-                        )),
+                        .child(t("歌单是空的")),
                 );
             }
             for (index, track) in playlist.tracks.iter().enumerate() {
@@ -1848,14 +2060,6 @@ impl EditorView {
                         .child(t("从音乐软件歌单链接提取")),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(t(
-                            "粘贴网易云 / QQ音乐 / 酷狗 / 酷我 / Spotify / Apple Music 的公开歌单分享链接，只提取歌名歌手清单，不下载歌曲、不登录账号、不绕版权。提取后点「匹配本地文件」，和你电脑里已有的音频对上就能播。",
-                        )),
-                )
-                .child(
                     h_flex()
                         .items_center()
                         .gap_1()
@@ -1863,7 +2067,7 @@ impl EditorView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(Input::new(&self.music_link_input).small()),
+                                .child(Input::new(&self.music_link_input).cleanable(true).small()),
                         )
                         .child(
                             Button::new("music-extract-link")
@@ -1883,6 +2087,10 @@ impl EditorView {
                 ),
         );
 
+        if let Some(section) = self.extracted_section(cx) {
+            page = page.child(section);
+        }
+
         if !self.music_ui.note.is_empty() {
             page = page.child(
                 div()
@@ -1895,6 +2103,114 @@ impl EditorView {
         let _ = BUILTIN_TRACKS;
         page.into_any_element()
     }
+}
+
+/// Fetches an extracted playlist, resolving short share links
+/// (163cn.tv / c6.y.qq.com / spotify.link) through their
+/// redirect first. Goes through the Windows system proxy like
+/// the rest of the app's traffic.
+fn fetch_extracted_playlist(
+    mut link: eirvan_audio::music::PlaylistLink,
+) -> Result<(PlaylistService, ExtractedPlaylist), String> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .proxy(eirvan_update::server_proxy())
+            .timeout_global(Some(Duration::from_secs(25)))
+            .build(),
+    );
+    let get = |url: &str, referer: Option<&str>| -> Result<(u16, Option<String>, String), String> {
+        let mut request = ureq::http::Request::builder()
+            .method(ureq::http::Method::GET)
+            .uri(url)
+            .header(
+                "user-agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+            )
+            .header("accept", "application/json,text/html,*/*")
+            .header("accept-language", "zh-CN,zh;q=0.9");
+        if let Some(referer) = referer {
+            request = request.header("referer", referer);
+        }
+        let request = request.body(Vec::new()).map_err(|e| e.to_string())?;
+        let mut response = agent.run(request).map_err(|e| e.to_string())?;
+        let status = response.status().as_u16();
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        response
+            .body_mut()
+            .with_config()
+            .limit(8 * 1024 * 1024)
+            .reader()
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        Ok((
+            status,
+            location,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        ))
+    };
+    if link.resolve_first {
+        let mut url = link.fetch_url.clone();
+        for _ in 0..5 {
+            let (status, location, _) = get(&url, None)?;
+            if (300..400).contains(&status) {
+                let Some(next) = location else { break };
+                url = if next.starts_with("http") {
+                    next
+                } else if let Some(rest) = next.strip_prefix("//") {
+                    format!("https://{rest}")
+                } else {
+                    break;
+                };
+                if let Some(parsed) = parse_playlist_link(&url)
+                    && !parsed.resolve_first
+                    && parsed.service != PlaylistService::Unknown
+                {
+                    link = parsed;
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        if link.resolve_first {
+            // Redirect chain never landed on a known playlist
+            // page; parse whatever the last URL was as a page.
+            link.fetch_url = url;
+            link.resolve_first = false;
+        }
+    }
+    let mut url = link.fetch_url.clone();
+    for _ in 0..5 {
+        let (status, location, body) = get(&url, link.referer)?;
+        if (300..400).contains(&status) {
+            let Some(next) = location else {
+                return Err(format!("HTTP {status}"));
+            };
+            url = if next.starts_with("http") {
+                next
+            } else if let Some(rest) = next.strip_prefix("//") {
+                format!("https://{rest}")
+            } else {
+                return Err(format!("HTTP {status}"));
+            };
+            continue;
+        }
+        if !(200..=299).contains(&status) {
+            return Err(format!("HTTP {status}"));
+        }
+        return parse_extracted(link.service, &body)
+            .map(|list| (link.service, list))
+            .ok_or_else(|| t("清单为空或平台拦了").to_owned());
+    }
+    Err(t("跳转次数太多").to_owned())
 }
 
 /// Built-in track titles are i18n keys; user titles pass through.

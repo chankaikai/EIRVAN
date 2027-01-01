@@ -689,7 +689,7 @@ impl EditorView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(Input::new(&self.find_input).small()),
+                                .child(Input::new(&self.find_input).cleanable(true).small()),
                         ),
                 )
                 .child(
@@ -701,7 +701,7 @@ impl EditorView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(Input::new(&self.replace_input).small()),
+                                .child(Input::new(&self.replace_input).cleanable(true).small()),
                         ),
                 )
                 .child(

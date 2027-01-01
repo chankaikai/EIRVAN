@@ -30,8 +30,8 @@ pub use client::{
     format_unix_ms, global_activation_active, heartbeat_response_valid, http_get,
     license_time_verdict, local_timezone, local_tz_offset_min, merge_server_announcements,
     os_description, paid_active, post_crash, post_feedback, post_feedback_reply_read,
-    post_heartbeat, post_heartbeat_as, post_invite_claim, post_redeem, post_report, trial_active,
-    trial_days_left_display, valid_heartbeat_interval_sec, verify_blacklist_export,
+    post_heartbeat, post_heartbeat_as, post_invite_claim, post_redeem, post_report, server_proxy,
+    trial_active, trial_days_left_display, valid_heartbeat_interval_sec, verify_blacklist_export,
     verify_integrity,
 };
 pub use install::{StartupAction, apply_binary, restore_previous};

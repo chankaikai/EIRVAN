@@ -142,8 +142,16 @@ impl OcrEngine for ExternalCommandEngine {
             .iter()
             .map(|arg| arg.replace(IMAGE_PLACEHOLDER, &image_arg))
             .collect();
-        let mut child = Command::new(&argv[0])
-            .args(&argv[1..])
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            // CREATE_NO_WINDOW: OCR engines are console tools;
+            // never flash a console over the editor.
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

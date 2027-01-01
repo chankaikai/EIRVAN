@@ -377,6 +377,12 @@ pub struct Track {
     /// Seconds, when known (probed on import / loop length).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<f32>,
+    /// Album name from playlist-link extraction, when known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub album: String,
+    /// Cover image URL from playlist-link extraction.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cover_url: String,
 }
 
 impl Track {
@@ -487,6 +493,11 @@ pub struct Playlist {
     pub cover_image: Option<String>,
     #[serde(default)]
     pub tracks: Vec<Track>,
+    /// The seeded built-in ambient playlist. It can be renamed
+    /// and its tracks removed (restore puts them back), but the
+    /// playlist itself can never be deleted.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub builtin: bool,
 }
 
 impl Playlist {
@@ -512,6 +523,10 @@ pub struct Library {
     pub sleep_minutes: u32,
     #[serde(default)]
     pub next_id: u64,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn default_schema() -> u32 {
@@ -560,6 +575,8 @@ impl Library {
                     id: builtin.id.to_owned(),
                 },
                 duration: Some(builtin.loop_seconds),
+                album: String::new(),
+                cover_url: String::new(),
             })
             .collect();
         self.playlists.insert(
@@ -570,6 +587,7 @@ impl Library {
                 cover: 0,
                 cover_image: None,
                 tracks,
+                builtin: true,
             },
         );
     }
@@ -578,11 +596,13 @@ impl Library {
     /// (or a fresh one when the user deleted every playlist).
     /// Returns how many were restored.
     pub fn restore_builtin(&mut self) -> usize {
-        if self.playlists.is_empty() {
-            self.seed_builtin_playlist();
-            return BUILTIN_TRACKS.len();
-        }
-        let present: Vec<String> = self.playlists[0]
+        self.ensure_builtin_playlist();
+        let index = self
+            .playlists
+            .iter()
+            .position(|playlist| playlist.builtin)
+            .unwrap_or(0);
+        let present: Vec<String> = self.playlists[index]
             .tracks
             .iter()
             .filter_map(|track| match &track.source {
@@ -601,12 +621,62 @@ impl Library {
                         id: builtin.id.to_owned(),
                     },
                     duration: Some(builtin.loop_seconds),
+                    album: String::new(),
+                    cover_url: String::new(),
                 };
-                self.playlists[0].tracks.push(track);
+                self.playlists[index].tracks.push(track);
                 restored += 1;
             }
         }
         restored
+    }
+
+    /// Guarantees exactly one built-in playlist exists. Libraries
+    /// saved before the `builtin` flag existed get it stamped on
+    /// the playlist holding built-in tracks (else the first one);
+    /// a library whose built-in playlist was deleted in an old
+    /// version gets a fresh seeded one at the front.
+    pub fn ensure_builtin_playlist(&mut self) {
+        if self.playlists.iter().any(|playlist| playlist.builtin) {
+            return;
+        }
+        let holder = self.playlists.iter().position(|playlist| {
+            playlist
+                .tracks
+                .iter()
+                .any(|track| track.source.is_builtin())
+        });
+        match holder {
+            Some(index) => self.playlists[index].builtin = true,
+            None if !self.playlists.is_empty() => self.playlists[0].builtin = true,
+            None => self.seed_builtin_playlist(),
+        }
+    }
+
+    pub fn builtin_playlist(&self) -> Option<&Playlist> {
+        self.playlists.iter().find(|playlist| playlist.builtin)
+    }
+
+    /// Playlists the user created (everything but the built-in).
+    pub fn user_playlists(&self) -> Vec<&Playlist> {
+        self.playlists
+            .iter()
+            .filter(|playlist| !playlist.builtin)
+            .collect()
+    }
+
+    /// Deletes a user playlist. The built-in ambient playlist
+    /// refuses: returns false and changes nothing.
+    pub fn delete_playlist(&mut self, id: u64) -> bool {
+        let Some(index) = self.playlists.iter().position(|p| p.id == id) else {
+            return false;
+        };
+        if self.playlists[index].builtin {
+            return false;
+        }
+        self.playlists.remove(index);
+        self.ensure_builtin_playlist();
+        true
     }
 
     pub fn new_playlist(&mut self, name: &str, cover: usize) -> u64 {
@@ -617,6 +687,7 @@ impl Library {
             cover: cover.min(COVER_PRESETS.len() - 1),
             cover_image: None,
             tracks: Vec::new(),
+            builtin: false,
         });
         id
     }
@@ -652,9 +723,7 @@ impl Library {
             .and_then(|bytes| serde_json::from_slice::<Library>(&bytes).ok());
         match loaded {
             Some(mut library) => {
-                if library.playlists.is_empty() {
-                    library.seed_builtin_playlist();
-                }
+                library.ensure_builtin_playlist();
                 // Keep id allocation ahead of every persisted id.
                 let max_id = library
                     .playlists
@@ -859,6 +928,8 @@ pub fn import_m3u8(text: &str, base_dir: &Path) -> (String, Vec<Track>) {
                         id: builtin.id.to_owned(),
                     },
                     duration: Some(builtin.loop_seconds),
+                    album: String::new(),
+                    cover_url: String::new(),
                 });
             }
         } else if line.starts_with('#') {
@@ -880,6 +951,8 @@ pub fn import_m3u8(text: &str, base_dir: &Path) -> (String, Vec<Track>) {
                 artist,
                 source: TrackSource::Local { path },
                 duration,
+                album: String::new(),
+                cover_url: String::new(),
             });
         }
     }
@@ -894,6 +967,8 @@ pub fn import_m3u8(text: &str, base_dir: &Path) -> (String, Vec<Track>) {
                 matched: None,
             },
             duration,
+            album: String::new(),
+            cover_url: String::new(),
         });
     }
     (name, tracks)
@@ -985,6 +1060,61 @@ pub struct PlaylistLink {
     pub fetch_url: String,
     /// Referer some public endpoints require.
     pub referer: Option<&'static str>,
+    /// Short share link (163cn.tv, c6.y.qq.com, spotify.link…):
+    /// follow its redirect first, then re-parse the real URL.
+    pub resolve_first: bool,
+}
+
+/// Pulls the first http(s) URL out of pasted share text. Music
+/// apps share as「歌单名 https://163cn.tv/xxxx (@网易云音乐)」,
+/// not a bare URL — requiring the paste to *start* with https
+/// was why extraction "didn't work" for real shares. Trailing
+/// sentence punctuation and closing brackets are trimmed.
+pub fn extract_url_from_text(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    let start = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| lower.find(scheme))
+        .min()?;
+    let rest = &raw[start..];
+    let end = rest
+        .find(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\''
+                        | '<'
+                        | '>'
+                        | '|'
+                        | '\\'
+                        | '（'
+                        | '）'
+                        | '【'
+                        | '】'
+                        | '《'
+                        | '》'
+                        | '。'
+                        | '，'
+                        | '、'
+                        | '；'
+                        | '：'
+                        | '！'
+                        | '？'
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                )
+        })
+        .unwrap_or(rest.len());
+    let mut url = rest[..end]
+        .trim_end_matches(['.', ',', ';', ':', '!', '?'])
+        .to_owned();
+    // A closing paren that the URL itself never opened is prose.
+    while url.ends_with(')') && url.matches('(').count() < url.matches(')').count() {
+        url.pop();
+    }
+    (url.len() > "https://".len()).then_some(url)
 }
 
 fn query_param(url: &str, key: &str) -> Option<String> {
@@ -1018,92 +1148,136 @@ fn path_segment_after(url: &str, marker: &str) -> Option<String> {
 /// links fall back to fetching the page and reading embedded
 /// structured data. Only the list is ever read — see module docs.
 pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
-    let url = raw.trim();
+    let url = extract_url_from_text(raw)?;
     let lower = url.to_ascii_lowercase();
-    if !lower.starts_with("https://") && !lower.starts_with("http://") {
-        return None;
+    let host = lower
+        .split("://")
+        .nth(1)
+        .unwrap_or_default()
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    // Short share links carry no playlist id; they redirect to
+    // the real playlist page. The fetcher resolves them first.
+    let short_service = match host.as_str() {
+        "163cn.tv" => Some(PlaylistService::NetEase),
+        "c6.y.qq.com" => Some(PlaylistService::QqMusic),
+        "spotify.link" => Some(PlaylistService::Spotify),
+        "apple.co" => Some(PlaylistService::AppleMusic),
+        _ => None,
+    };
+    if let Some(service) = short_service {
+        return Some(PlaylistLink {
+            service,
+            id: String::new(),
+            fetch_url: url,
+            referer: None,
+            resolve_first: true,
+        });
     }
-    if lower.contains("music.163.com") || lower.contains("y.music.163.com") {
-        let id = query_param(url, "id").or_else(|| path_segment_after(url, "playlist/"))?;
+    if lower.contains("music.163.com") {
+        let id = query_param(&url, "id").or_else(|| path_segment_after(&url, "playlist/"))?;
         return Some(PlaylistLink {
             service: PlaylistService::NetEase,
             fetch_url: format!("https://music.163.com/api/playlist/detail?id={id}"),
             id,
             referer: Some("https://music.163.com/"),
+            resolve_first: false,
         });
     }
-    if lower.contains("y.qq.com") || lower.contains("c.y.qq.com") {
-        let id = path_segment_after(url, "playlist/")
-            .or_else(|| query_param(url, "id"))
-            .or_else(|| query_param(url, "disstid"))?;
+    if lower.contains("y.qq.com") {
+        let id = path_segment_after(&url, "playlist/")
+            .or_else(|| query_param(&url, "id"))
+            .or_else(|| query_param(&url, "disstid"))?;
         return Some(PlaylistLink {
             service: PlaylistService::QqMusic,
+            // The web player's own endpoint + the parameters it
+            // sends (g_tk/loginUin/hostUin/platform). The old
+            // qzone/fcg-bin path without them answers code -1.
             fetch_url: format!(
-                "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&disstid={id}&format=json"
+                "https://c.y.qq.com/qzone-music/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&disstid={id}&format=json&g_tk=5381&loginUin=0&hostUin=0&platform=yqq.json&needNewCode=0"
             ),
             id,
             referer: Some("https://y.qq.com/"),
+            resolve_first: false,
         });
     }
     if lower.contains("kugou.com") {
-        let id = path_segment_after(url, "special/single/")
-            .or_else(|| path_segment_after(url, "songlist/"))
-            .or_else(|| query_param(url, "id"))
+        let id = path_segment_after(&url, "special/single/")
+            .or_else(|| path_segment_after(&url, "songlist/"))
+            .or_else(|| query_param(&url, "id"))
             .unwrap_or_default();
         return Some(PlaylistLink {
             service: PlaylistService::Kugou,
-            fetch_url: url.to_owned(),
+            fetch_url: url,
             id,
             referer: Some("https://www.kugou.com/"),
+            resolve_first: false,
         });
     }
     if lower.contains("kuwo.cn") {
-        let id = path_segment_after(url, "playlist_detail/")
-            .or_else(|| query_param(url, "pid"))
+        let id = path_segment_after(&url, "playlist_detail/")
+            .or_else(|| query_param(&url, "pid"))
             .unwrap_or_default();
         return Some(PlaylistLink {
             service: PlaylistService::Kuwo,
+            // nplserver is the endpoint the Kuwo web player
+            // itself lists playlists from; the api/www route
+            // needs a csrf cookie pair and answers empty here.
             fetch_url: format!(
-                "https://www.kuwo.cn/api/www/playlist/playListInfo?pid={id}&pn=1&rn=200"
+                "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid={id}&pn=0&rn=1000&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1"
             ),
             id,
             referer: Some("https://www.kuwo.cn/"),
+            resolve_first: false,
         });
     }
     if lower.contains("open.spotify.com") {
-        let id = path_segment_after(url, "playlist/")?;
+        let id = path_segment_after(&url, "playlist/")?;
         return Some(PlaylistLink {
             service: PlaylistService::Spotify,
             fetch_url: format!("https://open.spotify.com/embed/playlist/{id}"),
             id,
             referer: None,
+            resolve_first: false,
         });
     }
     if lower.contains("music.apple.com") {
-        let id = path_segment_after(url, "playlist/")
-            .and_then(|_| url.rsplit('/').next().map(str::to_owned))
-            .unwrap_or_default();
+        let id = url.rsplit('/').next().unwrap_or_default().to_owned();
         return Some(PlaylistLink {
             service: PlaylistService::AppleMusic,
-            fetch_url: url.to_owned(),
+            fetch_url: url,
             id,
             referer: None,
+            resolve_first: false,
         });
     }
     Some(PlaylistLink {
         service: PlaylistService::Unknown,
         id: String::new(),
-        fetch_url: url.to_owned(),
+        fetch_url: url,
         referer: None,
+        resolve_first: false,
     })
+}
+
+/// One extracted track: what the share page itself lists.
+/// Metadata only — never audio (see module docs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExtractedTrack {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover_url: String,
 }
 
 /// A track list extracted from a share link.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExtractedPlaylist {
     pub name: String,
-    /// (title, artist) pairs, in list order.
-    pub tracks: Vec<(String, String)>,
+    pub cover_url: String,
+    pub tracks: Vec<ExtractedTrack>,
 }
 
 fn json_str(value: &serde_json::Value, keys: &[&str]) -> String {
@@ -1139,6 +1313,25 @@ fn artists_of(value: &serde_json::Value) -> String {
     String::new()
 }
 
+fn album_of(value: &serde_json::Value) -> (String, String) {
+    for key in ["album", "al"] {
+        if let Some(album) = value.get(key) {
+            if let Some(name) = album.as_str() {
+                if !name.trim().is_empty() {
+                    return (name.trim().to_owned(), String::new());
+                }
+            } else {
+                let name = json_str(album, &["name", "title"]);
+                let cover = json_str(album, &["picUrl", "cover", "pic"]);
+                if !name.is_empty() || !cover.is_empty() {
+                    return (name, cover);
+                }
+            }
+        }
+    }
+    (String::new(), String::new())
+}
+
 /// Parses whichever shape the fetched body turned out to be:
 /// service JSON first, then embedded page data (Spotify embed
 /// JSON, Apple/Kugou/generic HTML structured data).
@@ -1160,16 +1353,32 @@ pub fn parse_extracted(service: PlaylistService, body: &str) -> Option<Extracted
 
 fn parse_netease(body: &str) -> Option<ExtractedPlaylist> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    let result = value.get("result").unwrap_or(&value);
+    let result = value
+        .get("result")
+        .or_else(|| value.get("playlist"))
+        .unwrap_or(&value);
     let name = json_str(result, &["name"]);
+    let cover_url = json_str(result, &["coverImgUrl", "picUrl"]);
     let tracks = result
         .get("tracks")?
         .as_array()?
         .iter()
-        .map(|track| (json_str(track, &["name"]), artists_of(track)))
-        .filter(|(title, _)| !title.is_empty())
+        .map(|track| {
+            let (album, cover_url) = album_of(track);
+            ExtractedTrack {
+                title: json_str(track, &["name"]),
+                artist: artists_of(track),
+                album,
+                cover_url,
+            }
+        })
+        .filter(|track| !track.title.is_empty())
         .collect();
-    Some(ExtractedPlaylist { name, tracks })
+    Some(ExtractedPlaylist {
+        name,
+        cover_url,
+        tracks,
+    })
 }
 
 fn parse_qq(body: &str) -> Option<ExtractedPlaylist> {
@@ -1181,40 +1390,61 @@ fn parse_qq(body: &str) -> Option<ExtractedPlaylist> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let cd = value.get("cdlist")?.as_array()?.first()?;
     let name = json_str(cd, &["dissname", "name"]);
+    let cover_url = json_str(cd, &["logo", "pic"]);
     let tracks = cd
         .get("songlist")?
         .as_array()?
         .iter()
         .map(|track| {
-            (
-                json_str(track, &["songname", "name", "title"]),
-                artists_of(track),
-            )
+            let album = json_str(track, &["albumname", "album"]);
+            let albummid = json_str(track, &["albummid"]);
+            // QQ album art lives on the gtimg CDN by album mid.
+            let cover_url = if albummid.is_empty() {
+                String::new()
+            } else {
+                format!("https://y.gtimg.cn/music/photo_new/T002R300x300M000{albummid}.jpg")
+            };
+            ExtractedTrack {
+                title: json_str(track, &["songname", "name", "title"]),
+                artist: artists_of(track),
+                album,
+                cover_url,
+            }
         })
-        .filter(|(title, _)| !title.is_empty())
+        .filter(|track| !track.title.is_empty())
         .collect();
-    Some(ExtractedPlaylist { name, tracks })
+    Some(ExtractedPlaylist {
+        name,
+        cover_url,
+        tracks,
+    })
 }
 
 fn parse_kuwo(body: &str) -> Option<ExtractedPlaylist> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     let data = value.get("data").unwrap_or(&value);
-    let name = json_str(data, &["name", "title"]);
+    let name = json_str(data, &["title", "name"]);
+    let cover_url = json_str(data, &["pic", "img"]);
     let list = data
-        .get("musicList")
+        .get("musiclist")
+        .or_else(|| data.get("musicList"))
         .or_else(|| data.get("list"))?
         .as_array()?;
     let tracks = list
         .iter()
-        .map(|track| {
-            (
-                json_str(track, &["name", "title"]),
-                json_str(track, &["artist", "singer"]),
-            )
+        .map(|track| ExtractedTrack {
+            title: json_str(track, &["name", "title", "FSONGNAME"]),
+            artist: json_str(track, &["artist", "singer", "FARTIST"]),
+            album: json_str(track, &["album", "FALBUM"]),
+            cover_url: json_str(track, &["albumpic", "pic"]),
         })
-        .filter(|(title, _)| !title.is_empty())
+        .filter(|track| !track.title.is_empty())
         .collect();
-    Some(ExtractedPlaylist { name, tracks })
+    Some(ExtractedPlaylist {
+        name,
+        cover_url,
+        tracks,
+    })
 }
 
 /// Spotify's public embed page carries the track list as JSON
@@ -1224,24 +1454,35 @@ fn parse_spotify(body: &str) -> Option<ExtractedPlaylist> {
     let name = extract_json_string(body, "\"name\":\"")
         .or_else(|| html_title(body))
         .unwrap_or_default();
-    let mut tracks = Vec::new();
+    let cover_url = extract_json_string(body, "\"image\":\"")
+        .filter(|url| url.starts_with("http"))
+        .unwrap_or_default();
+    let mut tracks: Vec<ExtractedTrack> = Vec::new();
     let mut rest = body;
     while let Some(at) = rest.find("\"title\":\"") {
         rest = &rest[at + 9..];
         let Some(title) = read_json_string(rest) else {
             break;
         };
-        // The artist follows as "subtitle" in the same object.
         let window = &rest[..rest.len().min(400)];
         let artist = window
             .find("\"subtitle\":\"")
             .and_then(|at| read_json_string(&window[at + 12..]))
             .unwrap_or_default();
-        if !title.is_empty() && !tracks.iter().any(|(held, _)| held == &title) {
-            tracks.push((title, artist));
+        if !title.is_empty() && !tracks.iter().any(|held| held.title == title) {
+            tracks.push(ExtractedTrack {
+                title,
+                artist,
+                album: String::new(),
+                cover_url: cover_url.clone(),
+            });
         }
     }
-    Some(ExtractedPlaylist { name, tracks })
+    Some(ExtractedPlaylist {
+        name,
+        cover_url,
+        tracks,
+    })
 }
 
 /// Generic page extraction: JSON-LD `MusicPlaylist`/`ItemList`,
@@ -1251,7 +1492,8 @@ fn parse_spotify(body: &str) -> Option<ExtractedPlaylist> {
 /// from visible text.
 fn parse_page_tracks(body: &str) -> Option<ExtractedPlaylist> {
     let name = html_title(body).unwrap_or_default();
-    let mut tracks: Vec<(String, String)> = Vec::new();
+    let cover_url = meta_property(body, "og:image").unwrap_or_default();
+    let mut tracks: Vec<ExtractedTrack> = Vec::new();
     // Apple-style objects.
     let mut rest = body;
     while let Some(at) = rest.find("\"artistName\":\"") {
@@ -1260,23 +1502,36 @@ fn parse_page_tracks(body: &str) -> Option<ExtractedPlaylist> {
         let Some(artist) = read_json_string(rest) else {
             break;
         };
-        // The track name sits in the same object, before artistName.
         let window_start = before.len().saturating_sub(300);
         if let Some(name_at) = before[window_start..].rfind("\"name\":\"")
             && let Some(title) = read_json_string(&before[window_start + name_at + 8..])
             && !title.is_empty()
-            && !tracks.iter().any(|(held, _)| held == &title)
+            && !tracks.iter().any(|held| held.title == title)
         {
-            tracks.push((title, artist));
+            let window = &rest[..rest.len().min(400)];
+            let album = window
+                .find("\"albumName\":\"")
+                .and_then(|at| read_json_string(&window[at + 13..]))
+                .unwrap_or_default();
+            tracks.push(ExtractedTrack {
+                title,
+                artist,
+                album,
+                cover_url: cover_url.clone(),
+            });
         }
     }
     if tracks.is_empty() {
         // Kugou-style: {"SongName":"…","SingerName":"…"} or
         // {"songname":…,"singername":…} in embedded JSON.
-        for (title_key, artist_key) in [
-            ("\"SongName\":\"", "\"SingerName\":\""),
-            ("\"songname\":\"", "\"singername\":\""),
-            ("\"audio_name\":\"", "\"author_name\":\""),
+        for (title_key, artist_key, album_key) in [
+            ("\"SongName\":\"", "\"SingerName\":\"", "\"AlbumName\":\""),
+            ("\"songname\":\"", "\"singername\":\"", "\"album_name\":\""),
+            (
+                "\"audio_name\":\"",
+                "\"author_name\":\"",
+                "\"album_name\":\"",
+            ),
         ] {
             let mut rest = body;
             while let Some(at) = rest.find(title_key) {
@@ -1284,13 +1539,22 @@ fn parse_page_tracks(body: &str) -> Option<ExtractedPlaylist> {
                 let Some(title) = read_json_string(rest) else {
                     break;
                 };
-                let window = &rest[..rest.len().min(300)];
+                let window = &rest[..rest.len().min(500)];
                 let artist = window
                     .find(artist_key)
                     .and_then(|at| read_json_string(&window[at + artist_key.len()..]))
                     .unwrap_or_default();
-                if !title.is_empty() && !tracks.iter().any(|(held, _)| held == &title) {
-                    tracks.push((title, artist));
+                let album = window
+                    .find(album_key)
+                    .and_then(|at| read_json_string(&window[at + album_key.len()..]))
+                    .unwrap_or_default();
+                if !title.is_empty() && !tracks.iter().any(|held| held.title == title) {
+                    tracks.push(ExtractedTrack {
+                        title,
+                        artist,
+                        album,
+                        cover_url: cover_url.clone(),
+                    });
                 }
             }
             if !tracks.is_empty() {
@@ -1298,7 +1562,26 @@ fn parse_page_tracks(body: &str) -> Option<ExtractedPlaylist> {
             }
         }
     }
-    Some(ExtractedPlaylist { name, tracks })
+    Some(ExtractedPlaylist {
+        name,
+        cover_url,
+        tracks,
+    })
+}
+
+fn meta_property(body: &str, key: &str) -> Option<String> {
+    let lower = body.to_ascii_lowercase();
+    let at = lower.find(&key.to_ascii_lowercase())?;
+    let window = &body[at..body.len().min(at + 500)];
+    let content_at = window.to_ascii_lowercase().find("content=")?;
+    let rest = window[content_at + 8..].trim_start();
+    let quote = rest.chars().next()?;
+    if quote == '"' || quote == '\'' {
+        let value = rest[1..].split(quote).next()?.trim();
+        (!value.is_empty()).then(|| value.replace("&amp;", "&"))
+    } else {
+        None
+    }
 }
 
 fn html_title(body: &str) -> Option<String> {
@@ -1951,6 +2234,7 @@ mod tests {
             name: "我的歌单".to_owned(),
             cover: 0,
             cover_image: None,
+            builtin: false,
             tracks: vec![
                 Track {
                     id: 2,
@@ -1960,6 +2244,8 @@ mod tests {
                         id: "rain".to_owned(),
                     },
                     duration: Some(24.0),
+                    album: String::new(),
+                    cover_url: String::new(),
                 },
                 Track {
                     id: 3,
@@ -1969,6 +2255,8 @@ mod tests {
                         path: PathBuf::from("D:/music/周杰伦 - 晴天.mp3"),
                     },
                     duration: Some(269.0),
+                    album: String::new(),
+                    cover_url: String::new(),
                 },
                 Track {
                     id: 4,
@@ -1979,6 +2267,8 @@ mod tests {
                         matched: None,
                     },
                     duration: None,
+                    album: String::new(),
+                    cover_url: String::new(),
                 },
             ],
         };
@@ -2003,6 +2293,8 @@ mod tests {
                 matched: None,
             },
             duration: None,
+            album: String::new(),
+            cover_url: String::new(),
         }];
         let files = vec![PathBuf::from("D:/music/周杰伦-晴天Live.flac")];
         assert_eq!(match_local_files(&mut tracks, &files), 1);
@@ -2045,14 +2337,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(netease.name, "华语精选");
-        assert_eq!(netease.tracks[0], ("晴天".to_owned(), "周杰伦".to_owned()));
+        assert_eq!(netease.tracks[0].title, "晴天");
+        assert_eq!(netease.tracks[0].artist, "周杰伦");
 
         let qq = parse_extracted(
             PlaylistService::QqMusic,
             r#"callback({"cdlist":[{"dissname":"夜晚","songlist":[{"songname":"夜曲","singer":[{"name":"周杰伦"}]}]}]})"#,
         )
         .unwrap();
-        assert_eq!(qq.tracks[0].0, "夜曲");
+        assert_eq!(qq.tracks[0].title, "夜曲");
 
         let spotify = parse_extracted(
             PlaylistService::Spotify,
@@ -2060,7 +2353,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(spotify.tracks.len(), 2);
-        assert_eq!(spotify.tracks[1], ("Waves".to_owned(), "Sea".to_owned()));
+        assert_eq!(spotify.tracks[1].title, "Waves");
+        assert_eq!(spotify.tracks[1].artist, "Sea");
 
         let apple = parse_extracted(
             PlaylistService::AppleMusic,
@@ -2074,8 +2368,76 @@ mod tests {
             r#"<title>酷狗歌单</title>[{"SongName":"晴天","SingerName":"周杰伦"}]"#,
         )
         .unwrap();
-        assert_eq!(kugou.tracks[0].1, "周杰伦");
+        assert_eq!(kugou.tracks[0].artist, "周杰伦");
 
         assert!(parse_extracted(PlaylistService::Unknown, "<title>x</title>no tracks").is_none());
+    }
+
+    #[test]
+    fn share_text_and_short_links_resolve() {
+        // Real shares are prose + link, not a bare URL.
+        let share = "分享歌单【夜晚】https://music.163.com/playlist/12345/67890 (@网易云音乐)";
+        let link = parse_playlist_link(share).unwrap();
+        assert_eq!(link.service, PlaylistService::NetEase);
+        assert_eq!(link.id, "12345");
+        let short = parse_playlist_link("https://163cn.tv/abcDEF （分享自网易云）").unwrap();
+        assert!(short.resolve_first);
+        assert_eq!(short.service, PlaylistService::NetEase);
+        let qq_short =
+            parse_playlist_link("歌单 https://c6.y.qq.com/base/fcgi-bin/u?__=xyz").unwrap();
+        assert!(qq_short.resolve_first);
+        let qq = parse_playlist_link("https://y.qq.com/n/ryqq/playlist/67890").unwrap();
+        assert!(qq.fetch_url.contains("qzone-music/fcg-bin"));
+        assert!(qq.fetch_url.contains("g_tk=5381"));
+        let kuwo = parse_playlist_link("https://www.kuwo.cn/playlist_detail/2639977853").unwrap();
+        assert!(kuwo.fetch_url.contains("nplserver.kuwo.cn"));
+        assert_eq!(
+            extract_url_from_text("看这个 https://example.com/a?b=1。"),
+            Some("https://example.com/a?b=1".to_owned())
+        );
+    }
+
+    #[test]
+    fn builtin_playlist_cannot_be_deleted() {
+        let mut library = Library::default();
+        let builtin_id = library.playlists[0].id;
+        assert!(library.playlists[0].builtin);
+        assert!(!library.delete_playlist(builtin_id));
+        assert_eq!(library.playlists.len(), 1);
+        let mine = library.new_playlist("我的", 1);
+        assert_eq!(library.user_playlists().len(), 1);
+        assert!(library.delete_playlist(mine));
+        assert!(library.user_playlists().is_empty());
+        // A pre-flag library gets the flag stamped on load.
+        let mut old = Library::default();
+        old.playlists[0].builtin = false;
+        old.ensure_builtin_playlist();
+        assert!(old.playlists[0].builtin);
+    }
+
+    #[test]
+    fn extracted_tracks_carry_album_and_cover() {
+        let netease = parse_extracted(
+            PlaylistService::NetEase,
+            r#"{"result":{"name":"x","coverImgUrl":"https://p/cover.jpg","tracks":[{"name":"晴天","artists":[{"name":"周杰伦"}],"album":{"name":"叶惠美","picUrl":"https://p/a.jpg"}}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(netease.cover_url, "https://p/cover.jpg");
+        assert_eq!(netease.tracks[0].album, "叶惠美");
+        assert_eq!(netease.tracks[0].cover_url, "https://p/a.jpg");
+        let qq = parse_extracted(
+            PlaylistService::QqMusic,
+            r#"{"cdlist":[{"dissname":"x","logo":"https://p/logo.jpg","songlist":[{"songname":"夜曲","singer":[{"name":"周杰伦"}],"albumname":"十一月的萧邦","albummid":"abc123"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(qq.tracks[0].album, "十一月的萧邦");
+        assert!(qq.tracks[0].cover_url.contains("M000abc123.jpg"));
+        let kuwo = parse_extracted(
+            PlaylistService::Kuwo,
+            r#"{"title":"x","musiclist":[{"name":"不羁的风","artist":"张国荣","album":"哥哥的歌","albumpic":"https://p/k.jpg"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(kuwo.tracks[0].album, "哥哥的歌");
+        assert_eq!(kuwo.tracks[0].cover_url, "https://p/k.jpg");
     }
 }

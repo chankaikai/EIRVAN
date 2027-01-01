@@ -182,14 +182,14 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .child(div().flex_none().w(px(72.)).text_sm().child(t("服务器地址")))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.webdav_server_input).small())),
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.webdav_server_input).cleanable(true).small())),
             )
             .child(
                 h_flex()
                     .items_center()
                     .gap_2()
                     .child(div().flex_none().w(px(72.)).text_sm().child(t("账号")))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.webdav_user_input).small())),
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.webdav_user_input).cleanable(true).small())),
             )
             .child(
                 h_flex()
@@ -200,7 +200,7 @@ impl EditorView {
                         div()
                             .flex_1()
                             .min_w_0()
-.child(Input::new(&self.webdav_password_input).small()),
+.child(Input::new(&self.webdav_password_input).cleanable(true).small()),
                     ),
             )
             .child(
@@ -369,7 +369,7 @@ impl EditorView {
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.ocr_command_input).small()))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.ocr_command_input).cleanable(true).small()))
                     .child(
                         Button::new("ocr-save-command")
                             .small()

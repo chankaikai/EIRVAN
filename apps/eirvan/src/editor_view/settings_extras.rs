@@ -97,7 +97,14 @@ fn approved_plugin_entry(
 impl EditorView {
     // ---- Theme store ----
 
-    pub(super) fn theme_store_section(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Standalone theme-store page: a centered overlay (not a
+    /// settings section) with search, filter chips and a card
+    /// grid — each card previews the theme as a mini editor
+    /// window in its own colours.
+    pub(super) fn theme_store_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if !self.theme_store_open {
+            return None;
+        }
         let installed: Vec<String> = eirvan_theme::store::load_installed(
             &eirvan_theme::store::themes_dir(&eirvan_settings::user_data_dir()),
         )
@@ -105,86 +112,356 @@ impl EditorView {
         .map(|package| package.id)
         .collect();
         let current_id = self.shared.settings().theme_id;
-        let mut section = v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(
-                        "内置精选主题不用联网就能装；在线目录拉取成功后会合并进来，在线主题包安装前会校验哈希或签名。点「预览」先看效果，点「安装并应用」才保存。",
-                    )),
-            )
-            .child(
-                h_flex().flex_wrap().gap_1().child(
-                    Button::new("theme-store-refresh")
-                        .ghost()
-                        .small()
-                        .flex_none()
-                        .icon(gpui_kit_assets::IconName::RefreshCw)
-                        .label(t("刷新在线目录"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(Command::RefreshThemeStore, window, cx);
-                        })),
-                ),
-            );
-        if let Some(note) = &self.store_note {
-            section = section.child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(note.clone()),
+        let query = self
+            .theme_store_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
+        let filter = self.theme_store_filter;
+        let visible: Vec<(usize, eirvan_theme::store::StoreEntry)> = self
+            .theme_store
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                let is_installed = installed.contains(&entry.id) || entry.is_bundled();
+                let filter_ok = match filter {
+                    1 => !entry.mode.is_dark(),
+                    2 => entry.mode.is_dark(),
+                    3 => is_installed,
+                    4 => entry.is_bundled(),
+                    5 => !entry.is_bundled(),
+                    _ => true,
+                };
+                let query_ok = query.is_empty()
+                    || entry.name.to_ascii_lowercase().contains(&query)
+                    || entry.author.to_ascii_lowercase().contains(&query)
+                    || entry.description.to_ascii_lowercase().contains(&query);
+                filter_ok && query_ok
+            })
+            .map(|(index, entry)| (index, entry.clone()))
+            .collect();
+        let card_w = (self.viewport_w - 32.).clamp(360., 1020.);
+        let card_h = (self.viewport_h - 32.).clamp(420., 800.);
+        let mut chips = h_flex().flex_wrap().gap_1();
+        for (value, label) in [
+            (0u8, t("全部")),
+            (1, t("浅色")),
+            (2, t("深色")),
+            (3, t("已安装")),
+            (4, t("内置")),
+            (5, t("在线")),
+        ] {
+            chips = chips.child(
+                Button::new(format!("theme-store-filter-{value}"))
+                    .small()
+                    .flex_none()
+                    .selected(filter == value)
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Command::ThemeStoreFilter(value), window, cx);
+                    })),
             );
         }
-        for (index, entry) in self.theme_store.iter().enumerate() {
-            let id = entry.id.clone();
-            let preview_id = entry.id.clone();
-            let is_installed = installed.contains(&entry.id);
-            let is_current = current_id == entry.id;
-            let is_previewing = self.theme_preview.as_deref() == Some(entry.id.as_str());
-            let mut card = v_flex()
-                .gap_1()
-                .p_2()
-                .rounded(px(design::radius::CARD))
-                .border_1()
-                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+        let mut grid = h_flex().flex_wrap().gap_3().items_start();
+        if visible.is_empty() {
+            grid = grid.child(
+                div()
+                    .p_4()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t("没有符合的主题")),
+            );
+        }
+        for (index, entry) in &visible {
+            grid = grid.child(self.theme_store_card(
+                *index,
+                entry,
+                installed.contains(&entry.id),
+                current_id == entry.id,
+                cx,
+            ));
+        }
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::black().opacity(0.35))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.dispatch(Command::CloseThemeStore, window, cx);
+                    }),
+                )
                 .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            gpui_component::Icon::new(gpui_kit_assets::IconName::Palette).small(),
+                    v_flex()
+                        .id("theme-store-card")
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
                         )
+                        .w(px(card_w))
+                        .h(px(card_h))
+                        .gap_3()
+                        .p_4()
+                        .rounded(px(design::radius::PANEL))
+                        .border_1()
+                        .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+                        .bg(cx.theme().popover)
+                        .text_color(cx.theme().popover_foreground)
+                        .shadow_lg()
                         .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_sm().child(format!(
-                                    "{} · {} · v{}",
-                                    entry.name, entry.author, entry.version
-                                )))
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    gpui_component::Icon::new(gpui_kit_assets::IconName::Palette)
+                                        .small(),
+                                )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(entry.description.clone()),
+                                        .text_lg()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child(t("主题商店")),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(if entry.is_bundled() {
-                                            t("内置精选 · 无需联网")
-                                        } else {
-                                            t("在线目录 · 安装前校验哈希/签名")
-                                        }),
+                                        .child(tf(
+                                            "{count} 个主题",
+                                            &[("count", visible.len().to_string())],
+                                        )),
+                                )
+                                .child(div().flex_1())
+                                .child(div().w(px(220.)).flex_none().child(
+                                    Input::new(&self.theme_store_search).cleanable(true).small(),
+                                ))
+                                .child(
+                                    Button::new("theme-store-refresh")
+                                        .ghost()
+                                        .small()
+                                        .flex_none()
+                                        .icon(gpui_kit_assets::IconName::RefreshCw)
+                                        .label(t("刷新在线目录"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.dispatch(Command::RefreshThemeStore, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("theme-store-close")
+                                        .ghost()
+                                        .small()
+                                        .flex_none()
+                                        .icon(gpui_kit_assets::IconName::Close)
+                                        .tooltip(t("关闭"))
+                                        .accessibility_label(t("关闭"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.dispatch(Command::CloseThemeStore, window, cx);
+                                        })),
                                 ),
+                        )
+                        .child(chips)
+                        .when_some(self.store_note.clone(), |this, note| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(note),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("theme-store-grid")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(grid),
                         ),
-                );
-            if let Some(package) = &entry.package {
-                card = card.child(
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn theme_store_card(
+        &self,
+        index: usize,
+        entry: &eirvan_theme::store::StoreEntry,
+        is_installed: bool,
+        is_current: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let is_previewing = self.theme_preview.as_deref() == Some(entry.id.as_str());
+        let preview_id = entry.id.clone();
+        let install_id = entry.id.clone();
+        // Mini editor window in the theme's own colours.
+        let mock = match &entry.package {
+            Some(package) => {
+                let color = |value: &str| {
+                    let (r, g, b, a) = eirvan_theme::parse_color(value).unwrap_or((0., 0., 0., 1.));
+                    gpui::Rgba { r, g, b, a }
+                };
+                let colors = &package.colors;
+                div()
+                    .w_full()
+                    .h(px(104.))
+                    .rounded(px(design::radius::CARD))
+                    .border_1()
+                    .border_color(gpui::Rgba {
+                        r: 0.5,
+                        g: 0.5,
+                        b: 0.5,
+                        a: 0.3,
+                    })
+                    .overflow_hidden()
+                    .bg(color(&colors.background))
+                    .flex()
+                    .child(
+                        v_flex()
+                            .w(px(64.))
+                            .flex_none()
+                            .h_full()
+                            .gap_1()
+                            .p_2()
+                            .bg(color(&colors.surface))
+                            .child(
+                                div()
+                                    .w(px(34.))
+                                    .h(px(7.))
+                                    .rounded(px(3.))
+                                    .bg(color(&colors.primary)),
+                            )
+                            .children((0..4).map(|_| {
+                                div()
+                                    .w_full()
+                                    .h(px(5.))
+                                    .rounded(px(2.))
+                                    .bg(color(&colors.foreground).opacity(0.25))
+                            })),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .p_3()
+                            .child(
+                                div()
+                                    .w(px(90.))
+                                    .h(px(10.))
+                                    .rounded(px(3.))
+                                    .bg(color(&colors.foreground).opacity(0.8)),
+                            )
+                            .children((0..4).map(|line| {
+                                div()
+                                    .w(if line == 3 { px(110.) } else { px(170.) })
+                                    .h(px(6.))
+                                    .rounded(px(3.))
+                                    .bg(color(&colors.foreground).opacity(0.35))
+                            }))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded(px(6.))
+                                            .bg(color(&colors.primary))
+                                            .text_xs()
+                                            .text_color(color(&colors.primary_foreground))
+                                            .child("Aa"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded(px(6.))
+                                            .bg(color(&colors.accent))
+                                            .text_xs()
+                                            .text_color(color(&colors.accent_foreground))
+                                            .child("Aa"),
+                                    ),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            None => div()
+                .w_full()
+                .h(px(104.))
+                .rounded(px(design::radius::CARD))
+                .bg(cx.theme().muted.opacity(0.5))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(gpui_component::Icon::new(
+                    gpui_kit_assets::IconName::Palette,
+                ))
+                .into_any_element(),
+        };
+        v_flex()
+            .w(px(296.))
+            .flex_none()
+            .gap_2()
+            .p_3()
+            .rounded(px(design::radius::PANEL))
+            .border_1()
+            .border_color(if is_current {
+                cx.theme().primary
+            } else {
+                cx.theme().border.opacity(design::hairline::SHELL)
+            })
+            .bg(cx.theme().background)
+            .child(mock)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(entry.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(if entry.mode.is_dark() {
+                                t("深色")
+                            } else {
+                                t("浅色")
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{} · v{}", entry.author, entry.version)),
+            )
+            .when(!entry.description.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(entry.description.clone()),
+                )
+            })
+            .when_some(entry.package.as_ref(), |this, package| {
+                this.child(
                     h_flex()
-                        .flex_wrap()
                         .gap_1()
                         .child(swatch(&package.colors.background))
                         .child(swatch(&package.colors.surface))
@@ -192,11 +469,10 @@ impl EditorView {
                         .child(swatch(&package.colors.accent))
                         .child(swatch(&package.colors.chart_1))
                         .child(swatch(&package.colors.chart_5)),
-                );
-            }
-            card = card.child(
+                )
+            })
+            .child(
                 h_flex()
-                    .flex_wrap()
                     .gap_1()
                     .child(
                         Button::new(("theme-store-preview", index))
@@ -217,27 +493,31 @@ impl EditorView {
                                 );
                             })),
                     )
+                    .child(div().flex_1())
                     .child(
                         Button::new(("theme-store-install", index))
+                            .primary()
                             .small()
                             .flex_none()
                             .icon(gpui_kit_assets::IconName::Download)
                             .label(if is_current {
                                 t("正在使用")
                             } else if is_installed {
-                                t("已安装，点此应用")
+                                t("应用")
                             } else {
                                 t("安装并应用")
                             })
                             .selected(is_current)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.dispatch(Command::InstallStoreTheme(id.clone()), window, cx);
+                                this.dispatch(
+                                    Command::InstallStoreTheme(install_id.clone()),
+                                    window,
+                                    cx,
+                                );
                             })),
                     ),
-            );
-            section = section.child(card);
-        }
-        section.into_any_element()
+            )
+            .into_any_element()
     }
 
     fn theme_store_entry(&self, id: &str) -> Option<eirvan_theme::store::StoreEntry> {
@@ -245,7 +525,7 @@ impl EditorView {
     }
 
     /// Applies a store theme as a preview only: nothing is saved,
-    /// leaving settings (or picking another theme) reverts it.
+    /// closing the store (or picking another theme) reverts it.
     fn preview_theme_package(
         &mut self,
         package: eirvan_theme::ThemePackage,
@@ -256,7 +536,7 @@ impl EditorView {
         self.shared.apply_theme_package(package, cx);
         self.report(
             tf(
-                "正在预览主题「{name}」，点「安装并应用」保存，离开设置自动恢复",
+                "正在预览主题「{name}」，点「安装并应用」保存，关掉商店自动恢复",
                 &[("name", name)],
             ),
             cx,

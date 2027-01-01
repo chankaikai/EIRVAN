@@ -966,7 +966,11 @@ impl EditorView {
                 .child(
                     h_flex()
                         .gap_1()
-                        .child(div().flex_1().child(Input::new(&self.lookup_input)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.lookup_input).cleanable(true)),
+                        )
                         .child(
                             Button::new("lookup-run")
                                 .small()
@@ -1701,7 +1705,7 @@ impl EditorView {
                         .text_color(cx.theme().muted_foreground)
                         .child(label),
                 )
-                .child(div().flex_1().child(Input::new(input)))
+                .child(div().flex_1().child(Input::new(input).cleanable(true)))
         };
         Some(
             writing::writing_shell(self, "doc-properties", 520., cx)
@@ -2117,7 +2121,11 @@ impl EditorView {
                 .child(
                     h_flex()
                         .gap_1()
-                        .child(div().flex_1().child(Input::new(&self.batch_pattern_input)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.batch_pattern_input).cleanable(true)),
+                        )
                         .child(
                             Button::new("batch-rename")
                                 .primary()
@@ -2132,7 +2140,11 @@ impl EditorView {
                 .child(
                     h_flex()
                         .gap_1()
-                        .child(div().flex_1().child(Input::new(&self.batch_tag_input)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.batch_tag_input).cleanable(true)),
+                        )
                         .child(
                             Button::new("batch-tag")
                                 .primary()
@@ -2399,7 +2411,7 @@ impl EditorView {
                             "点「插入」插到光标处；{date}/{time}/{title} 插入时自动替换。",
                         )),
                 )
-                .child(Input::new(&self.phrase_search_input))
+                .child(Input::new(&self.phrase_search_input).cleanable(true))
                 .child(div().max_h(px(300.)).child(list))
                 .child(
                     v_flex()
@@ -2407,7 +2419,7 @@ impl EditorView {
                         .p_2()
                         .rounded(px(design::radius::CARD))
                         .bg(cx.theme().muted.opacity(0.5))
-                        .child(Input::new(&self.phrase_name_input))
+                        .child(Input::new(&self.phrase_name_input).cleanable(true))
                         .child(Textarea::new(&self.phrase_text_input))
                         .child(
                             h_flex()

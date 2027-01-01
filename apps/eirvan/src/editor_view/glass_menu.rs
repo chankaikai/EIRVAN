@@ -65,6 +65,14 @@ pub enum GlassMenuKind {
     FolderTab,
     Settings,
     Guide,
+    /// Ribbon / menu bar: ribbon display options, not document ops.
+    Ribbon,
+    /// Status bar: mode, word goal, calendar, account, updates.
+    StatusBar,
+    /// Ambient music page: playback + playlist actions.
+    Music,
+    /// A side-workspace icon: open/minimize/close that panel.
+    Workspace(PanelKind),
     Shell,
     /// 「更多标题」dropdown from the ribbon （四/五/六级标题）.
     MoreHeadings,
@@ -300,6 +308,38 @@ fn menu_panel_height(entries: &[MenuEntry]) -> f32 {
 impl EditorView {
     /// Entries for the currently open menu kind. Built fresh each
     /// frame so checked/disabled/count labels stay truthful.
+    /// Wraps a chrome region so right-clicking it opens that
+    /// region's own menu instead of the generic shell menu.
+    pub(super) fn region_menu_wrap<E>(
+        &self,
+        kind: GlassMenuKind,
+        element: E,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement
+    where
+        E: IntoElement + 'static,
+    {
+        div()
+            .w_full()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.dispatch(
+                        Command::GlassMenuAt(
+                            kind.clone(),
+                            event.position.x.as_f32(),
+                            event.position.y.as_f32(),
+                        ),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .child(element)
+            .into_any_element()
+    }
+
     fn glass_menu_entries(&self, kind: &GlassMenuKind, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         use gpui_kit_assets::IconName as I;
         match kind {
@@ -369,11 +409,32 @@ impl EditorView {
                     Command::AddPreviewBlock,
                 ),
                 MenuEntry::item(
+                    "glass-preview-insert",
+                    t("插入文件…"),
+                    I::Paperclip,
+                    Command::InsertFile,
+                )
+                .shortcut("Ctrl+Shift+I"),
+                MenuEntry::Separator,
+                MenuEntry::item("glass-preview-undo", t("撤销"), I::Undo, Command::UndoDoc)
+                    .shortcut("Ctrl+Z"),
+                MenuEntry::item("glass-preview-redo", t("重做"), I::Redo, Command::RedoDoc)
+                    .shortcut("Ctrl+Y"),
+                MenuEntry::Separator,
+                MenuEntry::item(
                     "glass-preview-mode",
                     t("切换源码/预览模式"),
                     I::Eye,
                     Command::ToggleMode,
                 ),
+                MenuEntry::item(
+                    "glass-preview-focus",
+                    t("专注模式"),
+                    I::Eye,
+                    Command::ToggleFocusMode,
+                )
+                .shortcut("Ctrl+Alt+F")
+                .checked(self.focus_mode),
             ],
             GlassMenuKind::Editor => {
                 let mut entries = self.text_menu_entries(TextTarget::Editor, cx);
@@ -699,6 +760,171 @@ impl EditorView {
                 )
                 .shortcut("Esc"),
             ],
+            GlassMenuKind::Ribbon => vec![
+                MenuEntry::item(
+                    "glass-ribbon-pin",
+                    t("固定功能区"),
+                    I::Pin,
+                    Command::ToggleRibbonPin,
+                )
+                .checked(self.shared.settings().ribbon_pinned),
+                MenuEntry::Separator,
+                MenuEntry::item(
+                    "glass-ribbon-theme-store",
+                    t("主题商店"),
+                    I::Palette,
+                    Command::OpenThemeStore,
+                ),
+                MenuEntry::item(
+                    "glass-ribbon-settings",
+                    t("设置"),
+                    I::Settings,
+                    Command::OpenSettings,
+                ),
+                MenuEntry::item(
+                    "glass-ribbon-guide",
+                    t("用户手册"),
+                    I::BookOpen,
+                    Command::OpenGuide,
+                ),
+            ],
+            GlassMenuKind::StatusBar => vec![
+                MenuEntry::item(
+                    "glass-status-mode",
+                    t("切换源码/预览模式"),
+                    I::Eye,
+                    Command::ToggleMode,
+                ),
+                MenuEntry::item(
+                    "glass-status-word-goal",
+                    t("字数目标…"),
+                    I::ListChecks,
+                    Command::OpenWordGoal,
+                )
+                .shortcut("Ctrl+Shift+G"),
+                MenuEntry::item(
+                    "glass-status-calendar",
+                    t("日历与写作热力图"),
+                    I::CalendarDays,
+                    Command::OpenCalendar,
+                )
+                .shortcut("Ctrl+Alt+C"),
+                MenuEntry::Separator,
+                MenuEntry::item(
+                    "glass-status-ambient",
+                    t("氛围音"),
+                    I::Music,
+                    Command::ToggleAmbient,
+                )
+                .checked(self.music_playing()),
+                MenuEntry::item(
+                    "glass-status-focus",
+                    t("专注模式"),
+                    I::Eye,
+                    Command::ToggleFocusMode,
+                )
+                .shortcut("Ctrl+Alt+F")
+                .checked(self.focus_mode),
+                MenuEntry::Separator,
+                MenuEntry::item(
+                    "glass-status-account",
+                    t("账号"),
+                    I::CircleUser,
+                    Command::OpenAccount,
+                ),
+                MenuEntry::item(
+                    "glass-status-updates",
+                    t("检查更新"),
+                    I::RefreshCw,
+                    Command::CheckUpdates,
+                ),
+                MenuEntry::item(
+                    "glass-status-settings",
+                    t("设置"),
+                    I::Settings,
+                    Command::OpenSettings,
+                ),
+            ],
+            GlassMenuKind::Music => vec![
+                MenuEntry::item(
+                    "glass-music-toggle",
+                    if self.music_playing() {
+                        t("暂停")
+                    } else {
+                        t("播放")
+                    },
+                    I::Play,
+                    Command::MusicTogglePlay,
+                ),
+                MenuEntry::item(
+                    "glass-music-next",
+                    t("下一首"),
+                    I::SkipForward,
+                    Command::MusicNext,
+                ),
+                MenuEntry::item(
+                    "glass-music-prev",
+                    t("上一首"),
+                    I::SkipBack,
+                    Command::MusicPrev,
+                ),
+                MenuEntry::item("glass-music-stop", t("停止"), I::Square, Command::MusicStop),
+                MenuEntry::Separator,
+                MenuEntry::item(
+                    "glass-music-new",
+                    t("新建歌单"),
+                    I::Plus,
+                    Command::MusicNewPlaylist,
+                ),
+                MenuEntry::item(
+                    "glass-music-import",
+                    t("导入歌曲"),
+                    I::Import,
+                    Command::MusicImportSongs,
+                ),
+                MenuEntry::item(
+                    "glass-music-restore",
+                    t("恢复内置氛围音"),
+                    I::RotateCcw,
+                    Command::MusicRestoreBuiltin,
+                ),
+            ],
+            GlassMenuKind::Workspace(kind) => {
+                let kind = *kind;
+                let mut entries = vec![
+                    MenuEntry::item(
+                        "glass-workspace-open",
+                        t("打开工作区"),
+                        I::PanelLeft,
+                        Command::SideWorkspaceIcon(kind),
+                    ),
+                    MenuEntry::item(
+                        "glass-workspace-minimize",
+                        t("缩小工作区"),
+                        I::Minus,
+                        Command::MinimizePanel(kind),
+                    ),
+                ];
+                if kind == PanelKind::Pomodoro {
+                    entries.push(
+                        MenuEntry::item(
+                            "glass-workspace-float",
+                            t("番茄钟悬浮"),
+                            I::PictureInPicture2,
+                            Command::PomodoroFloatToggle,
+                        )
+                        .checked(self.pomodoro_floating),
+                    );
+                }
+                entries.push(MenuEntry::Separator);
+                entries.push(MenuEntry::item(
+                    "glass-workspace-close",
+                    t("关闭工作区"),
+                    I::Close,
+                    Command::ClosePanel(kind),
+                ));
+                entries
+            }
             GlassMenuKind::Shell => vec![
                 MenuEntry::item("glass-shell-new", t("新建"), I::FilePlus, Command::New)
                     .shortcut("Ctrl+N"),

@@ -529,7 +529,7 @@ impl EditorView {
                         .child(div().text_sm().child(t(
                             "输入目标字数（0 或留空清除），状态栏显示进度，达成时提示。",
                         )))
-                        .child(Input::new(&self.goal_input).small())
+                        .child(Input::new(&self.goal_input).cleanable(true).small())
                         .child(h_flex().gap_1().children(
                             [500usize, 1000, 2000, 5000].into_iter().map(|preset| {
                                 Button::new(("word-goal-preset", preset))
