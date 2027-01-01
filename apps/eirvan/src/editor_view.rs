@@ -1023,6 +1023,9 @@ enum Command {
     // the timer is exempt so nothing can trap.
     OpenPomodoro,
     ClosePomodoro,
+    PomodoroFloatToggle,
+    UndoDoc,
+    RedoDoc,
     PomodoroToggle,
     PomodoroReset,
     PomodoroSkip,
@@ -1299,6 +1302,7 @@ enum Command {
     ScoreSpectrumToggle,
     ScoreSpectrumStyle(u8),
     ScoreSpectrumColor(u8),
+    ScoreHighlightColor(u8),
 }
 
 /// One table sync operation from the preview table toolbar.
@@ -1338,6 +1342,7 @@ impl Command {
     fn feature_id(&self) -> &'static str {
         match self {
             Command::New => "new_document",
+            Command::UndoDoc | Command::RedoDoc => "text_edit",
             Command::Open => "open_document",
             Command::Save | Command::SaveAll => "save_document",
             Command::SaveAs => "save_as",
@@ -1367,6 +1372,7 @@ impl Command {
                 PanelKind::Library => "document_library",
                 PanelKind::Plugin => "plugin",
                 PanelKind::Ambient => "ambient_sound",
+                PanelKind::Pomodoro => "pomodoro",
             },
             Command::ExportLayout | Command::ImportLayout | Command::ResetLayout => "layout",
             Command::JumpToBlock(_) => "outline",
@@ -1671,6 +1677,7 @@ impl Command {
             | Command::SpeechRate(_) => "text_to_speech",
             Command::OpenPomodoro
             | Command::ClosePomodoro
+            | Command::PomodoroFloatToggle
             | Command::PomodoroToggle
             | Command::PomodoroReset
             | Command::PomodoroSkip
@@ -1868,7 +1875,8 @@ impl Command {
             | Command::ScoreImport => "score_notation",
             Command::ScoreSpectrumToggle
             | Command::ScoreSpectrumStyle(_)
-            | Command::ScoreSpectrumColor(_) => "audio_spectrum",
+            | Command::ScoreSpectrumColor(_)
+            | Command::ScoreHighlightColor(_) => "audio_spectrum",
         }
     }
 
@@ -1903,7 +1911,8 @@ impl Command {
             Command::ScoreInsert(_) | Command::ScoreImport => Some("text_edit"),
             Command::ScoreSpectrumToggle
             | Command::ScoreSpectrumStyle(_)
-            | Command::ScoreSpectrumColor(_) => Some("settings"),
+            | Command::ScoreSpectrumColor(_)
+            | Command::ScoreHighlightColor(_) => Some("settings"),
             Command::GestureSwitchTab(_) => Some("multi_tab"),
             Command::TagSearchInFiles(_) => Some("file_search"),
             Command::TodoOpen(_) => Some("open_document"),
@@ -3288,6 +3297,11 @@ pub struct EditorView {
     /// Productivity overlays: pomodoro panel, web-clip dialog,
     /// calendar/heatmap, tag panel, encrypted-share dialog.
     pomodoro_open: bool,
+    pomodoro_floating: bool,
+    pomodoro_float_seq: u64,
+    doc_undo: Vec<(u64, String)>,
+    doc_redo: Vec<(u64, String)>,
+    doc_snapshot_at: Option<std::time::Instant>,
     clip_open: bool,
     clip_running: bool,
     clip_url_input: Entity<InputState>,
@@ -4670,6 +4684,11 @@ impl EditorView {
             clipboard_open: false,
             speech: None,
             pomodoro_open: false,
+            pomodoro_floating: false,
+            pomodoro_float_seq: 0,
+            doc_undo: Vec::new(),
+            doc_redo: Vec::new(),
+            doc_snapshot_at: None,
             clip_open: false,
             clip_running: false,
             clip_url_input,
@@ -7732,6 +7751,7 @@ impl EditorView {
                 | Command::CloseClipboardHistory
                 | Command::CloseSpeech
                 | Command::ClosePomodoro
+            | Command::PomodoroFloatToggle
                 | Command::CloseWebClip
                 | Command::CloseCalendar
                 | Command::CloseTags
@@ -9588,6 +9608,9 @@ impl EditorView {
             Command::ScoreSpectrumColor(index) => {
                 self.score_spectrum_setting(&Command::ScoreSpectrumColor(index), cx)
             }
+            Command::ScoreHighlightColor(index) => {
+                self.score_spectrum_setting(&Command::ScoreHighlightColor(index), cx)
+            }
             Command::MusicTogglePlay => self.music_toggle_play(window, cx),
             Command::MusicNext => self.music_step(true, window, cx),
             Command::MusicPrev => self.music_step(false, window, cx),
@@ -9967,7 +9990,10 @@ impl EditorView {
                 }
                 cx.notify();
             }
-            Command::OpenPomodoro => self.open_pomodoro(cx),
+            Command::OpenPomodoro => self.open_pomodoro(window, cx),
+            Command::PomodoroFloatToggle => self.pomodoro_float_toggle(window, cx),
+            Command::UndoDoc => self.doc_undo_redo(true, window, cx),
+            Command::RedoDoc => self.doc_undo_redo(false, window, cx),
             Command::ClosePomodoro => {
                 self.pomodoro_open = false;
                 cx.notify();
@@ -10720,6 +10746,69 @@ impl EditorView {
         .detach();
     }
 
+    /// Document undo snapshot (Word-style Ctrl+Z/Y). Typing
+    /// coalesces within 800ms; format/insert ops force one.
+    pub(super) fn doc_snapshot(&mut self, force: bool, _cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        if !force
+            && self
+                .doc_snapshot_at
+                .is_some_and(|at| now.duration_since(at).as_millis() < 800)
+        {
+            return;
+        }
+        let text = self.tab().session.text().to_owned();
+        if self.doc_undo.last().is_some_and(|(_, held)| *held == text) {
+            return;
+        }
+        self.doc_snapshot_at = Some(now);
+        self.doc_undo.push((self.tab().id, text));
+        if self.doc_undo.len() > 100 {
+            self.doc_undo.remove(0);
+        }
+        self.doc_redo.clear();
+    }
+
+    pub(super) fn doc_undo_redo(
+        &mut self,
+        undo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = self.tab().id;
+        let current = self.tab().session.text().to_owned();
+        let stack = if undo {
+            &mut self.doc_undo
+        } else {
+            &mut self.doc_redo
+        };
+        let Some((_, text)) = stack.pop_if(|(id, _)| *id == tab_id) else {
+            self.report(
+                if undo {
+                    t("没有可撤销的了")
+                } else {
+                    t("没有可重做的了")
+                },
+                cx,
+            );
+            return;
+        };
+        if undo {
+            self.doc_redo.push((tab_id, current));
+        } else {
+            self.doc_undo.push((tab_id, current));
+        }
+        self.doc_snapshot_at = None;
+        self.finish_preview_edit(cx);
+        self.tab_mut().session.set_text(&text);
+        let editor = self.tab().editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_value(text, window, cx);
+        });
+        self.report(if undo { t("已撤销") } else { t("已重做") }, cx);
+        cx.notify();
+    }
+
     /// Puts the preview caret into one paragraph, pure
     /// WYSIWYG: the paragraph stays in place and the caret lands
     /// in its display text — no Markdown syntax characters are
@@ -10757,9 +10846,14 @@ impl EditorView {
             self.tab().preview_list.scroll_to_reveal_item(index);
         }
         let editor = self.block_editor.clone();
+        // Live syntax highlighting inside a code block, by its
+        // language; plain paragraphs keep no highlighter.
+        let lang_id = eirvan_document::code::parse_fence(text.trim_end())
+            .map(|parsed| eirvan_document::code::language(&parsed.info).id.to_owned());
         editor.update(cx, |editor, cx| {
             editor.set_value(display, window, cx);
             editor.set_selected_range(caret..caret, cx);
+            editor.set_highlighter(lang_id.as_deref().unwrap_or("plaintext"), cx);
             editor.focus(window, cx);
         });
         cx.notify();
@@ -10912,6 +11006,7 @@ impl EditorView {
             return;
         };
         let insert = self.tab().preview_edit_insert;
+        self.doc_snapshot(false, cx);
         let edited = if value.trim().is_empty() {
             String::new()
         } else {
@@ -11868,7 +11963,8 @@ impl EditorView {
                         PanelKind::History
                         | PanelKind::Annotations
                         | PanelKind::Plugin
-                        | PanelKind::Ambient => Some(gpui_component::Placement::Right),
+                        | PanelKind::Ambient
+                        | PanelKind::Pomodoro => Some(gpui_component::Placement::Right),
                         PanelKind::Document => None,
                     };
                     if let (Some(side), Some(document_id)) = (side, document_id)
@@ -11971,6 +12067,7 @@ impl EditorView {
             PanelKind::Library => gpui_kit_assets::IconName::Library,
             PanelKind::Plugin => gpui_kit_assets::IconName::Puzzle,
             PanelKind::Ambient => gpui_kit_assets::IconName::Music,
+            PanelKind::Pomodoro => gpui_kit_assets::IconName::Timer,
         }
     }
 
@@ -12018,7 +12115,29 @@ impl EditorView {
             })
             .map(|kind| {
                 let showing = self.panel_displayed(kind, cx) && !self.is_minimized(kind);
-                Button::new(("side-workspace", kind as usize))
+                // Minimized pomodoro: a floating toggle sits to
+                // the LEFT of its workspace icon — click to float
+                // the timer, click again to return it to the
+                // workspace panel.
+                let float_toggle =
+                    (kind == PanelKind::Pomodoro && self.is_minimized(kind)).then(|| {
+                        Button::new("pomodoro-float-toggle")
+                            .ghost()
+                            .xsmall()
+                            .icon(gpui_kit_assets::IconName::PictureInPicture2)
+                            .selected(self.pomodoro_floating)
+                            .tooltip(if self.pomodoro_floating {
+                                t("番茄钟回到工作区")
+                            } else {
+                                t("番茄钟悬浮")
+                            })
+                            .accessibility_label(t("番茄钟悬浮开关"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::PomodoroFloatToggle, window, cx);
+                            }))
+                            .into_any_element()
+                    });
+                let icon = Button::new(("side-workspace", kind as usize))
                     .ghost()
                     .small()
                     .child(
@@ -12041,6 +12160,12 @@ impl EditorView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Command::SideWorkspaceIcon(kind), window, cx);
                     }))
+                    .into_any_element();
+                h_flex()
+                    .items_center()
+                    .gap_0p5()
+                    .children(float_toggle)
+                    .child(icon)
                     .into_any_element()
             })
             .collect()
@@ -12873,6 +12998,22 @@ impl EditorView {
             self.panels.put(
                 PanelKind::Ambient,
                 self.panel_with_header(PanelKind::Ambient, content, cx),
+            );
+        }
+        if self.panel_displayed(PanelKind::Pomodoro, cx) {
+            let content = if self.feature("pomodoro", cx) {
+                self.pomodoro_panel(cx)
+            } else {
+                div()
+                    .p_3()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t("番茄钟已被远程关闭"))
+                    .into_any_element()
+            };
+            self.panels.put(
+                PanelKind::Pomodoro,
+                self.panel_with_header(PanelKind::Pomodoro, content, cx),
             );
         }
         if self.panel_displayed(PanelKind::Plugin, cx) && self.plugin_panel.is_some() {
@@ -15180,6 +15321,20 @@ impl EditorView {
                             cx,
                         ),
                         self.icon_button(
+                            "ribbon-undo",
+                            t("撤销"),
+                            gpui_kit_assets::IconName::Undo,
+                            Command::UndoDoc,
+                            cx,
+                        ),
+                        self.icon_button(
+                            "ribbon-redo",
+                            t("重做"),
+                            gpui_kit_assets::IconName::Redo,
+                            Command::RedoDoc,
+                            cx,
+                        ),
+                        self.icon_button(
                             "ribbon-vault",
                             t("仓库"),
                             gpui_kit_assets::IconName::FolderTree,
@@ -16574,33 +16729,10 @@ impl EditorView {
         command: Command,
         cx: &mut Context<Self>,
     ) -> Button {
-        motion::press_feedback(Button::new(id), self.motion_mode(cx))
-            .ghost()
-            .h(px(28.))
-            .px_2()
-            .tooltip(label)
-            .accessibility_label(label)
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Icon::new(icon)
-                            .with_size(px(14.))
-                            .when_some(self.colorful_tint(label), |this, color| {
-                                this.text_color(color)
-                            }),
-                    )
-                    .when(self.shared.settings().ribbon_labels, |this| {
-                        this.child(div().text_xs().whitespace_nowrap().child(label))
-                    }),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(command.clone(), window, cx);
-                if !this.shared.settings().ribbon_pinned && this.ribbon_peek {
-                    this.ribbon_set_open(false, cx);
-                }
-            }))
+        // Same stacked icon-over-label cell as every other
+        // ribbon button (original icon size/position); the
+        // side-by-side row cell made icons look shrunk/shifted.
+        self.small_icon_button(id, label, icon, command, cx)
     }
 
     /// 「更多标题」: 四/五/六级标题收进一个下拉（统一玻璃菜单，
@@ -16679,10 +16811,13 @@ impl EditorView {
         // group （链接与图片/表格） rests tight above its caption
         // instead of floating at the top with the caption
         // stranded mid-height.
+        // Icons keep their original top position/size; only
+        // the caption is pinned to the bottom line (spacer
+        // between rows and caption, not bottom-packed rows).
         v_flex()
             .flex_none()
             .items_start()
-            .justify_end()
+            .justify_start()
             .gap_0p5()
             .h(px(design::spacing::RIBBON_BODY_H - 8.))
             .px(px(design::spacing::RIBBON_GROUP_PAD))
@@ -16693,6 +16828,7 @@ impl EditorView {
                         .map(|row| h_flex().justify_start().gap_0p5().children(row)),
                 ),
             )
+            .child(div().flex_1())
             .children((!compact).then(|| {
                 div()
                     .w_full()
@@ -21516,9 +21652,21 @@ impl EditorView {
         let code_blocks_on = self.feature("code_blocks", cx);
         // Diagnostics for the focus paragraph while it is a
         // code block (shown under the textarea, live).
+        // Focus code block (hidden source; the editor holds
+        // display text only) for pill bar + live diagnostics.
+        let focus_code = if code_blocks_on {
+            self.preview_markup
+                .as_ref()
+                .and_then(|markup| eirvan_document::code::parse_fence(markup.source().trim_end()))
+        } else {
+            None
+        };
         let focus_diagnostics: Vec<String> = {
             let value = self.block_editor.read(cx).value().to_string();
-            match eirvan_document::code::parse_fence(value.trim_end()) {
+            match focus_code.clone().map(|mut parsed| {
+                parsed.body = value;
+                parsed
+            }) {
                 Some(parsed) if code_blocks_on => {
                     let lang = eirvan_document::code::language(&parsed.info);
                     let mut problems = eirvan_document::code::diagnostics(lang, &parsed.body);
@@ -21545,6 +21693,12 @@ impl EditorView {
                 _ => Vec::new(),
             }
         };
+        let focus_spans = self
+            .preview_markup
+            .as_ref()
+            .map(|markup| markup.styled_spans())
+            .unwrap_or_default();
+        let focus_display = self.block_editor.read(cx).value().to_string();
         let list = gpui::list(tab.preview_list.clone(), move |index, _window, list_cx| {
             if editing == Some(index) {
                 // The caret paragraph: source in place, frameless.
@@ -21557,6 +21711,13 @@ impl EditorView {
                     .px_1()
                     .py_1()
                     .cursor_text()
+                    .when(focus_code.is_some(), |this| {
+                        this.rounded(px(design::radius::CARD))
+                            .border_1()
+                            .border_color(theme.border.opacity(design::hairline::ROW))
+                            .bg(theme.muted.opacity(0.45))
+                            .px_2()
+                    })
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, {
                         let weak = weak.clone();
@@ -21577,21 +21738,147 @@ impl EditorView {
                             }
                         }
                     })
+                    .children(focus_code.as_ref().map(|parsed| {
+                        code_block::code_pill_bar(
+                            code_motion,
+                            parsed,
+                            index,
+                            code_picker.as_ref(),
+                            &code_query,
+                            code_search.clone(),
+                            weak.clone(),
+                            &theme,
+                        )
+                    }))
                     .child(
-                        Textarea::new(&block_editor)
-                            .appearance(false)
-                            .bordered(false)
-                            .xsmall()
-                            .text_size(px(focus_size))
-                            .line_height(px(focus_line))
-                            .text_color(theme.foreground)
-                            .when(focus.semibold, |this| {
-                                this.font_weight(gpui::FontWeight::SEMIBOLD)
-                            })
-                            .when(focus.mono, |this| {
-                                this.font_family(theme.mono_font_family.clone())
-                            }),
+                        div()
+                            .relative()
+                            .child(
+                                Textarea::new(&block_editor)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .xsmall()
+                                    .text_size(px(focus_size))
+                                    .line_height(px(focus_line))
+                                    .text_color(theme.foreground)
+                                    .when(focus.semibold, |this| {
+                                        this.font_weight(gpui::FontWeight::SEMIBOLD)
+                                    })
+                                    .when(focus.mono, |this| {
+                                        this.font_family(theme.mono_font_family.clone())
+                                    }),
+                            )
+                            // Inline styles painted live over the
+                            // plain textarea (bold must not thin
+                            // out on click). Only styled ranges
+                            // paint; the rest is transparent, so
+                            // caret/IME/selection stay the
+                            // textarea's own.
+                            .children((!focus_spans.is_empty()).then(|| {
+                                let highlights: Vec<(
+                                    std::ops::Range<usize>,
+                                    gpui::HighlightStyle,
+                                )> = focus_spans
+                                    .iter()
+                                    .map(|(range, style)| {
+                                        (
+                                            range.clone(),
+                                            gpui::HighlightStyle {
+                                                color: Some(if style.link {
+                                                    theme.link
+                                                } else {
+                                                    theme.foreground
+                                                }),
+                                                font_weight: style
+                                                    .bold
+                                                    .then_some(gpui::FontWeight::BOLD),
+                                                font_style: style
+                                                    .italic
+                                                    .then_some(gpui::FontStyle::Italic),
+                                                background_color: style
+                                                    .code
+                                                    .then_some(theme.muted.opacity(0.8)),
+                                                strikethrough: style.strike.then_some(
+                                                    gpui::StrikethroughStyle {
+                                                        thickness: px(1.),
+                                                        color: Some(theme.foreground),
+                                                    },
+                                                ),
+                                                ..Default::default()
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                div()
+                                    .absolute()
+                                    .left(px(4.))
+                                    .right(px(4.))
+                                    .top_0()
+                                    .text_size(px(focus_size))
+                                    .line_height(px(focus_line))
+                                    .text_color(theme.foreground.opacity(0.))
+                                    .when(focus.semibold, |this| {
+                                        this.font_weight(gpui::FontWeight::SEMIBOLD)
+                                    })
+                                    .when(focus.mono, |this| {
+                                        this.font_family(theme.mono_font_family.clone())
+                                    })
+                                    .child(
+                                        gpui::StyledText::new(focus_display.clone())
+                                            .with_highlights(highlights),
+                                    )
+                                    .into_any_element()
+                            })),
                     )
+                    // Diagram / mindmap / score: write code in
+                    // the box, rendered result live below it.
+                    .children(focus_code.as_ref().and_then(|parsed| {
+                        let mut current = parsed.clone();
+                        current.body = block_editor.read(list_cx).value().to_string();
+                        let lang = eirvan_document::code::language(&current.info);
+                        let source = format!("```{}\n{}\n```", current.info, current.body);
+                        if let markdown_preview::BlockKind::Score(kind, _) =
+                            markdown_preview::classify(&source)
+                        {
+                            if !score_feature {
+                                return None;
+                            }
+                            let width = bounds_map
+                                .borrow()
+                                .get(&index)
+                                .map_or(720., |&(_, _, w, _)| (w - 16.).max(320.));
+                            let key = block_ids
+                                .get(index)
+                                .map(|id| score::score_key(*id))
+                                .unwrap_or(index as u64);
+                            return Some(
+                                div()
+                                    .pt_2()
+                                    .child(score::score_block_element(
+                                        key,
+                                        kind,
+                                        &current.body,
+                                        &source,
+                                        width,
+                                        &theme,
+                                        &score_ui,
+                                        &score_player,
+                                        &score_settings,
+                                        score_mode,
+                                        &weak,
+                                        list_cx,
+                                    ))
+                                    .into_any_element(),
+                            );
+                        }
+                        (lang.kind != eirvan_document::code::CodeKind::Code || lang.id == "mermaid")
+                            .then(|| {
+                                div()
+                                    .pt_2()
+                                    .child(code_block::code_body_element(&current, &theme))
+                                    .into_any_element()
+                            })
+                    }))
                     .children(focus_diagnostics.iter().map(|line| {
                         div()
                             .px_1()
@@ -21599,6 +21886,16 @@ impl EditorView {
                             .text_xs()
                             .text_color(theme.danger)
                             .child(line.clone())
+                    }))
+                    .children(focus_code.is_some().then(|| {
+                        div()
+                            .px_1()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(t(
+                                "在块内直接写代码 · 回车换行 · Ctrl+Space 补全 · Esc 或点块外退出",
+                            ))
                     }))
                     .into_any_element();
             }
@@ -28642,6 +28939,26 @@ impl Render for EditorView {
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                // Word-style document undo/redo while editing
+                // the document (preview paragraph or source).
+                if event.keystroke.modifiers.control
+                    && !event.keystroke.modifiers.alt
+                    && matches!(event.keystroke.key.as_str(), "z" | "y")
+                    && (this.tab().preview_editing.is_some() || this.tab().mode == Mode::Source)
+                    && !this.folder_active
+                {
+                    let command = if event.keystroke.key.as_str() == "z"
+                        && !event.keystroke.modifiers.shift
+                    {
+                        Command::UndoDoc
+                    } else {
+                        Command::RedoDoc
+                    };
+                    this.dispatch(command, window, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 // Code-block dropdowns (language picker /
                 // completion) take navigation keys before
                 // the focused editor or search box sees
@@ -29068,16 +29385,13 @@ impl Render for EditorView {
                         let ribbon_expanded =
                             self.shared.settings().ribbon_pinned || self.ribbon_peek;
                         let top = if ribbon_expanded { 196. } else { 96. };
-                        self.panel_motion(
-                            "announcement-panel",
-                            div()
-                                .absolute()
-                                .top(px(top))
-                                .right(px(8.))
-                                .w(px((width.as_f32() - 16.).clamp(240., 400.)))
-                                .child(panel),
-                            cx,
-                        )
+                        div()
+                            .absolute()
+                            .top(px(top))
+                            .right(px(8.))
+                            .w(px((width.as_f32() - 16.).clamp(240., 400.)))
+                            .child(panel)
+                            .into_any_element()
                     }),
             )
             .children(self.tool_dialog_wrap("plus", self.plus_overlay(cx), cx))

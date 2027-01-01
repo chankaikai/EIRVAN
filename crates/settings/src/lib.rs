@@ -985,6 +985,11 @@ pub struct Settings {
     pub spectrum_style: SpectrumStyle,
     #[serde(default = "default_spectrum_color")]
     pub spectrum_color: String,
+    /// Score playback highlight colour (current note + code
+    /// line), same palette ids as the spectrum. Settings
+    /// 「主题」→「频谱」→ 乐谱高亮颜色.
+    #[serde(default = "default_spectrum_color")]
+    pub score_highlight_color: String,
 }
 
 fn default_presentation_bg_color() -> String {
@@ -1199,6 +1204,7 @@ impl Default for Settings {
             spectrum_enabled: true,
             spectrum_style: SpectrumStyle::default(),
             spectrum_color: default_spectrum_color(),
+            score_highlight_color: default_spectrum_color(),
         }
     }
 }

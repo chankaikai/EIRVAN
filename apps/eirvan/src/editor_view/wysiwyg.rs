@@ -108,6 +108,15 @@ impl Seg {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct SpanStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub code: bool,
+    pub strike: bool,
+    pub link: bool,
+}
+
 /// One preview block parsed into display text + segment map.
 #[derive(Clone, Debug)]
 pub(super) struct HiddenMarkup {
@@ -284,6 +293,30 @@ impl HiddenMarkup {
         &self.source
     }
 
+    /// Inline-styled display ranges (bold/italic/code/strike/
+    /// link) so the editing paragraph can paint them live —
+    /// clicking a paragraph used to make bold text thin until
+    /// the caret left (plain textarea).
+    pub(super) fn styled_spans(&self) -> Vec<(Range<usize>, SpanStyle)> {
+        self.segs
+            .iter()
+            .filter(|seg| seg.kind == SegKind::Text && !seg.display.is_empty())
+            .filter_map(|seg| {
+                let open = &seg.style_open;
+                let bold = open.contains("**") || open.contains("__");
+                let rest = open.replace("**", "").replace("__", "");
+                let style = SpanStyle {
+                    bold,
+                    italic: rest.contains('*') || rest.contains('_'),
+                    code: open.contains('`'),
+                    strike: open.contains("~~"),
+                    link: open.contains('['),
+                };
+                (style != SpanStyle::default()).then(|| (seg.display.clone(), style))
+            })
+            .collect()
+    }
+
     pub(super) fn display(&self) -> &str {
         &self.display
     }
@@ -444,6 +477,23 @@ impl HiddenMarkup {
         // structure included — there is no marker left to
         // backspace over in WYSIWYG.
         if new_display.trim().is_empty() {
+            // A fenced block stays a (now empty) fenced block:
+            // deleting all code / pressing Enter in an empty
+            // code block must not delete the block itself
+            // (Typora keeps the empty block; Esc/click exits).
+            let first = self.source.lines().next().unwrap_or_default().to_owned();
+            let trimmed = first.trim_start().to_owned();
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                let fence = &trimmed[..3];
+                let source = format!("{first}\n{fence}");
+                *self = Self::parse(&source);
+                return DisplayEdit {
+                    source_caret: first.len() + 1,
+                    source,
+                    display: String::new(),
+                    display_caret: 0,
+                };
+            }
             *self = Self::parse("");
             return DisplayEdit {
                 source: String::new(),
@@ -1684,6 +1734,28 @@ mod tests {
         assert_eq!(
             display("| a |\n| --- |\n| 甲 |\n表后说明"),
             "a\n甲\n表后说明"
+        );
+    }
+
+    #[test]
+    fn empty_code_block_typing_enter_and_delete_all() {
+        // Regression (user, real machine): inserting a code
+        // block gave placeholder body text and typing fought
+        // it. Empty block: display empty, typing lands inside.
+        let markup = HiddenMarkup::parse("```rust\n```");
+        assert_eq!(markup.display(), "");
+        assert_eq!(
+            edit("```rust\n```", "let x = 1;").source,
+            "```rust\nlet x = 1;\n```"
+        );
+        // Enter in the empty block keeps the block.
+        assert_eq!(edit("```rust\n```", "\n").source, "```rust\n```");
+        // Deleting all code keeps an empty block, not deletion.
+        assert_eq!(edit("```rust\nlet x = 1;\n```", "").source, "```rust\n```");
+        // Multi-line code with a blank line stays in the fence.
+        assert_eq!(
+            edit("```python\na = 1\n```", "a = 1\n\nb = 2").source,
+            "```python\na = 1\n\nb = 2\n```"
         );
     }
 

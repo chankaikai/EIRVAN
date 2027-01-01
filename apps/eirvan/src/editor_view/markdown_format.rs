@@ -123,6 +123,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.doc_snapshot(true, cx);
         if self.folder_active {
             self.report(t("先打开一个文档再使用格式功能"), cx);
             return;
@@ -166,11 +167,41 @@ impl EditorView {
         let text = editor.read(cx).value().to_string();
         let range = editor.read(cx).selected_range();
         let (new_text, selection) = transform(&text, range, &op);
+        let inserted_code = matches!(
+            &op,
+            FormatOp::Template(
+                BlockTemplate::CodeBlock { .. }
+                    | BlockTemplate::MermaidFlowchart
+                    | BlockTemplate::MermaidSequence
+            ) | FormatOp::RawBlock(_)
+        ) && self.tab().mode == Mode::Preview;
         if new_text != text {
             editor.update(cx, |editor, cx| {
-                editor.set_value(new_text, window, cx);
-                editor.set_selected_range(selection, cx);
+                editor.set_value(new_text.clone(), window, cx);
+                editor.set_selected_range(selection.clone(), cx);
             });
+            if inserted_code {
+                // Typora-style: inserting a code block in preview
+                // puts the caret INSIDE the empty block at once
+                // (it used to render a placeholder block with no
+                // caret, so typing went nowhere / into "代码").
+                self.tab_mut().session.set_text(&new_text);
+                let mut offset = 0usize;
+                let mut target = None;
+                for (index, block) in self.tab().session.blocks().iter().enumerate() {
+                    let end = offset + block.text.len();
+                    if selection.start < end || index + 1 == self.tab().session.blocks().len() {
+                        target = Some((index, selection.start.saturating_sub(offset)));
+                        break;
+                    }
+                    offset = end;
+                }
+                if let Some((index, local)) = target {
+                    self.start_block_edit(index, Some(local), window, cx);
+                    cx.notify();
+                    return;
+                }
+            }
         }
         // Keep the user where they are: in preview mode the block
         // click is the editing entry, so do not steal focus to the

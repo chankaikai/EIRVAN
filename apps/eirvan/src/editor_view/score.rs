@@ -449,12 +449,12 @@ fn staff_element(
     width: f32,
     theme: &gpui_component::theme::Theme,
     highlight: Option<usize>,
+    accent: Hsla,
 ) -> gpui::AnyElement {
     let layout = eirvan_score::layout_staff(score, width);
     let height = layout.height.max(eirvan_score::SYSTEM_HEIGHT);
     let ink = theme.foreground;
     let muted = theme.muted_foreground;
-    let accent = theme.primary;
     let paint_layout = layout.clone();
     let canvas_el = canvas(
         |_, _, _| {},
@@ -727,6 +727,7 @@ fn tab_element(
     width: f32,
     theme: &gpui_component::theme::Theme,
     highlight: Option<usize>,
+    accent: Hsla,
 ) -> gpui::AnyElement {
     let strings = score.tuning.len().max(1);
     // Columns: one per distinct event start (voice 0).
@@ -754,7 +755,6 @@ fn tab_element(
     let row_h = strings as f32 * 15. + 26.;
     let height = rows as f32 * row_h + 6.;
     let ink = theme.foreground;
-    let accent = theme.primary;
     let events = score.events.clone();
     let tuning = score.tuning.clone();
     let starts_paint = starts.clone();
@@ -898,6 +898,7 @@ fn gongche_element(
     width: f32,
     theme: &gpui_component::theme::Theme,
     highlight: Option<usize>,
+    accent: Hsla,
 ) -> gpui::AnyElement {
     let cell_w = 44.;
     let per_row = ((width - 16.) / cell_w).floor().max(4.) as usize;
@@ -909,11 +910,7 @@ fn gongche_element(
             continue;
         }
         let active = highlight == Some(index);
-        let color = if active {
-            theme.primary
-        } else {
-            theme.foreground
-        };
+        let color = if active { accent } else { theme.foreground };
         let (glyph, degree, octave) = match &event.kind {
             EventKind::Rest => ("休".to_owned(), "0".to_owned(), 0),
             kind => {
@@ -1393,12 +1390,13 @@ pub(super) fn score_block_element(
         )
         .child(div().relative().child(pill).children(menu));
 
+    let accent = spectrum_color(&settings.score_highlight_color, theme);
     // Drawn score surface.
     let inner_width = (width - 24.).clamp(320., 920.);
     let drawn = match kind {
-        ScoreKind::Abc => staff_element(&score, inner_width, theme, highlight),
-        ScoreKind::Tab => tab_element(&score, inner_width, theme, highlight),
-        ScoreKind::Gongche => gongche_element(&score, inner_width, theme, highlight),
+        ScoreKind::Abc => staff_element(&score, inner_width, theme, highlight, accent),
+        ScoreKind::Tab => tab_element(&score, inner_width, theme, highlight, accent),
+        ScoreKind::Gongche => gongche_element(&score, inner_width, theme, highlight, accent),
     };
     let image_surface = (image_opacity > 0.01).then(|| {
         div()
@@ -1416,14 +1414,39 @@ pub(super) fn score_block_element(
 
     // Source surface.
     let source_surface = (code_opacity > 0.01).then(|| {
+        // Current line follows playback like lyrics: the
+        // source line whose bar range holds the sounding event.
+        let active_line = highlight.and_then(|event_index| {
+            let bar = score.events.get(event_index)?.bar;
+            let mut seen = 0usize;
+            for (index, line) in full_source.lines().enumerate() {
+                let bars = line.matches('|').count();
+                if bars > 0 && bar < seen + bars {
+                    return Some(index);
+                }
+                seen += bars;
+            }
+            None
+        });
         let lines: Vec<gpui::AnyElement> = full_source
             .lines()
-            .map(|line| {
+            .enumerate()
+            .map(|(index, line)| {
+                let active = active_line == Some(index);
                 div()
                     .text_size(px(12.5))
                     .line_height(px(17.))
                     .font_family(theme.mono_font_family.clone())
-                    .text_color(theme.foreground.opacity(0.88))
+                    .when(active, |this| {
+                        this.bg(accent.opacity(0.22))
+                            .rounded(px(design::radius::CONTROL))
+                            .px_1()
+                    })
+                    .text_color(if active {
+                        accent
+                    } else {
+                        theme.foreground.opacity(0.88)
+                    })
                     .child(if line.is_empty() {
                         " ".to_owned()
                     } else {
@@ -2291,6 +2314,28 @@ impl EditorView {
                 ),
             )
             .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(t("乐谱高亮颜色")),
+                    )
+                    .children(eirvan_settings::SPECTRUM_COLORS.iter().enumerate().map(
+                        |(index, (id, label))| {
+                            chip(
+                                ("score-highlight-color", index as u64),
+                                t(label).to_owned(),
+                                settings.score_highlight_color == *id,
+                                Command::ScoreHighlightColor(index as u8),
+                            )
+                        },
+                    )),
+            )
+            .child(
                 div()
                     .h(px(44.))
                     .opacity(0.35 + 0.65 * fade)
@@ -2343,6 +2388,13 @@ impl EditorView {
                     let id = (*id).to_owned();
                     self.shared
                         .update_settings(|settings| settings.spectrum_color = id);
+                }
+            }
+            Command::ScoreHighlightColor(index) => {
+                if let Some((id, _)) = eirvan_settings::SPECTRUM_COLORS.get(usize::from(*index)) {
+                    let id = (*id).to_owned();
+                    self.shared
+                        .update_settings(|settings| settings.score_highlight_color = id);
                 }
             }
             _ => return,

@@ -72,11 +72,11 @@ pub(super) mod hairline {
 /// Motion durations by frequency tier, ms (designed values;
 /// `motion_duration` scales them by animation mode).
 pub(super) mod duration {
-    pub const MENU: u64 = 160;
-    pub const PANEL: u64 = 220;
-    pub const DRAWER: u64 = 260;
+    pub const MENU: u64 = 200;
+    pub const PANEL: u64 = 280;
+    pub const DRAWER: u64 = 290;
     pub const TOAST: u64 = 240;
-    pub const EXIT: u64 = 160;
+    pub const EXIT: u64 = 180;
 }
 
 /// Announcement centre colour tokens （公告栏五彩缤纷）: the one

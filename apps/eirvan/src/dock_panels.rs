@@ -50,10 +50,12 @@ pub enum PanelKind {
     /// Ambient music page （氛围音音乐页）: an independent panel,
     /// opened on demand, never in the default layout.
     Ambient,
+    /// Pomodoro timer workspace panel （番茄钟工作区）.
+    Pomodoro,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 7] = [
+    pub const ALL: [PanelKind; 8] = [
         PanelKind::Document,
         PanelKind::Outline,
         PanelKind::History,
@@ -61,6 +63,7 @@ impl PanelKind {
         PanelKind::Library,
         PanelKind::Plugin,
         PanelKind::Ambient,
+        PanelKind::Pomodoro,
     ];
 
     pub fn name(self) -> &'static str {
@@ -72,6 +75,7 @@ impl PanelKind {
             PanelKind::Library => "eirvan.library",
             PanelKind::Plugin => "eirvan.plugin",
             PanelKind::Ambient => "eirvan.ambient",
+            PanelKind::Pomodoro => "eirvan.pomodoro",
         }
     }
 
@@ -84,6 +88,7 @@ impl PanelKind {
             PanelKind::Library => t("文档库"),
             PanelKind::Plugin => t("插件"),
             PanelKind::Ambient => t("氛围音"),
+            PanelKind::Pomodoro => t("番茄钟"),
         }
     }
 

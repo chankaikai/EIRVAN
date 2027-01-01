@@ -140,9 +140,49 @@ impl EditorView {
 
     // ---- Pomodoro ----
 
-    pub(super) fn open_pomodoro(&mut self, cx: &mut Context<Self>) {
-        self.pomodoro_open = !self.pomodoro_open;
+    /// Pomodoro lives in the workspace panel; floating mode
+    /// shows the same card as an overlay instead. The entry
+    /// toggles whichever surface is current.
+    pub(super) fn open_pomodoro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pomodoro_floating || !self.dock_enabled(cx) {
+            self.pomodoro_open = !self.pomodoro_open;
+            self.pomodoro_float_seq += 1;
+            cx.notify();
+        } else if self.panel_displayed(PanelKind::Pomodoro, cx)
+            && !self.is_minimized(PanelKind::Pomodoro)
+        {
+            self.minimize_panel(PanelKind::Pomodoro, cx);
+        } else {
+            self.expand_workspace(PanelKind::Pomodoro, window, cx);
+        }
+    }
+
+    /// Float <-> workspace switch (side-icon toggle + card
+    /// button). Animated: overlay slides in, returning
+    /// expands the workspace with the sidebar motion.
+    pub(super) fn pomodoro_float_toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pomodoro_float_seq += 1;
+        if self.pomodoro_floating {
+            self.pomodoro_floating = false;
+            self.pomodoro_open = false;
+            if self.dock_enabled(cx) {
+                self.expand_workspace(PanelKind::Pomodoro, window, cx);
+            }
+        } else {
+            self.pomodoro_floating = true;
+            self.pomodoro_open = true;
+        }
         cx.notify();
+    }
+
+    pub(super) fn pomodoro_panel(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .id("pomodoro-panel")
+            .h_full()
+            .overflow_y_scroll()
+            .p_3()
+            .child(self.pomodoro_card(false, cx))
+            .into_any_element()
     }
 
     pub(super) fn pomodoro_toggle(&mut self, cx: &mut Context<Self>) {
@@ -268,6 +308,22 @@ impl EditorView {
         if !self.pomodoro_open {
             return None;
         }
+        Some(
+            self.slide_motion(
+                ("pomodoro-float", self.pomodoro_float_seq as usize),
+                div()
+                    .absolute()
+                    .top(px(64.))
+                    .right(px(16.))
+                    .w(px(320.))
+                    .child(self.pomodoro_card(true, cx)),
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn pomodoro_card(&self, floating: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let pomo = self.shared.pomodoro.borrow().clone();
         let today_stat = self.shared.writing_stats.borrow().stat(self.today());
         let button =
@@ -278,12 +334,8 @@ impl EditorView {
                     },
                 ))
             };
-        Some(
-            v_flex()
-                .absolute()
-                .top(px(64.))
-                .right(px(16.))
-                .w(px(320.))
+        v_flex()
+                .w_full()
                 .gap_3()
                 .p_4()
                 .rounded(px(design::radius::PANEL))
@@ -321,14 +373,30 @@ impl EditorView {
                         )
                         .child(div().flex_1())
                         .child(
+                            Button::new("pomodoro-float")
+                                .ghost()
+                                .xsmall()
+                                .icon(gpui_kit_assets::IconName::PictureInPicture2)
+                                .selected(floating)
+                                .tooltip(if floating {
+                                    t("回到工作区")
+                                } else {
+                                    t("悬浮")
+                                })
+                                .accessibility_label(t("番茄钟悬浮开关"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dispatch(Command::PomodoroFloatToggle, window, cx);
+                                })),
+                        )
+                        .children(floating.then(|| {
                             Button::new("pomodoro-close")
                                 .ghost()
                                 .xsmall()
                                 .icon(gpui_kit_assets::IconName::Close)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.dispatch(Command::ClosePomodoro, window, cx);
-                                })),
-                        ),
+                                }))
+                        })),
                 )
                 .child(
                     div()
@@ -359,7 +427,7 @@ impl EditorView {
                         .child(
                             div()
                                 .h_full()
-                                .w(px(296.0 * pomo.progress()))
+                                .w(gpui::relative(pomo.progress().clamp(0., 1.)))
                                 .rounded_full()
                                 .bg(cx.theme().primary),
                         ),
@@ -439,10 +507,9 @@ impl EditorView {
                         )),
                 )
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t(
-                    "专注结束自动开始休息，休息结束等你点开始。完成的专注记到日历热力图里；状态栏常驻倒计时，点它打开这里。",
+                    "专注结束自动开始休息，休息结束等你点开始。完成的专注记到日历热力图里；状态栏常驻倒计时，点它打开这里。番茄钟在右侧工作区，缩小后图标左侧的悬浮开关可让它悬浮，再点切回工作区。",
                 )))
-                .into_any_element(),
-        )
+                .into_any_element()
     }
 
     // ---- Web clipping ----

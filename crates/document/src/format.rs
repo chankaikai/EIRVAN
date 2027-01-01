@@ -751,15 +751,21 @@ pub fn insert_block_template(
                         .chars()
                         .filter(|c| *c != '`')
                         .collect();
-                    let inner = if selected.is_empty() {
-                        "代码".to_string()
-                    } else {
-                        selected.to_string()
-                    };
+                    // Typora-style: an empty insert is an EMPTY
+                    // code block with the caret inside it, never
+                    // placeholder text the user then has to fight
+                    // (the old "代码" placeholder read as body
+                    // text and typing appended to it).
+                    let inner = selected.to_string();
                     let fence = if inner.contains("```") { "````" } else { "```" };
                     let offset = fence.len() + lang.len() + 1;
                     let len = inner.len();
-                    (format!("{fence}{lang}\n{inner}\n{fence}"), offset, len)
+                    let body = if inner.is_empty() {
+                        format!("{fence}{lang}\n{fence}")
+                    } else {
+                        format!("{fence}{lang}\n{inner}\n{fence}")
+                    };
+                    (body, offset, len)
                 }
                 BlockTemplate::MermaidFlowchart => {
                     let inner = "flowchart TD\n    A[开始] --> B[结束]";
@@ -2812,8 +2818,10 @@ mod tests {
             language: "rust".to_string(),
         };
         let (text, sel) = insert_block_template("", 0..0, &code);
-        assert_eq!(text, "```rust\n代码\n```");
-        assert_eq!(&text[sel], "代码");
+        // Empty insert: empty block, caret inside (regression:
+        // placeholder "代码" used to become body text).
+        assert_eq!(text, "```rust\n```");
+        assert_eq!(sel, 8..8);
         let code = BlockTemplate::CodeBlock {
             language: String::new(),
         };

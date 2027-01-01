@@ -290,8 +290,8 @@ fn code_hash(code: &str) -> String {
 // faster), detail slide 180ms. Strong ease-out, no overshoot,
 // only opacity + offset. Reduced = shorter + fade-mostly; off =
 // end state immediately.
-const PANEL_ENTER_MS: u64 = 220;
-const PANEL_EXIT_MS: u64 = 160;
+const PANEL_ENTER_MS: u64 = 300;
+const PANEL_EXIT_MS: u64 = 200;
 const DETAIL_SLIDE_MS: u64 = 180;
 
 fn ease_out_strong(t: f32) -> f32 {
@@ -315,8 +315,8 @@ fn panel_visibility(from: f32, to: f32, t: f32) -> f32 {
 fn panel_pose(visibility: f32, mode: AnimationMode) -> (f32, f32) {
     let v = visibility.clamp(0., 1.);
     let travel = match mode {
-        AnimationMode::Full => 10.,
-        AnimationMode::Reduced => 3.,
+        AnimationMode::Full => 28.,
+        AnimationMode::Reduced => 8.,
         AnimationMode::Off => 0.,
     };
     (
@@ -3190,8 +3190,8 @@ mod announcement_motion_tests {
     #[test]
     fn durations_scale_with_mode_and_exits_are_faster() {
         const { assert!(PANEL_EXIT_MS < PANEL_ENTER_MS) };
-        assert_eq!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Full), 220);
-        assert!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Reduced) < 220);
+        assert_eq!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Full), 300);
+        assert!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Reduced) < 300);
         assert_eq!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Off), 1);
     }
 }

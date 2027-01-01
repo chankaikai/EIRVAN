@@ -80,7 +80,7 @@ pub(super) fn panel_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
     // movement; off = end state.
     match mode {
         AnimationMode::Full => (
-            (1. - design::ease_out_strong(t)) * 10.,
+            (1. - design::ease_out_strong(t)) * 18.,
             design::ease_out_strong((t * 1.6).min(1.)),
         ),
         AnimationMode::Reduced => (
@@ -96,7 +96,7 @@ pub(super) fn panel_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
 pub(super) fn menu_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
     match mode {
         AnimationMode::Full => (
-            (1. - design::ease_out_strong(t)) * 6.,
+            (1. - design::ease_out_strong(t)) * 12.,
             design::ease_out_strong((t * 1.8).min(1.)),
         ),
         AnimationMode::Reduced => (0., design::ease_out_strong(t)),
@@ -713,7 +713,7 @@ impl EditorView {
         };
         let designed = self.motion_duration(
             if open {
-                design::duration::PANEL
+                design::duration::DRAWER
             } else {
                 design::duration::EXIT
             },
@@ -820,17 +820,28 @@ impl EditorView {
         if !veiling {
             return None;
         }
+        // Full-width panel slide: the old 14px/16%-alpha edge
+        // strip was invisible on a real machine, so the dock
+        // sidebar looked like it snapped with no animation.
+        // A sidebar-width surface slides in from its edge over
+        // the dock area (open: dock appears beneath as it
+        // lands; close: it slides back out over the document).
+        let width = if left { LEFT_WIDTH } else { RIGHT_WIDTH };
         let mode = self.motion_mode(cx);
         let strip = div()
             .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(14.))
-            .bg(cx.theme().primary.opacity(0.16));
+            .top(px(112.))
+            .bottom(px(40.))
+            .w(px(width))
+            .rounded(px(design::radius::PANEL))
+            .border_1()
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+            .bg(cx.theme().popover.opacity(0.97))
+            .shadow_lg();
         let strip = if left {
-            strip.left_0()
+            strip.left(px(44.))
         } else {
-            strip.right_0()
+            strip.right(px(44.))
         };
         Some(
             strip
@@ -845,8 +856,8 @@ impl EditorView {
                     ),
                     gpui::Animation::new(anim),
                     move |element, t| {
-                        let (factor, opacity, offset) = sidebar_pose_from(t, mode, from, closing);
-                        let _ = factor;
+                        let (factor, opacity, _) = sidebar_pose_from(t, mode, from, closing);
+                        let offset = (1. - factor) * width;
                         if left {
                             element.ml(px(-offset)).opacity(opacity)
                         } else {

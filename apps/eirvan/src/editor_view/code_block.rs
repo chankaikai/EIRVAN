@@ -397,24 +397,31 @@ impl EditorView {
             self.code_completion_close(cx);
             return;
         }
+        // The preview focus editor holds DISPLAY text (fences
+        // hidden, body only) — parsing it as fenced source
+        // never matched, so completion never fired in preview
+        // (user bug). Language comes from the hidden source in
+        // the markup model; body/cursor are display coords.
         let value = self.block_editor.read(cx).value().to_string();
         let cursor = self.block_editor.read(cx).selected_range().end;
-        let Some(parsed) = parse_fence(value.trim_end()) else {
+        let Some(parsed) = self
+            .preview_markup
+            .as_ref()
+            .and_then(|markup| parse_fence(markup.source().trim_end()))
+        else {
             self.code_completion_close(cx);
             return;
         };
-        // Body offset inside the focus text: first line is the
-        // fence, body follows.
-        let body_start = value.find('\n').map(|at| at + 1).unwrap_or(value.len());
-        if cursor < body_start {
+        if cursor > parsed.body.len() && value.len() > parsed.body.len() {
+            // Caret in trailing prose after the fence.
             self.code_completion_close(cx);
             return;
         }
         self.refresh_completion(
             CompletionSurface::PreviewBlock,
             &parsed.info,
-            &parsed.body,
-            body_start,
+            &value,
+            0,
             cursor,
             false,
             cx,
@@ -456,13 +463,16 @@ impl EditorView {
         if self.tab().preview_editing.is_some() {
             let value = self.block_editor.read(cx).value().to_string();
             let cursor = self.block_editor.read(cx).selected_range().end;
-            if let Some(parsed) = parse_fence(value.trim_end()) {
-                let body_start = value.find('\n').map(|at| at + 1).unwrap_or(value.len());
+            if let Some(parsed) = self
+                .preview_markup
+                .as_ref()
+                .and_then(|markup| parse_fence(markup.source().trim_end()))
+            {
                 self.refresh_completion(
                     CompletionSurface::PreviewBlock,
                     &parsed.info,
-                    &parsed.body,
-                    body_start,
+                    &value,
+                    0,
                     cursor,
                     true,
                     cx,
@@ -1235,7 +1245,9 @@ fn language_dropdown(
 /// picker dropdown (when open for this block) hangs from the
 /// left pill.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn code_block_element(
+/// Pill bar shared by the rendered block and the in-place
+/// editing block (Typora-style: the bar stays while typing).
+pub(super) fn code_pill_bar(
     motion: MotionCtx,
     parsed: &FencedCode,
     index: usize,
@@ -1246,7 +1258,6 @@ pub(super) fn code_block_element(
     theme: &Theme,
 ) -> gpui::AnyElement {
     let lang = language(&parsed.info);
-    let picker_open = picker.is_some_and(|p| p.block == index);
     // Left pill: current language, opens the picker.
     let left_pill = h_flex()
         .id(("code-lang-pill", index))
@@ -1300,8 +1311,64 @@ pub(super) fn code_block_element(
         .pb_1()
         .child(left_pill)
         .child(right_pill);
-    // Body: diagram kinds draw, everything else highlights.
-    let body = if lang.id == "mermaid" {
+    let mut root = v_flex().relative().gap_0().child(bar);
+    if picker.is_some_and(|p| p.block == index)
+        && let Some(picker) = picker
+    {
+        root = root.child(language_dropdown(
+            motion,
+            picker,
+            search_query,
+            lang.id,
+            search_input,
+            weak,
+            theme,
+        ));
+    }
+    root.into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn code_block_element(
+    motion: MotionCtx,
+    parsed: &FencedCode,
+    index: usize,
+    picker: Option<&LangPicker>,
+    search_query: &str,
+    search_input: Entity<InputState>,
+    weak: WeakEntity<EditorView>,
+    theme: &Theme,
+) -> gpui::AnyElement {
+    let bar = code_pill_bar(
+        motion,
+        parsed,
+        index,
+        picker,
+        search_query,
+        search_input,
+        weak.clone(),
+        theme,
+    );
+    let body = code_body_element(parsed, theme);
+    let mut root = v_flex().relative().gap_0().child(bar).child(body);
+    for problem in code_problems(parsed) {
+        root = root.child(div().pt_1().text_xs().text_color(theme.danger).child(tf(
+            "第 {line} 行：{problem}",
+            &[
+                ("line", problem.line.to_string()),
+                ("problem", problem_text_pub(problem.problem)),
+            ],
+        )));
+    }
+    root.into_any_element()
+}
+
+/// Rendered body only (diagram/mindmap drawing or highlighted
+/// code), reused under the in-place editor for live preview
+/// while typing diagram/mindmap source.
+pub(super) fn code_body_element(parsed: &FencedCode, theme: &Theme) -> gpui::AnyElement {
+    let lang = language(&parsed.info);
+    if lang.id == "mermaid" {
         super::markdown_preview::mermaid_with_diagnostics(&parsed.body, theme)
     } else if let Some(diagram) = diagram_for(lang, &parsed.body) {
         let hint = if lang.kind == CodeKind::Mindmap {
@@ -1312,9 +1379,11 @@ pub(super) fn code_block_element(
         diagram_element(&diagram, theme, hint)
     } else {
         highlighted_code(parsed, theme)
-    };
-    // Diagnostics (mermaid already shows its own under the
-    // diagram; everything else gets the structural checker).
+    }
+}
+
+fn code_problems(parsed: &FencedCode) -> Vec<eirvan_document::code::CodeDiagnostic> {
+    let lang = language(&parsed.info);
     let mut problems = if lang.id == "mermaid" {
         Vec::new()
     } else {
@@ -1326,28 +1395,7 @@ pub(super) fn code_block_element(
             problem: CodeProblem::UnclosedFence,
         });
     }
-    let mut root = v_flex().relative().gap_0().child(bar).child(body);
-    if picker_open && let Some(picker) = picker {
-        root = root.child(language_dropdown(
-            motion,
-            picker,
-            search_query,
-            lang.id,
-            search_input,
-            weak,
-            theme,
-        ));
-    }
-    for problem in problems.iter().take(3) {
-        root = root.child(div().pt_1().text_xs().text_color(theme.danger).child(tf(
-            "第 {line} 行：{problem}",
-            &[
-                ("line", problem.line.to_string()),
-                ("problem", problem_text_pub(problem.problem)),
-            ],
-        )));
-    }
-    root.into_any_element()
+    problems.into_iter().take(3).collect()
 }
 
 impl EditorView {
