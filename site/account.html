@@ -201,6 +201,30 @@
         <ul class="device-list" id="meHistory"></ul>
         <p class="me-note">标「异地」的记录请确认是不是你本人登录；不是的话尽快改密码。</p>
       </div>
+      <div class="deletion-banner" id="deletionBanner" hidden>
+        <h3>账号注销冷静期中</h3>
+        <p id="deletionBannerText"></p>
+        <button class="btn btn-ghost btn-block" type="button" id="cancelDeleteBtn">撤销注销，保留账号</button>
+        <p class="form-error" role="alert" hidden></p>
+        <p class="form-ok" role="status" hidden></p>
+      </div>
+      <div class="me-block danger-zone" id="dangerZone">
+        <h3>危险区 · 注销账号</h3>
+        <p class="me-note">注销后进入冷静期（默认 7 天，以提交后提示为准）：冷静期内登录账号中心可以撤销；冷静期过后账号会被匿名化清理，邮箱、密码、恢复码、绑定设备和权益绑定都会失效，无法恢复。本地文档不受影响。</p>
+        <form id="deleteAccountForm" method="post" novalidate>
+          <label class="field"><span>输入密码确认</span>
+            <span class="pw-wrap">
+              <input type="password" name="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+              <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
+            </span>
+            <small class="field-msg" aria-live="polite"></small>
+          </label>
+          <label class="remember"><input type="checkbox" name="confirm"><span>我明白注销后果，确认注销这个账号</span></label>
+          <p class="form-error" role="alert" hidden></p>
+          <p class="form-ok" role="status" hidden></p>
+          <button class="btn btn-danger btn-block" type="submit">注销账号</button>
+        </form>
+      </div>
       <p class="form-error" role="alert" hidden></p>
       <button class="btn btn-ghost btn-block" type="button" id="logoutBtn">退出登录</button>
     </div>
