@@ -264,3 +264,7 @@ button[disabled]{opacity:.55;cursor:not-allowed}
 .avatar-upload{cursor:pointer;display:inline-flex;align-items:center}
 .form-ok{color:var(--mint);font-size:14px;font-weight:700;margin:8px 0}
 .entry-hidden-note{color:var(--ink-2);font-size:15px;line-height:1.7;padding:var(--s3) 0}
+.danger-zone{border:1px solid var(--danger,#c0392b);border-radius:12px;padding:var(--s3);margin:var(--s3) 0}
+.danger-zone h3{color:var(--danger,#c0392b)}
+.btn-danger{background:var(--danger,#c0392b);color:#fff;border:1px solid var(--danger,#c0392b)}
+.deletion-banner{border:1px solid var(--danger,#c0392b);border-radius:12px;padding:var(--s3);margin:var(--s3) 0}
