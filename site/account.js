@@ -1091,7 +1091,10 @@
         return;
       }
       btn.textContent = "请 " + left + " 秒后再试";
-      showError(form, "登录失败次数太多，账号暂时锁定，" + left + " 秒后可重试");
+      var wait = left >= 60
+        ? Math.floor(left / 60) + " 分 " + (left % 60) + " 秒" : left + " 秒";
+      showError(form, "登录失败次数太多，账号暂时锁定，" + wait +
+        "后可重试；不想等就点「忘记密码」用恢复码重置密码，重置后立即解锁");
       left -= 1;
       setTimeout(tick, 1000);
     })();
@@ -1106,7 +1109,7 @@
       showError(form, "");
       var body = build(form);
       if (!body) return; // field errors first; no captcha popup
-      body.website = form.website.value;
+      body.hp_field = form.hp_field.value;
       var btn = form.querySelector('button[type="submit"]');
       var label = btn.textContent;
       inFlight = true;

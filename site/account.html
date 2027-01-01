@@ -55,12 +55,12 @@
 
       <form id="panelLogin" role="tabpanel" aria-labelledby="tabLogin" method="post" novalidate>
         <label class="field"><span>邮箱</span>
-          <input type="email" name="email" autocomplete="email" inputmode="email" required>
+          <input type="email" name="email" autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" required>
           <small class="field-msg" aria-live="polite"></small>
         </label>
         <label class="field"><span>密码</span>
           <span class="pw-wrap">
-            <input type="password" name="password" autocomplete="current-password" required>
+            <input type="password" name="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
             <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
           </span>
           <small class="field-msg" aria-live="polite"></small>
@@ -69,29 +69,29 @@
           <label class="remember"><input type="checkbox" name="remember" checked><span>保持登录状态</span></label>
           <button class="link-btn link-inline" type="button" id="toReset">忘了密码？</button>
         </div>
-        <input class="honeypot" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <input class="honeypot" type="text" name="hp_field" tabindex="-1" autocomplete="new-password" aria-hidden="true">
         <p class="form-error" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" type="submit">登录</button>
       </form>
 
       <form id="panelRegister" role="tabpanel" aria-labelledby="tabRegister" method="post" novalidate hidden>
         <label class="field"><span>邮箱</span>
-          <input type="email" name="email" autocomplete="email" inputmode="email" required>
+          <input type="email" name="email" autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" required>
           <small class="field-msg" aria-live="polite"></small>
         </label>
         <label class="field"><span>密码</span>
           <span class="pw-wrap">
-            <input type="password" name="password" autocomplete="new-password" required>
+            <input type="password" name="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
             <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
           </span>
           <span class="strength" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <small class="field-msg" aria-live="polite">至少 10 位，字母、数字、符号至少混两种</small>
         </label>
         <label class="field"><span>再输一次密码</span>
-          <input type="password" name="password2" autocomplete="new-password" required>
+          <input type="password" name="password2" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
           <small class="field-msg" aria-live="polite"></small>
         </label>
-        <input class="honeypot" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <input class="honeypot" type="text" name="hp_field" tabindex="-1" autocomplete="new-password" aria-hidden="true">
         <p class="form-error" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" type="submit">注册</button>
         <p class="privacy-note">只用邮箱登录和绑定权益，不会公开或出售你的邮箱。</p>
@@ -100,22 +100,22 @@
       <form id="panelReset" method="post" novalidate hidden>
         <h2 class="panel-title">用恢复码重置密码</h2>
         <label class="field"><span>邮箱</span>
-          <input type="email" name="email" autocomplete="email" inputmode="email" required>
+          <input type="email" name="email" autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" required>
           <small class="field-msg" aria-live="polite"></small>
         </label>
         <label class="field"><span>恢复码</span>
-          <input type="text" name="recovery_code" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required>
+          <input type="text" name="recovery_code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required>
           <small class="field-msg" aria-live="polite"></small>
         </label>
         <label class="field"><span>新密码</span>
           <span class="pw-wrap">
-            <input type="password" name="new_password" autocomplete="new-password" required>
+            <input type="password" name="new_password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
             <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
           </span>
           <span class="strength" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <small class="field-msg" aria-live="polite">至少 10 位，字母、数字、符号至少混两种</small>
         </label>
-        <input class="honeypot" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <input class="honeypot" type="text" name="hp_field" tabindex="-1" autocomplete="new-password" aria-hidden="true">
         <p class="form-error" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" type="submit">重置密码</button>
         <button class="link-btn" type="button" id="toLogin">想起来了，回去登录</button>
