@@ -233,7 +233,7 @@ pub fn delete(paths: &[PathBuf]) -> Result<bool, FileOpsError> {
             all_recycled = false;
             delete_permanent(path)?;
         }
-        return Ok(all_recycled);
+        Ok(all_recycled)
     }
     #[cfg(not(windows))]
     {
