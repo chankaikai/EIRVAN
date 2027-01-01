@@ -82,14 +82,27 @@
   /* ---------- 工具 ---------- */
   function $(id) { return document.getElementById(id); }
   function token() {
-    try { return sessionStorage.getItem("eirvan-token") || ""; }
-    catch (e) { return ""; }
-  }
-  function setToken(t) {
     try {
-      if (t) sessionStorage.setItem("eirvan-token", t);
-      else sessionStorage.removeItem("eirvan-token");
+      return sessionStorage.getItem("eirvan-token") ||
+        localStorage.getItem("eirvan-token") || "";
+    } catch (e) { return ""; }
+  }
+  /* 记住我：勾选存 localStorage（30 天会话），不勾只存本标签页 */
+  function setToken(t, remember) {
+    try {
+      sessionStorage.removeItem("eirvan-token");
+      localStorage.removeItem("eirvan-token");
+      if (t) (remember ? localStorage : sessionStorage)
+        .setItem("eirvan-token", t);
     } catch (e) {}
+  }
+  /* 登录后跳回来源：只接受本站相对路径，防开放重定向 */
+  function nextPath() {
+    try {
+      var n = new URLSearchParams(location.search).get("next") || "";
+      if (/^\/(?!\/)/.test(n) && n.indexOf("\\") < 0) return n;
+    } catch (e) {}
+    return "";
   }
   // Errors are classified so the user (and the console) can tell
   // apart: our own timeout, a network/CORS failure, an HTTP error
@@ -927,8 +940,30 @@
     showPanel(next === tabs[0] ? "panelLogin" : "panelRegister");
     next.focus();
   });
-  $("toReset").addEventListener("click", function () { showPanel("panelReset"); });
-  $("toLogin").addEventListener("click", function () { showPanel("panelLogin"); });
+  function carryEmail(fromId, toId) {
+    var v = $(fromId).email.value.trim();
+    if (v && !$(toId).email.value) $(toId).email.value = v;
+  }
+  $("toReset").addEventListener("click", function () {
+    carryEmail("panelLogin", "panelReset");
+    showPanel("panelReset");
+    $("panelReset").recovery_code.focus();
+  });
+  $("toLogin").addEventListener("click", function () {
+    carryEmail("panelReset", "panelLogin");
+    showPanel("panelLogin");
+    $("panelLogin").password.focus();
+  });
+  /* Caps Lock 提示（大厂标配）：密码框按键时检测 */
+  document.querySelectorAll('input[type="password"]').forEach(function (input) {
+    input.addEventListener("keyup", function (ev) {
+      if (!ev.getModifierState) return;
+      var on = ev.getModifierState("CapsLock");
+      var msg = input.closest(".field").querySelector(".field-msg");
+      if (on) { msg.textContent = "大写锁定（Caps Lock）开着"; msg.className = "field-msg caps-hint"; }
+      else if (msg.classList.contains("caps-hint")) { msg.textContent = ""; msg.className = "field-msg"; }
+    });
+  });
 
   /* ---------- 字段实时校验 ---------- */
   document.querySelectorAll('input[type="email"]').forEach(function (input) {
@@ -1044,11 +1079,23 @@
   // Login only needs verification after repeated failures: the
   // first attempt goes straight through, and once the server
   // says captcha_required the next click verifies first.
-  var loginNeedsCaptcha = false;
-  /* 换了邮箱就重新算：旧邮箱的验证要求不带到新邮箱 */
-  $("panelLogin").email.addEventListener("input", function () {
-    loginNeedsCaptcha = false;
-  });
+  /* 锁定倒计时：按钮禁用并逐秒显示剩余，结束自动恢复 */
+  function startLockCountdown(form, btn, label, sec) {
+    var left = Math.max(1, Math.round(sec));
+    btn.disabled = true;
+    (function tick() {
+      if (left <= 0) {
+        btn.disabled = false;
+        btn.textContent = label;
+        showError(form, "");
+        return;
+      }
+      btn.textContent = "请 " + left + " 秒后再试";
+      showError(form, "登录失败次数太多，账号暂时锁定，" + left + " 秒后可重试");
+      left -= 1;
+      setTimeout(tick, 1000);
+    })();
+  }
   function submit(formId, purpose, build, onOk) {
     var form = $(formId);
     var captchaPurpose = purpose === "reset-password" ? "reset" : purpose;
@@ -1084,14 +1131,29 @@
           .then(function (data) {
           if (data.ok) { finish(); onOk(data); return; }
           if (purpose === "login" && data.captcha_required &&
-              !data.captcha) {
-            // Wrong password, and the next attempt needs a
-            // check: tell the user, verify on their next click.
-            loginNeedsCaptcha = true;
-            finish();
-            showError(form, (data.error || "登录失败") +
-              "。下次登录前需要先过人机验证");
+              !body.turnstile_token && !body.challenge_pass) {
+            // Risk-based step-up: the server wants a human check
+            // for THIS attempt (repeated failures). Pop it now
+            // and auto-resubmit on pass. The old code only set a
+            // flag for the next click and, because the server
+            // also sends captcha:true, never even set it — users
+            // with the right password just saw an error.
+            openCaptcha("login", {
+              message: "为了确认是你本人，请完成一次人机验证，通过后会自动登录。",
+            }).then(function (payload) {
+              if (!payload) {
+                finish();
+                showError(form, "需要先完成人机验证才能继续登录");
+                return;
+              }
+              if (payload.challenge_pass) usedSelf = true;
+              Object.assign(body, payload);
+              send();
+            });
             return;
+          }
+          if (data.retry_after_sec) {
+            startLockCountdown(form, btn, label, data.retry_after_sec);
           }
           if (data.captcha_fallback && !usedSelf && !fellBack) {
             fellBack = true;
@@ -1123,7 +1185,7 @@
           showError(form, msg);
         });
       }
-      var needFirst = purpose !== "login" || loginNeedsCaptcha;
+      var needFirst = purpose !== "login";
       if (!needFirst) { send(); return; }
       openCaptcha(captchaPurpose).then(function (payload) {
         if (!payload) { finish(); return; }
@@ -1137,10 +1199,13 @@
     var email = form.email.value.trim();
     if (!emailOk(email)) { fieldMsg(form.email, "邮箱格式看起来不对", "bad"); return null; }
     if (!form.password.value) { fieldMsg(form.password, "请输入密码", "bad"); return null; }
-    return { email: email, password: form.password.value };
+    return { email: email, password: form.password.value,
+             remember: !!form.remember.checked };
   }, function (data) {
-    loginNeedsCaptcha = false;
-    setToken(data.token); showMe(data);
+    setToken(data.token, $("panelLogin").remember.checked);
+    var next = nextPath();
+    if (next) { location.href = next; return; }
+    showMe(data);
   });
 
   submit("panelRegister", "register", function (form) {
@@ -1153,7 +1218,7 @@
     }
     return { email: email, password: form.password.value };
   }, function (data) {
-    setToken(data.token);
+    setToken(data.token, true);
     showRecovery(data.recovery_code, data);
   });
 

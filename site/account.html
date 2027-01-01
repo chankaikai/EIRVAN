@@ -65,10 +65,13 @@
           </span>
           <small class="field-msg" aria-live="polite"></small>
         </label>
+        <div class="login-row">
+          <label class="remember"><input type="checkbox" name="remember" checked><span>保持登录状态</span></label>
+          <button class="link-btn link-inline" type="button" id="toReset">忘了密码？</button>
+        </div>
         <input class="honeypot" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
         <p class="form-error" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" type="submit">登录</button>
-        <button class="link-btn" type="button" id="toReset">忘了密码？用恢复码重置</button>
       </form>
 
       <form id="panelRegister" role="tabpanel" aria-labelledby="tabRegister" method="post" novalidate hidden>
@@ -152,7 +155,7 @@
 
 <footer class="account-foot">
   <a href="index.html">← 回官网</a>
-  <span>登录状态只保存在本标签页，关掉即失效。</span>
+  <span>勾选「保持登录状态」会在本机保存 30 天；不勾选关掉标签页即失效。</span>
 </footer>
 </body>
 </html>
