@@ -13,25 +13,26 @@ mod service;
 
 pub use account::{
     AccountDevice, AccountError, AccountInfo, AuthOutcome, ForeignLogin, LoginHistoryEntry,
-    LoginPlace, account_bind_license, account_change_password, account_change_password_with_options,
-    account_login,
-    account_login_history, account_login_with_captcha, account_logout, account_me,
-    account_register, account_register_with_captcha, account_reset_password, account_unbind_device,
+    LoginPlace, account_bind_license, account_change_password,
+    account_change_password_with_options, account_login, account_login_history,
+    account_login_with_captcha, account_logout, account_me, account_register,
+    account_register_with_captcha, account_reset_password, account_unbind_device,
     account_update_profile, avatar_initial,
 };
 pub use activation::{ACTIVATION_PRODUCT, Activation, ActivationError, verify_activation_code};
 pub use client::{
-    BanInfo, BlacklistShareEntry, Client, ClientError, CrashReport, EntryVisibility, ExperimentAssignment, Feedback,
-    FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC, HEARTBEAT_INTERVAL_MAX_SEC,
-    HEARTBEAT_INTERVAL_MIN_SEC, Heartbeat, IntegrityStatus, InviteOutcome,
-    LICENSE_OFFLINE_GRACE_MS, LicenseStatus, LicenseTimeError, RedeemOutcome, ServerAnnouncement,
-    State, SupportInfo, TicketInfo, blacklist_ban, blacklist_device_hash, endpoint_ok,
-    entitlement_union, experiment_allows, feature_override_allows, fetch_tickets, format_unix_ms,
-    global_activation_active, heartbeat_response_valid, http_get, license_time_verdict,
-    local_timezone, local_tz_offset_min, merge_server_announcements, os_description, paid_active,
-    post_crash, post_feedback, post_feedback_reply_read, post_heartbeat, post_heartbeat_as,
-    post_invite_claim, post_redeem, post_report, trial_active, trial_days_left_display,
-    valid_heartbeat_interval_sec, verify_blacklist_export, verify_integrity,
+    BanInfo, BlacklistShareEntry, Client, ClientError, CrashReport, EntryVisibility,
+    ExperimentAssignment, Feedback, FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC,
+    HEARTBEAT_INTERVAL_MAX_SEC, HEARTBEAT_INTERVAL_MIN_SEC, Heartbeat, IntegrityStatus,
+    InviteOutcome, LICENSE_OFFLINE_GRACE_MS, LicenseStatus, LicenseTimeError, RedeemOutcome,
+    ServerAnnouncement, State, SupportInfo, TicketInfo, blacklist_ban, blacklist_device_hash,
+    endpoint_ok, entitlement_union, experiment_allows, feature_override_allows, fetch_tickets,
+    format_unix_ms, global_activation_active, heartbeat_response_valid, http_get,
+    license_time_verdict, local_timezone, local_tz_offset_min, merge_server_announcements,
+    os_description, paid_active, post_crash, post_feedback, post_feedback_reply_read,
+    post_heartbeat, post_heartbeat_as, post_invite_claim, post_redeem, post_report, trial_active,
+    trial_days_left_display, valid_heartbeat_interval_sec, verify_blacklist_export,
+    verify_integrity,
 };
 pub use install::{StartupAction, apply_binary, restore_previous};
 pub use manifest::{

@@ -440,9 +440,7 @@ mod tests {
             Some(PushEvent::ConfigChanged { key: String::new() })
         );
         assert_eq!(
-            parse_push_message(
-                r#"{"type":"global_activation","enabled":true,"updated_ms":42}"#
-            ),
+            parse_push_message(r#"{"type":"global_activation","enabled":true,"updated_ms":42}"#),
             Some(PushEvent::GlobalActivationChanged {
                 enabled: Some(true),
                 updated_ms: 42,
