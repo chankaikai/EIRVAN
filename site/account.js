@@ -1098,6 +1098,7 @@
       list.appendChild(li);
     });
     loadHistory();
+    renderDeletion(data);
   }
   function refreshMe() {
     api("/auth/me", { method: "GET", auth: true })
@@ -1478,6 +1479,82 @@
     .then(function (data) {
       if (data) applyEntryVisibility(entryVisibility(data));
     }).catch(function () { /* 拉不到就全显示，不打扰 */ });
+
+
+  /* ---------- 注销账号（冷静期；期内登录可撤销） ---------- */
+  function renderDeletion(data) {
+    var user = (data && data.user) || {};
+    var requested = user.delete_requested_ms || null;
+    var banner = $("deletionBanner");
+    banner.hidden = !requested;
+    $("dangerZone").hidden = !!requested;
+    if (!requested) return;
+    var purge = user.purge_after_ms ||
+      (user.cooling_days != null
+        ? requested + user.cooling_days * 86400000 : null);
+    $("deletionBannerText").textContent =
+      "你已在 " + fmtDate(requested) + " 提交注销" +
+      (purge ? "，冷静期到 " + fmtDate(purge) +
+        " 结束，之后账号会被匿名化清理、无法恢复。" : "。") +
+      "现在撤销可以保留账号和权益。";
+  }
+  $("deleteAccountForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var form = $("deleteAccountForm");
+    showError(form, ""); formOk(form, "");
+    if (!form.password.value) {
+      fieldMsg(form.password, "请输入密码确认", "bad"); return;
+    }
+    if (!form.confirm.checked) {
+      showError(form, "请先勾选「我明白注销后果」"); return;
+    }
+    var btn = form.querySelector('button[type="submit"]');
+    busy(btn, true, "注销账号");
+    api("/auth/delete-account", { auth: true, timeoutMs: 30000,
+      body: { password: form.password.value } })
+      .then(function (data) {
+        busy(btn, false, "注销账号");
+        if (!data.ok) {
+          showError(form, data.error || "注销提交失败，请重试"); return;
+        }
+        form.password.value = ""; form.confirm.checked = false;
+        if (meData && meData.user) {
+          meData.user.delete_requested_ms = data.delete_requested_ms;
+          meData.user.cooling_days = data.cooling_days;
+          meData.user.purge_after_ms = data.purge_after_ms;
+          renderDeletion(meData);
+        }
+        formOk($("deletionBanner"),
+          "注销已提交，进入 " + (data.cooling_days != null
+            ? data.cooling_days : 7) + " 天冷静期；期内登录这里可以撤销。");
+      })
+      .catch(function (err) {
+        busy(btn, false, "注销账号");
+        showError(form, (err && err.message) || "注销提交失败，请重试");
+      });
+  });
+  $("cancelDeleteBtn").addEventListener("click", function () {
+    var btn = $("cancelDeleteBtn"), banner = $("deletionBanner");
+    showError(banner, ""); formOk(banner, "");
+    busy(btn, true, "撤销注销，保留账号");
+    api("/auth/cancel-delete", { auth: true, body: {} })
+      .then(function (data) {
+        busy(btn, false, "撤销注销，保留账号");
+        if (!data.ok) {
+          showError(banner, data.error || "撤销失败，请重试"); return;
+        }
+        if (meData && meData.user) {
+          meData.user.delete_requested_ms = null;
+          renderDeletion(meData);
+        }
+        formOk($("deleteAccountForm"), "已撤销注销，账号保留。");
+        refreshMe();
+      })
+      .catch(function (err) {
+        busy(btn, false, "撤销注销，保留账号");
+        showError(banner, (err && err.message) || "撤销失败，请重试");
+      });
+  });
 
   $("logoutBtn").addEventListener("click", function () {
     api("/auth/logout", { auth: true, body: {} }).catch(function () {});
