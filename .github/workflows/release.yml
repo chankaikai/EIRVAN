@@ -26,14 +26,14 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
-      - run: cargo build --release --locked -p eirvan -p eirvan-admin
+      - run: cargo build --release --locked -p eirvan
       - name: Fetch previous executables for delta patches
         run: |
           mkdir -p previous
           for tag in $(gh release list --limit 3 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
             gh release download "$tag" --pattern '*.exe' --dir "previous/$tag"
           done
-      - run: cargo run --release --locked -p eirvan-publisher --bin eirvan-pack -- "$VERSION" target/release previous dist
+      - run: cargo run --release --locked -p eirvan-pack --bin eirvan-pack -- "$VERSION" target/release previous dist
       - run: gh release create "$TAG" dist/* --title "$TAG" --generate-notes
       - name: Mirror the release to Gitee
         env:
