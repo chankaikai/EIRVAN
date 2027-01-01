@@ -1306,7 +1306,18 @@ pub fn license_time_verdict(
         {
             return Err(LicenseTimeError::ClockAnomaly);
         }
-        if effective > last_server_time_ms + grace_ms {
+        // Grace runs from the later of the last server contact
+        // and this code's first sighting: a fresh code entered
+        // long after the last successful heartbeat (offline, or
+        // a short 1-hour code entered >1h after it) must not be
+        // born grace-expired — it would be refused before it is
+        // even saved, so no heartbeat could ever carry it and
+        // the code could never activate. `grace_start_ms` is
+        // clamped to local now so a future-dated start cannot
+        // push the deadline out, and the rollback checks above
+        // still anchor against known server time.
+        let grace_anchor = last_server_time_ms.max(grace_start_ms.min(local_now_ms));
+        if effective > grace_anchor + grace_ms {
             return Err(LicenseTimeError::GraceExpired);
         }
     } else if grace_start_ms > 0 {
@@ -2461,6 +2472,23 @@ mod tests {
         // Jumping forward only expires sooner.
         assert_eq!(
             license_time_verdict(server + 30 * day, server, server, None, 0, None),
+            Err(LicenseTimeError::GraceExpired)
+        );
+        // Fresh code first seen long after the last heartbeat:
+        // grace runs from first sighting, not from the stale
+        // heartbeat, so a 1-hour code entered offline activates
+        // instead of being born grace-expired.
+        let hour = 3_600_000;
+        assert!(license_time_verdict(
+            server + 30 * day, server, server, None, server + 30 * day, Some(hour)
+        )
+        .is_ok());
+        // …but that same code an hour later, still offline, is out.
+        assert_eq!(
+            license_time_verdict(
+                server + 30 * day + hour + 1, server, server, None,
+                server + 30 * day, Some(hour)
+            ),
             Err(LicenseTimeError::GraceExpired)
         );
     }

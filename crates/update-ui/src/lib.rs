@@ -1560,10 +1560,15 @@ impl UpdateCenter {
         let anchor_age = self
             .server_anchor
             .map(|(_, at)| at.elapsed().as_millis() as u64);
+        // A code whose grace clock has not started yet (just
+        // typed in, not yet saved via set_activation_code) starts
+        // it now: passing 0 would judge it against the last
+        // heartbeat however old that is, refusing a fresh code
+        // before it can be saved or heartbeated.
         let grace_start = if code_hash(code) == self.grace_code_hash {
             self.grace_start_ms
         } else {
-            0
+            now
         };
         let effective_now = match license_time_verdict(
             now,
