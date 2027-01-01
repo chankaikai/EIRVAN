@@ -15953,22 +15953,42 @@ impl EditorView {
                 // Fixed height: every ribbon tab is exactly as tall, so
                 // switching tabs never moves the document.
                 // Unpinned and not peeking, only the tab row shows.
+                // Word-style groups: generous spacing between
+                // sub-groups with a vertical hairline divider in
+                // the middle of each gap.
+                let divider = |cx: &mut Context<Self>| {
+                    div()
+                        .flex_none()
+                        .w(px(1.))
+                        .h(px(design::spacing::RIBBON_DIVIDER_H))
+                        .mt_2()
+                        .bg(cx.theme().border.opacity(design::hairline::DIVIDER))
+                        .into_any_element()
+                };
+                let mut groups = body;
+                // Plugin-contributed commands live on 应用
+                // with the stores, not on 视图.
+                if self.ribbon == RibbonTab::Apps
+                    && let Some(plugin_group) = self.ribbon_plugin_group(compact, cx)
+                {
+                    groups.push(plugin_group);
+                }
+                let mut separated: Vec<gpui::AnyElement> = Vec::with_capacity(groups.len() * 2);
+                for (index, group) in groups.into_iter().enumerate() {
+                    if index > 0 {
+                        separated.push(divider(cx));
+                    }
+                    separated.push(group);
+                }
                 h_flex()
                     .id("ribbon-body")
                     .h(px(96.))
                     .items_start()
-                    .gap_1()
-                    .px_1()
+                    .gap(px(design::spacing::RIBBON_GROUP_GAP))
+                    .px_2()
                     .py_1()
                     .overflow_x_scroll()
-                    .children(body)
-                    .children(
-                        // Plugin-contributed commands live on 应用
-                        // with the stores, not on 视图.
-                        (self.ribbon == RibbonTab::Apps)
-                            .then(|| self.ribbon_plugin_group(compact, cx))
-                            .flatten(),
-                    )
+                    .children(separated)
             }))
     }
 
@@ -16151,7 +16171,7 @@ impl EditorView {
             .flex_none()
             .items_start()
             .gap_0p5()
-            .px_1()
+            .px(px(design::spacing::RIBBON_GROUP_PAD))
             .children(
                 rows.into_iter()
                     .filter(|row| !row.is_empty())

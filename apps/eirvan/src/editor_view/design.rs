@@ -38,6 +38,18 @@ pub(super) mod radius {
     pub const DIALOG: f32 = 16.;
 }
 
+/// Spacing tokens, px (4px grid).
+pub(super) mod spacing {
+    /// Gap between ribbon groups, each side of the divider
+    /// (Word-style: groups breathe, a hairline separates them).
+    pub const RIBBON_GROUP_GAP: f32 = 12.;
+    /// Ribbon group inner horizontal padding.
+    pub const RIBBON_GROUP_PAD: f32 = 8.;
+    /// Ribbon divider height: spans both button rows, stops
+    /// short of the caption line and the body edges.
+    pub const RIBBON_DIVIDER_H: f32 = 72.;
+}
+
 /// Hairline border alphas by layer.
 pub(super) mod hairline {
     pub const SHELL: f32 = 0.72;
