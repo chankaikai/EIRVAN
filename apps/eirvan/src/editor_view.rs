@@ -23899,6 +23899,28 @@ impl EditorView {
                         this.report(t("正在重新检查…"), cx);
                     })),
             )
+            .child(
+                Button::new((id_prefix, 6usize))
+                    .small()
+                    .primary()
+                    .label(t("退出程序"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // Every restriction card must offer a way
+                        // out short of killing the process: save
+                        // first, and only quit once nothing dirty
+                        // remains (untitled/failed saves keep the
+                        // app open with the reason on the card).
+                        this.dispatch(Command::SaveAll, window, cx);
+                        if this.tabs.iter().any(|tab| tab.session.is_dirty()) {
+                            this.report(
+                                t("还有未保存的文档，先保存再退出"),
+                                cx,
+                            );
+                        } else {
+                            cx.quit();
+                        }
+                    })),
+            )
             .into_any_element()
     }
 

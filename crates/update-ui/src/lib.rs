@@ -1071,6 +1071,13 @@ impl UpdateCenter {
         self.integrity == IntegrityStatus::Mismatch
     }
 
+    /// Self-compiled / pre-release build (version not in the
+    /// signed manifest): noted in the status line only, never
+    /// restricted like a mismatch.
+    pub fn integrity_unofficial(&self) -> bool {
+        self.integrity == IntegrityStatus::Unofficial
+    }
+
     /// Recomputes the self-integrity verdict in the background
     /// (hashing the exe must not stall startup) and reports it
     /// with a heartbeat once known. Debug builds skip inside
@@ -1082,8 +1089,9 @@ impl UpdateCenter {
         let exe = self.exe.clone();
         let manifest = self.manifest.clone();
         let product = self.client.product();
+        let version = self.client.version.clone();
         let check = cx.background_spawn(async move {
-            verify_integrity(&exe, &manifest, product, cfg!(debug_assertions))
+            verify_integrity(&exe, &manifest, product, &version, cfg!(debug_assertions))
         });
         cx.spawn(async move |this, cx| {
             let status = check.await;
@@ -2151,6 +2159,9 @@ impl UpdateCenter {
         }
         if self.updates_paused() {
             return t("更新推送已暂停（发布者紧急停推中）").into();
+        }
+        if self.integrity_unofficial() {
+            return t("非正式版（本地编译构建），文件校验不拦截").into();
         }
         "".into()
     }

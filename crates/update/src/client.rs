@@ -1388,10 +1388,17 @@ fn windows_tz_to_iana(name: &str) -> Option<&'static str> {
 pub enum IntegrityStatus {
     /// Exe hash matches a signed-manifest release artifact.
     Ok,
-    /// Exe hash matches no signed release: suspected tampering
+    /// The running version IS in the signed manifest but the exe
+    /// hash matches no signed release of it: suspected tampering
     /// (or a corrupted install). The host restricts use and
     /// tells the user to reinstall from the official source.
     Mismatch,
+    /// Release build whose version is not in the signed manifest
+    /// at all (self-compiled / pre-release): not an official
+    /// build, but NOT tampering. The host only notes it and
+    /// never restricts use; the admin list shows it separately
+    /// from suspected tampering.
+    Unofficial,
     /// No signed manifest / no matching release / unreadable exe:
     /// no verdict, never treated as tampering.
     #[default]
@@ -1406,6 +1413,7 @@ impl IntegrityStatus {
         match self {
             Self::Ok => "ok",
             Self::Mismatch => "mismatch",
+            Self::Unofficial => "unofficial",
             Self::Unknown => "unknown",
             Self::Skipped => "skipped",
         }
@@ -1426,10 +1434,16 @@ impl IntegrityStatus {
 /// and that must not read as tampering. Debug builds skip, and
 /// anything undecidable is Unknown rather than Mismatch, so a
 /// missing/stale manifest never falsely accuses an install.
+///
+/// A release build whose version is absent from the manifest is
+/// Unofficial (self-compiled / pre-release), never Mismatch:
+/// only a version the publisher actually signed, with a hash
+/// that matches none of its signed artifacts, is tampering.
 pub fn verify_integrity(
     exe: &Path,
     manifest: &Manifest,
     product: Product,
+    running_version: &Version,
     debug_build: bool,
 ) -> IntegrityStatus {
     if debug_build {
@@ -1450,8 +1464,13 @@ pub fn verify_integrity(
         release.artifact.size == bytes.len() as u64 && release.artifact.blake3 == hash
     }) {
         IntegrityStatus::Ok
-    } else {
+    } else if releases
+        .iter()
+        .any(|release| &release.version == running_version)
+    {
         IntegrityStatus::Mismatch
+    } else {
+        IntegrityStatus::Unofficial
     }
 }
 
@@ -2846,24 +2865,48 @@ mod tests {
             ..Manifest::default()
         };
         assert_eq!(
-            verify_integrity(&exe, &manifest, Product::Editor, false),
+            verify_integrity(
+                &exe,
+                &manifest,
+                Product::Editor,
+                &Version::new(0, 1, 0),
+                false
+            ),
             IntegrityStatus::Ok
         );
         // Tampered/corrupted exe: matches no signed release.
         std::fs::write(&exe, b"genuine build!").unwrap();
         assert_eq!(
-            verify_integrity(&exe, &manifest, Product::Editor, false),
+            verify_integrity(
+                &exe,
+                &manifest,
+                Product::Editor,
+                &Version::new(0, 1, 0),
+                false
+            ),
             IntegrityStatus::Mismatch
         );
         // Debug builds are never accused, whatever is on disk.
         assert_eq!(
-            verify_integrity(&exe, &manifest, Product::Editor, true),
+            verify_integrity(
+                &exe,
+                &manifest,
+                Product::Editor,
+                &Version::new(0, 1, 0),
+                true
+            ),
             IntegrityStatus::Skipped
         );
         // No manifest releases yet / unreadable exe: no verdict,
         // never a false mismatch.
         assert_eq!(
-            verify_integrity(&exe, &Manifest::default(), Product::Editor, false),
+            verify_integrity(
+                &exe,
+                &Manifest::default(),
+                Product::Editor,
+                &Version::new(0, 1, 0),
+                false
+            ),
             IntegrityStatus::Unknown
         );
         assert_eq!(
@@ -2871,6 +2914,7 @@ mod tests {
                 &dir.path().join("missing.exe"),
                 &manifest,
                 Product::Editor,
+                &Version::new(0, 1, 0),
                 false
             ),
             IntegrityStatus::Unknown
@@ -2880,10 +2924,30 @@ mod tests {
         let mut updated = manifest.clone();
         updated.editor.push(release(b"genuine build!"));
         assert_eq!(
-            verify_integrity(&exe, &updated, Product::Editor, false),
+            verify_integrity(
+                &exe,
+                &updated,
+                Product::Editor,
+                &Version::new(0, 1, 0),
+                false
+            ),
             IntegrityStatus::Ok
         );
+        // Self-compiled release whose version was never signed
+        // (manifest only carries 0.1.0): unofficial, not tampering.
+        std::fs::write(&exe, b"local release build").unwrap();
+        assert_eq!(
+            verify_integrity(
+                &exe,
+                &manifest,
+                Product::Editor,
+                &Version::new(0, 2, 0),
+                false
+            ),
+            IntegrityStatus::Unofficial
+        );
         assert_eq!(IntegrityStatus::Mismatch.as_str(), "mismatch");
+        assert_eq!(IntegrityStatus::Unofficial.as_str(), "unofficial");
         assert_eq!(
             windows_tz_to_iana("China Standard Time"),
             Some("Asia/Shanghai")
