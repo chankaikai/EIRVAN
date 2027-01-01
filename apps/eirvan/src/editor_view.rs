@@ -24022,7 +24022,7 @@ impl EditorView {
             return Some(self.notice_overlay(
                 t("该地区暂未开放"),
                 message,
-                t("你的网络所在地区不在发布者的服务范围内。切换网络后点「重新检查」；点「保存全部」保存未保存的文档，窗口可以正常关闭，设置仍可打开。"),
+                t("你的网络所在地区不在发布者的服务范围内，已激活也不例外。切换网络后点「重新检查」；点「保存全部」保存未保存的文档，窗口可以正常关闭，设置仍可打开，也可以点「退出程序」。"),
                 false,
                 false,
                 cx,
@@ -24158,6 +24158,22 @@ impl EditorView {
     /// must not read as locked when everyone is activated.
     fn trial_status_label(&self, cx: &App) -> Option<String> {
         let online = self.shared.online.read(cx);
+        // Publisher restrictions outrank activation in the status
+        // bar too: an activated user in a blocked region must see
+        // 「该地区暂未开放」, not 「已激活」 — activation never
+        // bypasses ban / region / maintenance restrictions.
+        if online.ban().is_some() {
+            return Some(t("这台设备已被封禁").to_owned());
+        }
+        if online.account_ban().is_some() {
+            return Some(t("这个账号已被封禁").to_owned());
+        }
+        if let Some(message) = online.region_block() {
+            return Some(message.to_owned());
+        }
+        if online.server_maintenance().is_some() || online.maintenance().is_some() {
+            return Some(t("服务器维护中").to_owned());
+        }
         if online.global_activation_active_now() {
             return Some(t("已由管理员全员激活").to_owned());
         }

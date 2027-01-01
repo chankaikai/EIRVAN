@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eirvan-audio",
  "eirvan-document",
@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-annotations"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eirvan-document",
  "serde",
@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-audio"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rodio",
  "serde",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-document"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "encoding_rs",
@@ -1409,7 +1409,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-fileops"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eirvan-i18n",
  "serde",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-format"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "eirvan-annotations",
@@ -1436,14 +1436,14 @@ dependencies = [
 
 [[package]]
 name = "eirvan-guide"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eirvan-i18n",
 ]
 
 [[package]]
 name = "eirvan-history"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "eirvan-document",
@@ -1453,14 +1453,14 @@ dependencies = [
 
 [[package]]
 name = "eirvan-i18n"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sys-locale",
 ]
 
 [[package]]
 name = "eirvan-ocr"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eirvan-i18n",
  "serde",
@@ -1470,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-pack"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "qbsdiff",
@@ -1483,7 +1483,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-plugin"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-session"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "eirvan-annotations",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-settings"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "eirvan-i18n",
@@ -1523,7 +1523,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-sync"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "eirvan-i18n",
@@ -1536,7 +1536,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-theme"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1549,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-update"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1568,7 +1568,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-update-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eirvan-i18n",
  "eirvan-settings",
@@ -1580,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "eirvan-vault-crypto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
