@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::client::endpoint_ok;
+use crate::client::{endpoint_ok, server_proxy};
 use crate::service::CaptchaAnswer;
 
 /// One device bound to the account.
@@ -233,7 +233,8 @@ pub(crate) fn auth_request(
     }
     let url = format!("{endpoint}{path}");
     let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
+        .proxy(server_proxy())
+        .timeout_global(Some(Duration::from_secs(30)))
         .https_only(url.starts_with("https://"))
         .http_status_as_error(false)
         .build()

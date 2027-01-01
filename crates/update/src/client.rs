@@ -28,6 +28,81 @@ pub fn valid_heartbeat_interval_sec(sec: u64) -> Option<u64> {
         .then_some(sec)
 }
 
+/// Proxy for backend traffic: environment variables first, then
+/// the Windows system proxy (WinINET registry — what Clash/VPN
+/// GUIs set; browsers honour it, ureq does not by default).
+/// Without this the heartbeat silently times out on machines
+/// where workers.dev is only reachable through the proxy, so
+/// server verdicts (ban, trial, one-click global activation)
+/// never land even though the admin app — fixed earlier —
+/// connects fine.
+pub(crate) fn server_proxy() -> Option<ureq::Proxy> {
+    if let Some(proxy) = ureq::Proxy::try_from_env() {
+        return Some(proxy);
+    }
+    windows_system_proxy()
+}
+
+#[cfg(windows)]
+fn windows_system_proxy() -> Option<ureq::Proxy> {
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    let enabled = reg_query(key, "ProxyEnable")?;
+    if !enabled.trim_end().ends_with("0x1") {
+        return None;
+    }
+    let server = reg_query(key, "ProxyServer")?;
+    ureq::Proxy::new(&proxy_server_to_url(&server)?).ok()
+}
+
+#[cfg(not(windows))]
+fn windows_system_proxy() -> Option<ureq::Proxy> {
+    None
+}
+
+#[cfg(windows)]
+fn reg_query(key: &str, value: &str) -> Option<String> {
+    let out = std::process::Command::new("reg")
+        .args(["query", key, "/v", value])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines()
+        .find(|line| line.contains(value))
+        .and_then(|line| line.split_whitespace().last())
+        .map(str::to_owned)
+}
+
+/// `127.0.0.1:7890` or
+/// `http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891`.
+#[cfg(any(windows, test))]
+pub(crate) fn proxy_server_to_url(server: &str) -> Option<String> {
+    let server = server.trim();
+    if server.is_empty() {
+        return None;
+    }
+    if !server.contains('=') {
+        return Some(format!("http://{server}"));
+    }
+    let mut http = None;
+    let mut socks = None;
+    for part in server.split(';') {
+        let Some((kind, addr)) = part.split_once('=') else {
+            continue;
+        };
+        match kind.trim().to_ascii_lowercase().as_str() {
+            "https" => return Some(format!("http://{}", addr.trim())),
+            "http" => http = Some(addr.trim().to_owned()),
+            "socks" => socks = Some(addr.trim().to_owned()),
+            _ => {}
+        }
+    }
+    http.map(|addr| format!("http://{addr}"))
+        .or_else(|| socks.map(|addr| format!("socks5://{addr}")))
+}
+
 const MANIFEST_LIMIT: u64 = 4 << 20;
 const BINARY_LIMIT: u64 = 512 << 20;
 const MAX_ATTEMPTS: u8 = 2;
@@ -984,6 +1059,7 @@ fn download_with_progress(
     let offline = |e: ureq::Error| ClientError::Offline(e.to_string());
     let response = ureq::get(url)
         .config()
+        .proxy(server_proxy())
         .timeout_global(Some(timeout))
         .https_only(true)
         .build()
@@ -1111,7 +1187,8 @@ fn post_json_value_inner(
     let body = serde_json::to_vec(payload).map_err(|_| ClientError::Corrupt)?;
     let response = ureq::post(url)
         .config()
-        .timeout_global(Some(Duration::from_secs(15)))
+        .proxy(server_proxy())
+        .timeout_global(Some(Duration::from_secs(30)))
         .https_only(url.starts_with("https://"))
         .http_status_as_error(status_as_error)
         .build()
@@ -2089,7 +2166,9 @@ pub fn post_heartbeat_as(
     let url = format!("{endpoint}/heartbeat");
     let mut request = ureq::post(&url)
         .config()
-        .timeout_global(Some(Duration::from_secs(15)))
+        .proxy(server_proxy())
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(30)))
         .https_only(url.starts_with("https://"))
         .build()
         .header("content-type", "application/json");
@@ -2957,6 +3036,23 @@ mod tests {
         assert!(!paid_active(true, Some(now), Some(5), now));
         assert!(!paid_active(true, None, Some(0), now));
         assert!(paid_active(true, None, Some(2), now));
+    }
+
+    #[test]
+    fn proxy_server_formats() {
+        assert_eq!(
+            proxy_server_to_url("127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            proxy_server_to_url("http=127.0.0.1:7890;https=127.0.0.1:7891").as_deref(),
+            Some("http://127.0.0.1:7891")
+        );
+        assert_eq!(
+            proxy_server_to_url("socks=127.0.0.1:7891").as_deref(),
+            Some("socks5://127.0.0.1:7891")
+        );
+        assert_eq!(proxy_server_to_url("  "), None);
     }
 
     #[test]

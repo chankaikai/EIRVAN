@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eirvan_update::{
     AccountInfo, Activation, Announcement, AuthOutcome, BanInfo, BlacklistShareEntry, Client,
-    CrashReport, EntryVisibility, Faq, Feedback, FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC, Heartbeat,
-    IntegrityStatus, Level, LicenseTimeError, Manifest, Product, PushEvent, Release,
+    CrashReport, EntryVisibility, Faq, Feedback, FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC,
+    Heartbeat, IntegrityStatus, Level, LicenseTimeError, Manifest, Product, PushEvent, Release,
     ServerAnnouncement, SupportInfo, TicketInfo, account_me, blacklist_ban, entitlement_union,
     experiment_allows, global_activation_active, license_time_verdict, local_timezone,
     local_tz_offset_min, merge_server_announcements, os_description, paid_active, post_crash,
@@ -1193,7 +1193,22 @@ impl UpdateCenter {
         let send =
             cx.background_spawn(async move { post_heartbeat_as(&endpoint, &heartbeat, &token) });
         cx.spawn(async move |this, cx| {
-            if let Ok(status) = send.await {
+            // A failed heartbeat keeps the last verdict, but say
+            // so: silently keeping "not activated" while the
+            // publisher flipped global activation on reads as
+            // the switch not working. The next beat retries.
+            let Ok(status) = send.await else {
+                this.update(cx, |this, cx| {
+                    if !this.global_activation_active_now() {
+                        this.status =
+                            t("连不上服务器，激活状态还没更新：开着 VPN/代理后会自动重试").into();
+                        cx.notify();
+                    }
+                })
+                .ok();
+                return;
+            };
+            {
                 this.update(cx, |this, cx| {
                     this.ban = status.ban();
                     this.region_block_message = if status.region_blocked {
@@ -1469,7 +1484,18 @@ impl UpdateCenter {
     pub fn server_endpoint(&self) -> Option<String> {
         if let Some(endpoint) = &self.endpoint_override {
             let endpoint = endpoint.trim().trim_end_matches('/');
-            return (!endpoint.is_empty()).then(|| endpoint.to_owned());
+            // Empty means "use the built-in default", NOT off:
+            // settings files saved before the default existed
+            // carry "", and treating that as off silently killed
+            // the heartbeat — every admin control (ban, global
+            // activation, announcements) stopped landing with no
+            // visible reason. Only an explicit "off" disables.
+            if endpoint.eq_ignore_ascii_case("off") {
+                return None;
+            }
+            if !endpoint.is_empty() {
+                return Some(endpoint.to_owned());
+            }
         }
         self.manifest
             .server
@@ -1478,7 +1504,7 @@ impl UpdateCenter {
             .or_else(|| Some(eirvan_settings::DEFAULT_SERVER_ENDPOINT.to_owned()))
     }
 
-    /// Host forwards the settings server address (empty = off).
+    /// Host forwards the settings server address (empty = built-in default, "off" = disabled).
     pub fn set_server_endpoint(&mut self, endpoint: String) {
         self.endpoint_override = Some(endpoint);
         self.sync_push_endpoint();
