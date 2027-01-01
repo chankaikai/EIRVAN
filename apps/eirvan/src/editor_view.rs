@@ -21756,6 +21756,7 @@ impl EditorView {
         let account_until_ms = online.account_entitled_until_ms();
         let grant_until_ms = online.grant_expires_ms();
         let grant_active = online.grant_active_now();
+        let global_activation = online.global_activation_active_now();
         let support = online.support().clone();
         let trial_status = trial_days_left.map(|days| {
             if days > 0 {
@@ -21773,8 +21774,10 @@ impl EditorView {
         });
         // Activation status merges every entitlement source —
         // manual code, account-bound license, server grant,
-        // paid and trial — so a user unlocked by any of them
-        // never reads 尚未激活 just because no code is typed in.
+        // paid, trial and the publisher's one-click
+        // activate-everyone switch — so a user unlocked by any
+        // of them never reads 尚未激活 just because no code is
+        // typed in, and each live source names itself.
         let activation_status = {
             let code = self.shared.settings().activation_code;
             let mut parts: Vec<String> = Vec::new();
@@ -21843,6 +21846,9 @@ impl EditorView {
             }
             if paid {
                 parts.push(t("已付费权益生效中").to_owned());
+            }
+            if global_activation {
+                parts.push(t("已由管理员全员激活").to_owned());
             }
             if trial_days_left.is_some_and(|days| days > 0) {
                 parts.push(t("试用中").to_owned());
@@ -23915,8 +23921,15 @@ impl EditorView {
     /// Status-bar trial hint: 「试用剩余 N 天」/「试用已到期」
     /// while the server has reported a trial (persisted, so it
     /// also shows offline); `None` when no trial was reported.
+    /// While the publisher's one-click activate-everyone switch
+    /// is on, the hint names that instead — an expired trial
+    /// must not read as locked when everyone is activated.
     fn trial_status_label(&self, cx: &App) -> Option<String> {
-        self.shared.online.read(cx).trial_days_left().map(|days| {
+        let online = self.shared.online.read(cx);
+        if online.global_activation_active_now() {
+            return Some(t("已由管理员全员激活").to_owned());
+        }
+        online.trial_days_left().map(|days| {
             if days > 0 {
                 tf("试用剩余 {days} 天", &[("days", days.to_string())])
             } else {

@@ -12,7 +12,8 @@ use eirvan_update::{
     AccountInfo, Activation, Announcement, AuthOutcome, BanInfo, BlacklistShareEntry, Client,
     CrashReport, Faq, Feedback, FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC, Heartbeat,
     IntegrityStatus, Level, LicenseTimeError, Manifest, Product, PushEvent, Release,
-    ServerAnnouncement, SupportInfo, TicketInfo, blacklist_ban, feature_override_allows,
+    ServerAnnouncement, SupportInfo, TicketInfo, blacklist_ban, entitlement_union,
+    feature_override_allows, global_activation_active,
     license_time_verdict, local_timezone, local_tz_offset_min, merge_server_announcements,
     os_description, paid_active, post_crash, post_feedback, post_feedback_outcome,
     post_feedback_reply_read, post_heartbeat_as, post_report, run_push_loop, trial_active,
@@ -196,6 +197,13 @@ pub struct UpdateCenter {
     trial_until_ms: Option<u64>,
     trial_days_left: Option<i64>,
     paid: bool,
+    /// Publisher's one-click activate-everyone switch (last
+    /// heartbeat/push verdict, persisted in State). A separate
+    /// entitlement layer: unioned in `is_activated`, never
+    /// merged into trial/paid, so switching it off restores
+    /// the device's own verdict untouched.
+    global_activation_enabled: bool,
+    global_activation_updated_ms: u64,
     support: SupportInfo,
     feature_overrides: std::collections::BTreeMap<String, bool>,
     /// Anonymous feature-usage counting switch (settings,
@@ -341,6 +349,8 @@ impl UpdateCenter {
             trial_until_ms: state.trial_until_ms,
             trial_days_left: state.trial_days_left,
             paid: state.paid,
+            global_activation_enabled: state.global_activation_enabled,
+            global_activation_updated_ms: state.global_activation_updated_ms,
             support: state.support,
             feature_overrides: state.feature_overrides,
             usage_stats_enabled: true,
@@ -596,6 +606,27 @@ impl UpdateCenter {
                 cx.notify();
                 self.heartbeat(cx);
             }
+            PushEvent::GlobalActivationChanged {
+                enabled,
+                updated_ms,
+            } => {
+                // Apply the broadcast verdict immediately so
+                // the flip lands without waiting a heartbeat
+                // cycle, then re-heartbeat to confirm it and
+                // re-anchor server time (the heartbeat answer
+                // stays the single source of truth).
+                if let Some(enabled) = enabled {
+                    self.global_activation_enabled = enabled;
+                    if updated_ms > 0 {
+                        self.global_activation_updated_ms = updated_ms;
+                    }
+                    *self.activation_cache.borrow_mut() = None;
+                    self.persist_license_state();
+                    self.status = self.restriction_status();
+                    cx.notify();
+                }
+                self.heartbeat(cx);
+            }
             PushEvent::ConfigChanged { .. } => {
                 // Min-version / rollout / announcement set or
                 // trial/support/overrides changed server-side:
@@ -647,6 +678,8 @@ impl UpdateCenter {
         state.trial_until_ms = self.trial_until_ms;
         state.trial_days_left = self.trial_days_left;
         state.paid = self.paid;
+        state.global_activation_enabled = self.global_activation_enabled;
+        state.global_activation_updated_ms = self.global_activation_updated_ms;
         state.support = self.support.clone();
         state.feature_overrides = self.feature_overrides.clone();
         state.consumed_license_ids = self.consumed_license_ids.clone();
@@ -1230,6 +1263,11 @@ impl UpdateCenter {
                     if let Some(tickets) = &status.tickets {
                         this.tickets = tickets.clone();
                     }
+                    if let Some((enabled, updated_ms)) = status.global_activation {
+                        this.global_activation_enabled = enabled;
+                        this.global_activation_updated_ms = updated_ms;
+                        *this.activation_cache.borrow_mut() = None;
+                    }
                     if let Some(reminder) = this.renewal_reminder_text() {
                         this.status = reminder.into();
                         cx.notify();
@@ -1256,6 +1294,8 @@ impl UpdateCenter {
                     state.trial_until_ms = this.trial_until_ms;
                     state.trial_days_left = this.trial_days_left;
                     state.paid = this.paid;
+                    state.global_activation_enabled = this.global_activation_enabled;
+                    state.global_activation_updated_ms = this.global_activation_updated_ms;
                     state.consumed_license_ids = this.consumed_license_ids.clone();
                     state.account_entitlement_anchor_ms = this.account_entitlement_anchor_ms;
                     state.support = this.support.clone();
@@ -1760,28 +1800,54 @@ impl UpdateCenter {
 
     /// Whether this device currently holds a valid activation.
     /// Without one, only `eirvan_update::BASIC_FEATURES` run.
-    /// A valid signed code, an unexpired server trial, a
-    /// server-side paid entitlement and an in-date open-API
-    /// grant all count — this is the one entitlement verdict
-    /// the command dispatch layer asks, so trial/paid/grant
-    /// can never bypass the feature switches (they only lift
-    /// the basic-only restriction, exactly like a code does).
+    /// A valid signed code, an account-bound license, an
+    /// unexpired server trial, a server-side paid entitlement,
+    /// an in-date open-API grant and the publisher's one-click
+    /// activate-everyone switch all count, unioned — this is
+    /// the one entitlement verdict the command dispatch layer
+    /// asks, so no source can bypass the feature switches
+    /// (they only lift the basic-only restriction, exactly
+    /// like a code does), and turning the global switch off
+    /// restores exactly the other sources' verdict.
     pub fn is_activated(&self, code: &str) -> bool {
-        if self.account_entitled() || self.server_entitlement_active() {
-            return true;
-        }
-        if self.grant_expires_ms > 0 {
-            // Server anchor + elapsed, with the same rollback /
-            // offline-grace rules as codes: judging against the
-            // frozen last server time would keep a grant alive
-            // forever offline.
-            if let Ok(now) = self.entitlement_now()
-                && now < self.grant_expires_ms
-            {
-                return true;
-            }
-        }
-        !code.trim().is_empty() && self.verify_activation(code).is_ok()
+        // Server anchor + elapsed, with the same rollback /
+        // offline-grace rules as codes: judging against the
+        // frozen last server time would keep a grant (or the
+        // cached global switch) alive forever offline.
+        let grant = self.grant_expires_ms > 0
+            && self
+                .entitlement_now()
+                .is_ok_and(|now| now < self.grant_expires_ms);
+        entitlement_union(
+            !code.trim().is_empty() && self.verify_activation(code).is_ok(),
+            self.account_entitled(),
+            self.server_entitlement_active(),
+            grant,
+            self.global_activation_active_now(),
+        )
+    }
+
+    /// Last server verdict of the one-click activate-everyone
+    /// switch (settings shows it as 「已由管理员全员激活」).
+    pub fn global_activation_enabled(&self) -> bool {
+        self.global_activation_enabled
+    }
+
+    /// When the publisher last flipped the switch (server ms,
+    /// 0 = never told).
+    pub fn global_activation_updated_ms(&self) -> u64 {
+        self.global_activation_updated_ms
+    }
+
+    /// Whether the global switch unlocks right now: cached
+    /// verdict on and still inside the offline grace (past it,
+    /// or with a rolled-back clock, it pauses until the next
+    /// heartbeat re-confirms — see `global_activation_active`).
+    pub fn global_activation_active_now(&self) -> bool {
+        global_activation_active(
+            self.global_activation_enabled,
+            &self.entitlement_now(),
+        )
     }
 
     /// Server-anchored effective now for entitlement expiry,

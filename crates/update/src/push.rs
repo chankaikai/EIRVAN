@@ -93,6 +93,15 @@ pub enum PushEvent {
     /// A build was disabled/enabled server-side: re-heartbeat
     /// now so the forced-upgrade verdict lands immediately.
     VersionDisabledChanged,
+    /// The publisher flipped the one-click activate-everyone
+    /// switch. `enabled` carries the new verdict so the host
+    /// applies it immediately (and still re-heartbeats to
+    /// confirm + re-anchor server time); `None` = the frame
+    /// carried no readable verdict, re-heartbeat only.
+    GlobalActivationChanged {
+        enabled: Option<bool>,
+        updated_ms: u64,
+    },
 }
 
 /// Parses one push frame. `None` for keepalive replies, unknown
@@ -169,6 +178,13 @@ pub fn parse_push_message(text: &str) -> Option<PushEvent> {
         "renewal_config" => Some(PushEvent::RenewalConfigChanged),
         "renewal_reminder" => Some(PushEvent::RenewalReminder {
             message: field("message").chars().take(200).collect(),
+        }),
+        "global_activation" => Some(PushEvent::GlobalActivationChanged {
+            enabled: value.get("enabled").and_then(|v| v.as_bool()),
+            updated_ms: value
+                .get("updated_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
         }),
         "maintenance" => Some(PushEvent::MaintenanceChanged),
         "version_disabled" => Some(PushEvent::VersionDisabledChanged),
@@ -422,6 +438,31 @@ mod tests {
         assert_eq!(
             parse_push_message(r#"{"type":"config_changed"}"#),
             Some(PushEvent::ConfigChanged { key: String::new() })
+        );
+        assert_eq!(
+            parse_push_message(
+                r#"{"type":"global_activation","enabled":true,"updated_ms":42}"#
+            ),
+            Some(PushEvent::GlobalActivationChanged {
+                enabled: Some(true),
+                updated_ms: 42,
+            })
+        );
+        assert_eq!(
+            parse_push_message(r#"{"type":"global_activation","enabled":false}"#),
+            Some(PushEvent::GlobalActivationChanged {
+                enabled: Some(false),
+                updated_ms: 0,
+            })
+        );
+        // Unreadable verdict: still an event (re-heartbeat to
+        // learn the truth), never a guessed on/off.
+        assert_eq!(
+            parse_push_message(r#"{"type":"global_activation","enabled":"yes"}"#),
+            Some(PushEvent::GlobalActivationChanged {
+                enabled: None,
+                updated_ms: 0,
+            })
         );
     }
 

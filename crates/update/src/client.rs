@@ -236,6 +236,20 @@ pub struct State {
     /// a signed activation code / unexpired trial.
     #[serde(default, skip_serializing_if = "is_false")]
     pub paid: bool,
+    /// Publisher's one-click activate-everyone switch, from the
+    /// last heartbeat (or its broadcast push). Persisted like
+    /// the trial snapshot so an offline reopen keeps the
+    /// verdict within the offline grace; the next heartbeat
+    /// replaces it wholesale, so switching it off server-side
+    /// restores this device's own code/account/trial verdict
+    /// exactly as it was. It is a separate layer on purpose:
+    /// it never rewrites `paid` / trial fields locally.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub global_activation_enabled: bool,
+    /// When the publisher last flipped the switch (server ms,
+    /// 0 = never told). Display/audit context only.
+    #[serde(default)]
+    pub global_activation_updated_ms: u64,
     #[serde(default, skip_serializing_if = "SupportInfo::is_empty")]
     pub support: SupportInfo,
     /// Server feature overrides (`feature_id -> enabled`). Only
@@ -434,6 +448,38 @@ pub fn trial_active(
         Some(until) => now_ms < until,
         None => trial_days_left.is_some_and(|days| days > 0),
     }
+}
+
+/// Whether the publisher's one-click activate-everyone switch
+/// currently unlocks pro features. The cached verdict rides
+/// the same server-anchored clock rules as a trial: within
+/// the offline grace (7 days from the last heartbeat) an
+/// offline reopen stays activated, past the grace — or with a
+/// rolled-back clock — it pauses until the next heartbeat
+/// re-confirms, so a switch turned off while this device was
+/// away cannot keep unlocking forever. `enabled` is the last
+/// server verdict; this never touches code/account/trial
+/// state, the host unions the layers.
+pub fn global_activation_active(
+    enabled: bool,
+    time_verdict: &Result<u64, LicenseTimeError>,
+) -> bool {
+    enabled && time_verdict.is_ok()
+}
+
+/// The one entitlement union the host asks: any single source
+/// (signed code, account-bound license, server trial/paid,
+/// open-API grant, global switch) unlocks, none of them
+/// vetoes another. Turning the global switch off therefore
+/// restores exactly the verdict the other sources give.
+pub fn entitlement_union(
+    code: bool,
+    account: bool,
+    server_trial_paid: bool,
+    grant: bool,
+    global_activation: bool,
+) -> bool {
+    code || account || server_trial_paid || grant || global_activation
 }
 
 /// Whether the server `paid` flag currently unlocks pro
@@ -1631,6 +1677,12 @@ pub struct LicenseStatus {
     pub version_disabled_message: String,
     /// Pending account deletion request time (0 = none).
     pub account_delete_requested_ms: u64,
+    /// One-click activate-everyone switch
+    /// (`global_activation:{enabled,updated_ms}`).
+    /// `None` = no field (old worker: keep the persisted
+    /// verdict); present-but-unreadable reads as off, never
+    /// as on — a malformed answer must not activate everyone.
+    pub global_activation: Option<(bool, u64)>,
 }
 
 impl LicenseStatus {
@@ -1850,6 +1902,18 @@ fn parse_license_status(value: &serde_json::Value) -> LicenseStatus {
             .pointer("/account/delete_requested_ms")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0),
+        global_activation: value.get("global_activation").map(|global| {
+            (
+                global
+                    .get("enabled")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
+                global
+                    .get("updated_ms")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+            )
+        }),
     }
 }
 
@@ -2204,6 +2268,8 @@ mod tests {
             trial_until_ms: Some(1_700_086_400_000),
             trial_days_left: Some(1),
             paid: true,
+            global_activation_enabled: true,
+            global_activation_updated_ms: 1_700_000_000_000,
             support: SupportInfo {
                 qq: "12345".into(),
                 ..SupportInfo::default()
@@ -2216,12 +2282,15 @@ mod tests {
         assert_eq!(back.trial_until_ms, state.trial_until_ms);
         assert_eq!(back.trial_days_left, Some(1));
         assert!(back.paid);
+        assert!(back.global_activation_enabled);
+        assert_eq!(back.global_activation_updated_ms, 1_700_000_000_000);
         assert_eq!(back.support.qq, "12345");
         assert_eq!(back.feature_overrides.get("history"), Some(&false));
         // Empty snapshot stays out of the file (old readers and
         // diffs stay clean) and still loads as empty.
         let empty = serde_json::to_string(&State::default()).unwrap();
         assert!(!empty.contains("trial_until_ms") && !empty.contains("support"));
+        assert!(!empty.contains("global_activation_enabled"));
     }
 
     #[test]
@@ -2706,6 +2775,73 @@ mod tests {
         assert!(!paid_active(true, Some(now), Some(5), now));
         assert!(!paid_active(true, None, Some(0), now));
         assert!(paid_active(true, None, Some(2), now));
+    }
+
+    #[test]
+    fn global_activation_parse_union_and_offline_grace() {
+        // Explicit on/off from the heartbeat.
+        let on = parse_license_status(&serde_json::json!({
+            "global_activation": {"enabled": true, "updated_ms": 42}
+        }));
+        assert_eq!(on.global_activation, Some((true, 42)));
+        let off = parse_license_status(&serde_json::json!({
+            "global_activation": {"enabled": false, "updated_ms": 43}
+        }));
+        assert_eq!(off.global_activation, Some((false, 43)));
+        // Old worker sends nothing: keep the persisted verdict.
+        let old = parse_license_status(&serde_json::json!({"ok": true}));
+        assert_eq!(old.global_activation, None);
+        // Present but malformed reads as off, never on.
+        for bad in [
+            serde_json::json!({"global_activation": {"enabled": "yes"}}),
+            serde_json::json!({"global_activation": {}}),
+            serde_json::json!({"global_activation": true}),
+            serde_json::json!({"global_activation": null}),
+        ] {
+            assert_eq!(
+                parse_license_status(&bad).global_activation,
+                Some((false, 0)),
+                "{bad}"
+            );
+        }
+        // Union: the switch alone unlocks, and switching it off
+        // restores exactly the other sources' verdict (code /
+        // account / trial-paid / grant each stand on their own).
+        assert!(entitlement_union(false, false, false, false, true));
+        assert!(!entitlement_union(false, false, false, false, false));
+        for source in 0..4 {
+            let mut flags = [false; 5];
+            flags[source] = true;
+            assert!(
+                entitlement_union(flags[0], flags[1], flags[2], flags[3], false),
+                "source {source} survives switch-off"
+            );
+        }
+        // Offline cache: cached on + within grace unlocks;
+        // grace expired or clock rolled back pauses until the
+        // next heartbeat re-confirms.
+        assert!(global_activation_active(true, &Ok(1_000)));
+        assert!(!global_activation_active(
+            true,
+            &Err(LicenseTimeError::GraceExpired)
+        ));
+        assert!(!global_activation_active(
+            true,
+            &Err(LicenseTimeError::ClockAnomaly)
+        ));
+        assert!(!global_activation_active(false, &Ok(1_000)));
+        // The grace verdict itself: 6 days after the last
+        // heartbeat still ok, 8 days is past the 7-day grace.
+        let day = 24 * 60 * 60 * 1000;
+        let server = 1_700_000_000_000;
+        assert!(license_time_verdict(
+            server + 6 * day, server, server, None, 0, None
+        )
+        .is_ok());
+        assert_eq!(
+            license_time_verdict(server + 8 * day, server, server, None, 0, None),
+            Err(LicenseTimeError::GraceExpired)
+        );
     }
 
     #[test]
