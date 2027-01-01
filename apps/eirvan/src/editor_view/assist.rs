@@ -487,9 +487,9 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .rounded_md()
+                    .rounded(px(design::radius::ROW))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.7))
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                     .child(
                         Button::new(("todo-check", index))
                             .ghost()
@@ -796,10 +796,10 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .rounded_md()
+                    .rounded(px(design::radius::ROW))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.7))
-                    .hover(|style| style.bg(cx.theme().muted.opacity(0.5)))
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+                    .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {

@@ -1,0 +1,157 @@
+//! EIRVAN design tokens — one visual language for every box.
+//!
+//! Direction (new skill set, 2027-01-01): a quiet writing desk.
+//! Character: calm, exact, a little warm. World: paper, ink and
+//! frosted glass matched to the theme. The document is the one
+//! bright element; every chrome surface stays quiet — opaque
+//! frosted popover colour, hairline border, one soft shadow,
+//! no gradient, no glow (folder fan / guide curl / music covers
+//! keep their material gradients by user rule).
+//!
+//! Radius ladder (nested surfaces concentric: inner ≈ outer −
+//! padding): control 8 · row 10 · card 12 · panel/menu 14 ·
+//! dialog/drawer 16 · pill only for intentional pills.
+//! Spacing on the 4px grid: panel padding 16, group gap 12,
+//! row gap 8, tight gap 4. Borders are hairlines: shell 0.72,
+//! inner row 0.55 of the theme border colour. Elevation by
+//! layer only: dialog/toast shadow_lg, menu/popover shadow_md,
+//! in-flow cards no shadow (hairline + surface step instead).
+//!
+//! Motion (emilkowalski rules): strong ease-out, durations by
+//! frequency — press 120ms, menu/popover 160ms, panel/dialog
+//! 220ms, drawer 260ms, toast 240ms; exits faster than entrances
+//! where an exit state exists; only opacity + offset (GPUI has
+//! no element scale, offset is the transform equivalent and is
+//! applied as margin on an absolutely-anchored shell so layout
+//! of siblings never moves). Reduced mode: fade only, shorter.
+//! Off / reduced-motion: end state immediately. Keyboard-first
+//! surfaces (command palette) do not animate at all.
+
+use super::*;
+
+/// Radius ladder, px.
+pub(super) mod radius {
+    pub const CONTROL: f32 = 8.;
+    pub const ROW: f32 = 10.;
+    pub const CARD: f32 = 12.;
+    pub const PANEL: f32 = 14.;
+    pub const DIALOG: f32 = 16.;
+}
+
+/// Hairline border alphas by layer.
+pub(super) mod hairline {
+    pub const SHELL: f32 = 0.72;
+    pub const ROW: f32 = 0.55;
+    pub const DIVIDER: f32 = 0.45;
+}
+
+/// Motion durations by frequency tier, ms (designed values;
+/// `motion_duration` scales them by animation mode).
+pub(super) mod duration {
+    pub const MENU: u64 = 160;
+    pub const PANEL: u64 = 220;
+    pub const DRAWER: u64 = 260;
+    pub const TOAST: u64 = 240;
+    pub const EXIT: u64 = 160;
+}
+
+/// Strong ease-out (emil `--ease-out: cubic-bezier(0.23,1,0.32,1)`
+/// approximated by its polynomial fit): fast start, long settle,
+/// never overshoots. Entrances and exits both use it; nothing
+/// in the chrome bounces.
+pub(super) fn ease_out_strong(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    1. - (1. - t).powf(3.2)
+}
+
+/// Drawer curve (iOS-like, emil `--ease-drawer`): even faster
+/// start for large surfaces sliding from an edge.
+pub(super) fn ease_drawer(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    1. - (1. - t).powf(4.)
+}
+
+/// Apply the shared floating-shell treatment to a div: opaque
+/// frosted popover surface, hairline border, panel radius,
+/// one soft shadow, occluded. `dialog` picks the dialog tier
+/// (larger radius + stronger shadow) over the panel tier.
+pub(super) fn floating_shell(div: gpui::Div, dialog: bool, cx: &App) -> gpui::Div {
+    div.rounded(px(if dialog {
+        radius::DIALOG
+    } else {
+        radius::PANEL
+    }))
+    .border_1()
+    .border_color(cx.theme().border.opacity(hairline::SHELL))
+    .bg(cx.theme().popover)
+    .text_color(cx.theme().popover_foreground)
+    .when(dialog, |this| this.shadow_lg())
+    .when(!dialog, |this| this.shadow_md())
+    .occlude()
+}
+
+/// Small icon chip for panel headers: the one place a tint of
+/// colour may live in the chrome (colourful mode), on a quiet
+/// muted tile so headers read as one family.
+pub(super) fn header_chip(
+    icon: gpui_kit_assets::IconName,
+    tint: Option<gpui::Hsla>,
+    cx: &App,
+) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(26.))
+        .rounded(px(radius::CONTROL))
+        .bg(cx.theme().muted.opacity(0.6))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            gpui_component::Icon::new(icon)
+                .small()
+                .text_color(tint.unwrap_or(cx.theme().muted_foreground)),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn radius_ladder_is_nested_and_ordered() {
+        assert!(radius::CONTROL < radius::ROW);
+        assert!(radius::ROW < radius::CARD);
+        assert!(radius::CARD < radius::PANEL);
+        assert!(radius::PANEL < radius::DIALOG);
+        // Concentric: panel 14 with 16 padding would go negative,
+        // so inner rows use the row tier, never the panel tier.
+        assert!(radius::ROW >= 4.);
+    }
+
+    #[test]
+    fn easings_land_without_overshoot() {
+        for ease in [ease_out_strong, ease_drawer] {
+            assert_eq!(ease(0.), 0.);
+            assert_eq!(ease(1.), 1.);
+            let mut previous = 0.;
+            for step in 0..=20 {
+                let value = ease(step as f32 / 20.);
+                assert!((0. ..=1.).contains(&value));
+                assert!(value >= previous);
+                previous = value;
+            }
+            // Strong ease-out: most of the travel happens early.
+            assert!(ease(0.5) > 0.8);
+        }
+    }
+
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn durations_follow_frequency_tiers() {
+        assert!(duration::MENU < duration::PANEL);
+        assert!(duration::PANEL <= duration::DRAWER);
+        assert!(duration::EXIT < duration::PANEL);
+        assert!(duration::DRAWER < 300);
+    }
+}

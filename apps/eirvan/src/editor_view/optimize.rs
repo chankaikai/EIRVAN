@@ -139,9 +139,9 @@ impl EditorView {
         v_flex()
             .w_full()
             .min_w_0()
-            .rounded_lg()
+            .rounded(px(design::radius::CARD))
             .border_1()
-            .border_color(cx.theme().border.opacity(0.7))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .child(
                 h_flex()
                     .id(id)
@@ -153,7 +153,7 @@ impl EditorView {
                     .tab_index(0)
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .focus_visible(move |style| style.border_color(ring))
                     .active(|style| style.opacity(0.8))
                     .on_key_down(cx.listener(
@@ -170,7 +170,7 @@ impl EditorView {
                     .gap_2()
                     .px_3()
                     .py_2()
-                    .hover(|style| style.bg(cx.theme().muted.opacity(0.45)))
+                    .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -225,7 +225,7 @@ impl EditorView {
                         .mb_2()
                         .pl_3()
                         .border_l_1()
-                        .border_color(cx.theme().border.opacity(0.7))
+                        .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                         .child(body),
                 )
             })
@@ -664,7 +664,7 @@ impl EditorView {
                 .w(px(230.))
                 .gap_1()
                 .p_3()
-                .rounded_lg()
+                .rounded(px(design::radius::CARD))
                 .border_1()
                 .border_color(if self.shared.settings().high_contrast {
                     cx.theme().foreground
@@ -728,7 +728,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(cx.theme().background.opacity(0.55))
+                .bg(gpui::black().opacity(0.35))
                 .occlude()
                 .child(
                     v_flex()
@@ -736,7 +736,7 @@ impl EditorView {
                         .max_w(px((self.viewport_w - 32.).max(300.)))
                         .gap_3()
                         .p_5()
-                        .rounded_2xl()
+                        .rounded(px(design::radius::DIALOG))
                         .border_1()
                         .border_color(cx.theme().border)
                         .bg(cx.theme().popover)

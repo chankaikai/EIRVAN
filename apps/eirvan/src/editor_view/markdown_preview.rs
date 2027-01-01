@@ -16,6 +16,7 @@
 //! paragraph like its rendered form and map clicks / split edits
 //! back to source offsets.
 
+use super::design;
 use std::collections::HashMap;
 
 use eirvan_document::{
@@ -895,7 +896,7 @@ fn sequence_element(diagram: &MermaidDiagram, theme: &Theme) -> gpui::AnyElement
                 .top(px(2.))
                 .w(px(col_w - 28.))
                 .h(px(head_h - 10.))
-                .rounded_lg()
+                .rounded(px(design::radius::CARD))
                 .border_1()
                 .border_color(theme.primary.opacity(0.55))
                 .bg(theme.popover)

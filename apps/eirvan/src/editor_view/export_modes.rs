@@ -13,6 +13,7 @@
 //! (RegisterHotKey) needs `unsafe` FFI, which the workspace forbids,
 //! so quick capture is an in-app shortcut + entries, not global.
 
+use super::design;
 use std::path::PathBuf;
 
 use eirvan_document::export::{
@@ -440,14 +441,17 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(cx.theme().background.opacity(0.6))
+                .bg(gpui::black().opacity(0.35))
                 .child(
                     v_flex()
                         .w(px(360.))
                         .gap_3()
                         .p_4()
-                        .rounded_lg()
+                        .rounded(px(design::radius::DIALOG))
+                        .border_1()
+                        .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                         .bg(cx.theme().popover)
+                        .shadow_lg()
                         .text_color(cx.theme().popover_foreground)
                         .child(
                             div()
@@ -624,14 +628,17 @@ impl EditorView {
                 .items_start()
                 .justify_center()
                 .pt(px(90.))
-                .bg(cx.theme().background.opacity(0.45))
+                .bg(gpui::black().opacity(0.35))
                 .child(
                     v_flex()
                         .w(px((self.viewport_w - 32.).clamp(300., 520.)))
                         .gap_3()
                         .p_4()
-                        .rounded_lg()
+                        .rounded(px(design::radius::DIALOG))
+                        .border_1()
+                        .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                         .bg(cx.theme().popover)
+                        .shadow_lg()
                         .text_color(cx.theme().popover_foreground)
                         .child(
                             h_flex()

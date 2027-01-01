@@ -94,32 +94,32 @@ pub(super) fn writing_shell(
     id: &'static str,
     width: f32,
     cx: &mut Context<EditorView>,
-) -> gpui::AnimationElement<gpui::Div> {
+) -> gpui::Div {
     // 面板弹性过渡： every overlay panel sharing this shell
     // rises in with a slight overshoot (motion.rs panel_pose);
     // reduced/off land immediately.
     // Colourful accents: the shell render already synced the
     // setting+remote gate into dialog_chrome; do not overwrite
     // it with the setting alone here.
-    let shell = v_flex()
-        .absolute()
-        .top(px(64.))
-        .right(px(16.))
-        .w(px(width.min((view.viewport_w - 32.).max(300.))))
-        .max_h(px((view.viewport_h - 110.).max(280.)))
-        .gap_2()
-        .p_3()
-        .rounded_xl()
-        .border_1()
-        .border_color(cx.theme().border)
-        // Opaque flat frosted popover colour, no gradient.
-        // Never translucent — text behind must not show through.
-        .bg(cx.theme().popover)
-        .text_color(cx.theme().popover_foreground)
-        .shadow_lg()
-        .overflow_hidden()
-        .occlude();
-    view.panel_motion(format!("writing-shell-{id}"), shell, cx)
+    // One floating-shell treatment for every tool panel
+    // (design.rs): panel radius, hairline border, opaque
+    // frosted surface, one soft shadow. 16px padding, 12px
+    // group gap — content groups read as groups.
+    let shell = design::floating_shell(
+        v_flex()
+            .absolute()
+            .top(px(64.))
+            .right(px(16.))
+            .w(px(width.min((view.viewport_w - 32.).max(300.))))
+            .max_h(px((view.viewport_h - 110.).max(280.)))
+            .gap_3()
+            .p_4()
+            .overflow_hidden(),
+        false,
+        cx,
+    );
+    let _ = (view, id);
+    shell
 }
 
 pub(super) fn panel_header(
@@ -134,6 +134,9 @@ pub(super) fn panel_header(
         .items_center()
         .gap_2()
         .min_w_0()
+        .pb_2()
+        .border_b_1()
+        .border_color(cx.theme().border.opacity(design::hairline::DIVIDER))
         // Title bar drags the whole dialog (unified chrome);
         // the close button stops propagation via its own click.
         .when_some(drag_key, |this, key| {
@@ -152,13 +155,11 @@ pub(super) fn panel_header(
                 }),
             )
         })
-        .child(
-            gpui_component::Icon::new(icon)
-                .small()
-                .when_some(super::dialog_chrome::colorful_tint(title), |this, color| {
-                    this.text_color(color)
-                }),
-        )
+        .child(design::header_chip(
+            icon,
+            super::dialog_chrome::colorful_tint(title),
+            cx,
+        ))
         .child(
             div()
                 .flex_1()
@@ -166,6 +167,7 @@ pub(super) fn panel_header(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .text_sm()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(title),
         )
@@ -1098,9 +1100,9 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .rounded_md()
+                    .rounded(px(design::radius::ROW))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.7))
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                     .child(
                         gpui_component::Icon::new(gpui_kit_assets::IconName::LayoutTemplate)
                             .small(),
@@ -1324,8 +1326,8 @@ impl EditorView {
                     .items_center()
                     .gap_1()
                     .p_1()
-                    .rounded_md()
-                    .hover(|style| style.bg(cx.theme().muted.opacity(0.5)))
+                    .rounded(px(design::radius::ROW))
+                    .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
@@ -1456,10 +1458,10 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .rounded_md()
+                    .rounded(px(design::radius::ROW))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.7))
-                    .hover(|style| style.bg(cx.theme().muted.opacity(0.5)))
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+                    .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
@@ -1634,9 +1636,9 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .rounded_md()
+                    .rounded(px(design::radius::ROW))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.7))
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                     .child(
                         gpui_component::Icon::new(if is_dir {
                             gpui_kit_assets::IconName::Folder
@@ -1802,10 +1804,10 @@ impl EditorView {
                         .items_center()
                         .gap_2()
                         .p_2()
-                        .rounded_md()
+                        .rounded(px(design::radius::ROW))
                         .border_1()
-                        .border_color(cx.theme().border.opacity(0.7))
-                        .hover(|style| style.bg(cx.theme().muted.opacity(0.5)))
+                        .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+                        .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {

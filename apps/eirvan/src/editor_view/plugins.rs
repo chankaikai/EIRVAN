@@ -367,9 +367,9 @@ impl EditorView {
             let mut card = v_flex()
                 .gap_1()
                 .p_2()
-                .rounded_lg()
+                .rounded(px(design::radius::CARD))
                 .border_1()
-                .border_color(cx.theme().border.opacity(0.7))
+                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                 .child(
                     h_flex()
                         .items_center()

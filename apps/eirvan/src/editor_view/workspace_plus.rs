@@ -750,7 +750,7 @@ impl EditorView {
                             .gap_2()
                             .px_2()
                             .py_1()
-                            .rounded_md()
+                            .rounded(px(design::radius::ROW))
                             .when(applied, |this| this.bg(cx.theme().accent))
                             .child(
                                 div()
@@ -1296,7 +1296,7 @@ impl EditorView {
                 this.child(
                     div()
                         .p_2()
-                        .rounded_md()
+                        .rounded(px(design::radius::ROW))
                         .bg(cx.theme().accent)
                         .text_sm()
                         .child(t("按下新的组合键（Esc 取消，需要带 Ctrl/Alt/Win，F 键可单独用）")),
@@ -1332,7 +1332,7 @@ impl EditorView {
                                     .gap_2()
                                     .px_2()
                                     .py_1()
-                                    .rounded_md()
+                                    .rounded(px(design::radius::ROW))
                                     .when(recording, |this| this.bg(cx.theme().accent))
                                     .child(
                                         div()
@@ -1664,7 +1664,7 @@ impl EditorView {
                                 v_flex()
                                     .gap_0p5()
                                     .p_2()
-                                    .rounded_md()
+                                    .rounded(px(design::radius::ROW))
                                     .border_1()
                                     .border_color(cx.theme().border)
                                     .child(
@@ -1879,7 +1879,7 @@ impl EditorView {
                             .items_start()
                             .gap_2()
                             .p_2()
-                            .rounded_md()
+                            .rounded(px(design::radius::ROW))
                             .border_1()
                             .border_color(if item.error {
                                 cx.theme().danger

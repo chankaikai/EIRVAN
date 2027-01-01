@@ -19,7 +19,7 @@ fn swatch(value: &str) -> gpui::AnyElement {
         .flex_none()
         .w(px(22.))
         .h(px(22.))
-        .rounded_md()
+        .rounded(px(design::radius::ROW))
         .border_1()
         .border_color(gpui::Rgba {
             r: 0.5,
@@ -145,9 +145,9 @@ impl EditorView {
             let mut card = v_flex()
                 .gap_1()
                 .p_2()
-                .rounded_lg()
+                .rounded(px(design::radius::CARD))
                 .border_1()
-                .border_color(cx.theme().border.opacity(0.7))
+                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                 .child(
                     h_flex()
                         .items_center()
@@ -534,9 +534,9 @@ impl EditorView {
             let card = v_flex()
                 .gap_1()
                 .p_2()
-                .rounded_lg()
+                .rounded(px(design::radius::CARD))
                 .border_1()
-                .border_color(cx.theme().border.opacity(0.7))
+                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                 .child(
                     h_flex()
                         .items_center()

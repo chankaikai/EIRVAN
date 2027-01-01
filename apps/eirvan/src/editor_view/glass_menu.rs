@@ -277,9 +277,9 @@ const SUBMENU_WIDTH: f32 = 208.;
 /// menus opened near the bottom ran off-screen). With fixed
 /// heights the panel height below is exact, so flipping/clamping
 /// and the scroll cap can be trusted.
-const MENU_ROW_H: f32 = 24.;
-const MENU_SEPARATOR_H: f32 = 7.;
-const MENU_PANEL_PAD: f32 = 4.;
+const MENU_ROW_H: f32 = 28.;
+const MENU_SEPARATOR_H: f32 = 9.;
+const MENU_PANEL_PAD: f32 = 6.;
 
 fn menu_entry_height(entry: &MenuEntry) -> f32 {
     match entry {
@@ -1829,8 +1829,8 @@ impl EditorView {
                     .justify_start()
                     .gap_1p5()
                     .px(px(10.))
-                    .rounded_md()
-                    .text_size(px(12.))
+                    .rounded(px(design::radius::CONTROL))
+                    .text_size(px(13.))
                     .line_height(px(16.))
                     .text_left()
                     .text_color(cx.theme().popover_foreground)
@@ -1925,8 +1925,8 @@ impl EditorView {
                 .justify_start()
                 .gap_1p5()
                 .px(px(10.))
-                .rounded_md()
-                .text_size(px(12.))
+                .rounded(px(design::radius::CONTROL))
+                .text_size(px(13.))
                 .line_height(px(16.))
                 .text_left()
                 .text_color(cx.theme().popover_foreground)
@@ -2018,16 +2018,16 @@ impl EditorView {
                 self.glass_menu_row(entry, index, in_submenu, highlight == Some(index), cx)
             })
             .collect();
-        div()
+        let panel = div()
             .id(id)
             .absolute()
             .left(px(x))
             .top(px(y))
             .w(px(width))
             .h(px(height))
-            .rounded_lg()
+            .rounded(px(design::radius::PANEL))
             .border_1()
-            .border_color(theme.foreground.opacity(0.12))
+            .border_color(theme.border.opacity(design::hairline::SHELL))
             .bg(theme.popover)
             .shadow_md()
             .overflow_hidden()
@@ -2050,7 +2050,7 @@ impl EditorView {
                 theme.primary.opacity(0.18),
                 theme.popover,
                 0.35,
-                10.,
+                design::radius::PANEL,
             ))
             .child(
                 div()
@@ -2074,7 +2074,10 @@ impl EditorView {
                     .track_scroll(scroll)
                     .p(px(MENU_PANEL_PAD))
                     .children(rows),
-            )
+            );
+        // 160ms anchored entrance (design::duration::MENU);
+        // submenu swaps keep the same id, so they do not replay.
+        self.menu_motion(format!("{id}-motion"), panel, cx)
             .into_any_element()
     }
 
@@ -2338,9 +2341,9 @@ mod tests {
                 current: None,
             },
         ];
-        // 24 + 7 + 24 + 24 rows, 4px padding ×2, 1px border ×2.
-        assert_eq!(menu_panel_height(&entries), 89.);
-        assert_eq!(menu_panel_height(&[]), 10.);
+        // 28 + 9 + 28 + 28 rows, 6px padding ×2, 1px border ×2.
+        assert_eq!(menu_panel_height(&entries), 107.);
+        assert_eq!(menu_panel_height(&[]), 14.);
     }
 
     #[test]

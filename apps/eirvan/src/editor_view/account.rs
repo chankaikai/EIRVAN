@@ -607,6 +607,7 @@ impl EditorView {
             .w(px(size))
             .h(px(size))
             .rounded_full()
+            // Brand mint letter avatar (theme-independent).
             .bg(rgb(0x0f7a57))
             .text_color(rgb(0xffffff))
             .font_weight(gpui::FontWeight::SEMIBOLD)

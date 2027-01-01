@@ -982,7 +982,7 @@ impl EditorView {
                     .w(px(size))
                     .h(px(size))
                     .flex_none()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .overflow_hidden()
                     .child(
                         gpui::img(path)
@@ -1040,7 +1040,7 @@ impl EditorView {
             .w(px(size))
             .h(px(size))
             .flex_none()
-            .rounded_lg()
+            .rounded(px(design::radius::CARD))
             .bg(linear_gradient(
                 angle,
                 linear_color_stop(color_a, 0.),
@@ -1106,9 +1106,9 @@ impl EditorView {
             .overflow_y_scroll()
             .gap_3()
             .p_3()
-            .rounded_2xl()
+            .rounded(px(design::radius::DIALOG))
             .border_1()
-            .border_color(cx.theme().border.opacity(0.7))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(cx.theme().popover)
             .text_color(cx.theme().popover_foreground);
 
@@ -1116,7 +1116,7 @@ impl EditorView {
         let mut now = v_flex()
             .gap_2()
             .p_3()
-            .rounded_xl()
+            .rounded(px(design::radius::PANEL))
             .bg(cx.theme().muted.opacity(0.55));
         let (now_title, now_artist) = match current_track {
             Some(track) => (t_owned_title(track), track.artist.clone()),
@@ -1387,7 +1387,7 @@ impl EditorView {
                     .w(px(92.))
                     .gap_1()
                     .p_1p5()
-                    .rounded_xl()
+                    .rounded(px(design::radius::PANEL))
                     .border_1()
                     .border_color(if is_selected {
                         cx.theme().primary
@@ -1429,9 +1429,9 @@ impl EditorView {
                 .w(px(92.))
                 .gap_1()
                 .p_1p5()
-                .rounded_xl()
+                .rounded(px(design::radius::PANEL))
                 .border_1()
-                .border_color(cx.theme().border.opacity(0.6))
+                .border_color(cx.theme().border.opacity(design::hairline::ROW))
                 .items_center()
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1441,7 +1441,7 @@ impl EditorView {
                     div()
                         .w(px(76.))
                         .h(px(76.))
-                        .rounded_lg()
+                        .rounded(px(design::radius::CARD))
                         .bg(cx.theme().muted.opacity(0.5))
                         .flex()
                         .items_center()
@@ -1639,7 +1639,7 @@ impl EditorView {
                             .w(px(64.))
                             .gap_0p5()
                             .p_1()
-                            .rounded_lg()
+                            .rounded(px(design::radius::CARD))
                             .border_1()
                             .border_color(if is_current {
                                 cx.theme().primary
@@ -1672,9 +1672,9 @@ impl EditorView {
                         .w(px(64.))
                         .gap_0p5()
                         .p_1()
-                        .rounded_lg()
+                        .rounded(px(design::radius::CARD))
                         .border_1()
-                        .border_color(cx.theme().border.opacity(0.6))
+                        .border_color(cx.theme().border.opacity(design::hairline::ROW))
                         .items_center()
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1684,7 +1684,7 @@ impl EditorView {
                             div()
                                 .w(px(52.))
                                 .h(px(52.))
-                                .rounded_lg()
+                                .rounded(px(design::radius::CARD))
                                 .bg(cx.theme().muted.opacity(0.5))
                                 .flex()
                                 .items_center()
@@ -1739,7 +1739,7 @@ impl EditorView {
                         .items_center()
                         .gap_2()
                         .p_1p5()
-                        .rounded_lg()
+                        .rounded(px(design::radius::CARD))
                         .bg(if is_current {
                             cx.theme().primary.opacity(0.12)
                         } else {
@@ -1839,7 +1839,7 @@ impl EditorView {
             v_flex()
                 .gap_1()
                 .p_3()
-                .rounded_xl()
+                .rounded(px(design::radius::PANEL))
                 .bg(cx.theme().muted.opacity(0.45))
                 .child(
                     div()

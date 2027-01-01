@@ -31,6 +31,7 @@ use crate::dock_panels::{
 mod account;
 mod assist;
 mod delete_particles;
+mod design;
 mod desk;
 mod dialog_chrome;
 mod export_modes;
@@ -12461,7 +12462,7 @@ impl EditorView {
                     .gap_1()
                     .px_2()
                     .py_0p5()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .bg(self.glass_panel_bg(cx))
                     .child(
                         div()
@@ -12989,7 +12990,7 @@ impl EditorView {
                         .text_size(px(15.))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(cx.theme().foreground)
-                        .hover(|style| style.bg(cx.theme().muted.opacity(0.95)))
+                        .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
@@ -13249,7 +13250,7 @@ impl EditorView {
             .gap_1()
             .px_2()
             .py_1()
-            .rounded_lg()
+            .rounded(px(design::radius::CARD))
             .text_sm()
             .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
             .on_mouse_down(
@@ -13293,9 +13294,9 @@ impl EditorView {
             .max_h(px(360.))
             .gap_0p5()
             .p_2()
-            .rounded_xl()
+            .rounded(px(design::radius::PANEL))
             .border_1()
-            .border_color(cx.theme().border.opacity(0.7))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(cx.theme().popover.opacity(1.))
             .shadow_md();
         let feature_on = self.feature(
@@ -15891,9 +15892,9 @@ impl EditorView {
         v_flex()
             .mx_2()
             .mt_1()
-            .rounded_xl()
+            .rounded(px(design::radius::PANEL))
             .border_1()
-            .border_color(cx.theme().border.opacity(0.7))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(cx.theme().popover.opacity({
                 // Options-tabs region over a custom background:
                 // opacity sets see-through, blur whitens toward
@@ -16207,7 +16208,7 @@ impl EditorView {
                     .min_w(px(140.))
                     .px_2()
                     .py_1()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .border_1()
                     .border_color(cx.theme().danger.opacity(0.8))
                     .bg(cx.theme().popover)
@@ -16574,7 +16575,7 @@ impl EditorView {
                             .h(px(18.))
                             .rounded_full()
                             .border_1()
-                            .border_color(cx.theme().border.opacity(0.8))
+                            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                             .bg(cx.theme().popover)
                             .shadow_sm(),
                     ),
@@ -16691,7 +16692,7 @@ impl EditorView {
             .top(px(h * 0.10))
             .w(px(w))
             .h(px(h * 0.90))
-            .rounded_xl()
+            .rounded(px(design::radius::PANEL))
             .border_1()
             .border_color(fan_glass::opaque_mix(popover, tint, 0.45))
             .bg(linear_gradient(
@@ -16748,7 +16749,7 @@ impl EditorView {
             .top(px(h * 0.24))
             .w(px(w))
             .h(px(h * 0.76))
-            .rounded_xl()
+            .rounded(px(design::radius::PANEL))
             .border_1()
             .border_color(fan_glass::opaque_mix(popover, tint, 0.25))
             .bg(linear_gradient(
@@ -17138,7 +17139,7 @@ impl EditorView {
         // Flat paper colour (a whisper of the file tint mixed
         // in), no top-to-bottom gradient.
         let paper_color = fan_glass::opaque_mix(cx.theme().popover, tint, 0.04);
-        let border = cx.theme().border.opacity(0.75);
+        let border = cx.theme().border.opacity(design::hairline::SHELL);
         div()
             .relative()
             .w(px(width))
@@ -17397,7 +17398,7 @@ impl EditorView {
             .items_center()
             .gap(px(4. * scale))
             .p(px(4. * scale))
-            .rounded_xl()
+            .rounded(px(design::radius::PANEL))
             .when(cut, |this| this.opacity(0.45))
             // Selection shows as background + shadow only, never
             // an outer frame (rubber-band included). Hover is
@@ -17603,7 +17604,7 @@ impl EditorView {
             .px_2()
             .py(px(4. * scale))
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.55))
+            .border_color(cx.theme().border.opacity(design::hairline::ROW))
             .text_size(px((12. * scale).clamp(12., 18.)))
             .text_color(cx.theme().muted_foreground)
             .on_mouse_down(
@@ -17662,7 +17663,7 @@ impl EditorView {
                 .track_focus(&column_focus)
                 .tab_index(0)
                 .tab_stop(group == 0)
-                .rounded_md()
+                .rounded(px(design::radius::ROW))
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .focus_visible(move |style| style.border_color(ring))
@@ -17924,7 +17925,7 @@ impl EditorView {
             .items_center()
             .px_2()
             .py(px(4. * scale))
-            .rounded_lg()
+            .rounded(px(design::radius::CARD))
             .when(cut, |this| this.opacity(0.45))
             // Selected = background + shadow only, no outer frame;
             // hover deepens a selected row instead of covering it.
@@ -18541,7 +18542,7 @@ impl EditorView {
                 .when(card_selected, |this| {
                     // Selected = tint only, no outer frame; the
                     // pocket's own shadow stays the single layer.
-                    this.rounded_xl()
+                    this.rounded(px(design::radius::PANEL))
                         .bg(gpui::Hsla::from(rgb(0x0a84ff)).opacity(0.30))
                 })
                 // Demo: the front pocket sinks 10px and scales to
@@ -18620,7 +18621,9 @@ impl EditorView {
                                                         .rounded_full()
                                                         .border_1()
                                                         .border_color(
-                                                            cx.theme().border.opacity(0.8),
+                                                            cx.theme()
+                                                                .border
+                                                                .opacity(design::hairline::SHELL),
                                                         )
                                                         .bg(rgb(hex)),
                                                 )
@@ -18731,7 +18734,9 @@ impl EditorView {
                                     .px_1()
                                     .rounded_full()
                                     .border_1()
-                                    .border_color(cx.theme().border.opacity(0.8))
+                                    .border_color(
+                                        cx.theme().border.opacity(design::hairline::SHELL),
+                                    )
                                     .bg(cx.theme().popover)
                                     .flex()
                                     .items_center()
@@ -18813,9 +18818,9 @@ impl EditorView {
             .overflow_y_scroll()
             .gap_3()
             .p_4()
-            .rounded_2xl()
+            .rounded(px(design::radius::DIALOG))
             .border_1()
-            .border_color(cx.theme().popover.opacity(0.85))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(self.glass_panel_bg(cx))
             .shadow_md()
             .child(
@@ -18915,9 +18920,9 @@ impl EditorView {
             .px_4()
             .pt_1()
             .pb_4()
-            .rounded_2xl()
+            .rounded(px(design::radius::DIALOG))
             .border_1()
-            .border_color(cx.theme().popover.opacity(0.85))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(self.glass_panel_bg(cx))
             .shadow_md()
             .child({
@@ -19350,9 +19355,9 @@ impl EditorView {
             }))
             .gap_1()
             .p_3()
-            .rounded_2xl()
+            .rounded(px(design::radius::DIALOG))
             .border_1()
-            .border_color(cx.theme().popover.opacity(0.85))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(self.glass_panel_bg(cx))
             .shadow_md()
             .child(
@@ -19432,9 +19437,9 @@ impl EditorView {
             }))
             .gap_1()
             .p_3()
-            .rounded_2xl()
+            .rounded(px(design::radius::DIALOG))
             .border_1()
-            .border_color(cx.theme().popover.opacity(0.85))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(self.glass_panel_bg(cx))
             .shadow_md();
         if headings.is_empty() {
@@ -19493,9 +19498,9 @@ impl EditorView {
             .overflow_y_scroll()
             .gap_1()
             .p_3()
-            .rounded_2xl()
+            .rounded(px(design::radius::DIALOG))
             .border_1()
-            .border_color(cx.theme().popover.opacity(0.85))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(self.glass_panel_bg(cx))
             .shadow_md();
         if annotations.is_empty() {
@@ -19521,12 +19526,12 @@ impl EditorView {
                     .id(("annotation", id.as_u128() as usize))
                     .gap_0p5()
                     .p_2()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .border_1()
                     .border_color(if located {
                         cx.theme().primary
                     } else {
-                        cx.theme().border.opacity(0.7)
+                        cx.theme().border.opacity(design::hairline::SHELL)
                     })
                     .bg(cx.theme().popover.opacity(0.6))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -19587,9 +19592,9 @@ impl EditorView {
             .flex_none()
             .gap_2()
             .p_3()
-            .rounded_2xl()
+            .rounded(px(design::radius::DIALOG))
             .border_1()
-            .border_color(cx.theme().popover.opacity(0.85))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(self.glass_panel_bg(cx))
             .shadow_md()
             .when(history && self.show_history, |this| {
@@ -19628,8 +19633,8 @@ impl EditorView {
                     .gap_2()
                     .px_2()
                     .py_1()
-                    .rounded_lg()
-                    .hover(|style| style.bg(cx.theme().muted.opacity(0.6)))
+                    .rounded(px(design::radius::ROW))
+                    .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
@@ -19655,11 +19660,11 @@ impl EditorView {
                     .gap_2()
                     .px_2()
                     .py_1()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .when(index == self.active, |this| {
                         this.bg(cx.theme().primary.opacity(0.16))
                     })
-                    .hover(|style| style.bg(cx.theme().muted.opacity(0.6)))
+                    .hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
@@ -19709,12 +19714,12 @@ impl EditorView {
                         .max_h(px(420.))
                         .overflow_y_scroll()
                         .gap_0p5()
-                        .p_2()
-                        .rounded_2xl()
+                        .p_1p5()
+                        .rounded(px(design::radius::PANEL))
                         .border_1()
-                        .border_color(cx.theme().border.opacity(0.5))
+                        .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                         .bg(cx.theme().popover)
-                        .shadow_lg()
+                        .shadow_md()
                         .child(
                             div()
                                 .px_2()
@@ -19861,7 +19866,7 @@ impl EditorView {
                     .h(px(18.))
                     .rounded_full()
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.6))
+                    .border_color(cx.theme().border.opacity(design::hairline::ROW))
                     .bg(cx.theme().popover)
                     .shadow_sm(),
             );
@@ -20036,7 +20041,7 @@ impl EditorView {
                         .overflow_hidden()
                         .gap_3()
                         .p_4()
-                        .rounded_2xl()
+                        .rounded(px(design::radius::DIALOG))
                         .border_1()
                         .border_color(cx.theme().border)
                         .bg(cx.theme().popover)
@@ -20053,7 +20058,7 @@ impl EditorView {
                                 .relative()
                                 .w_full()
                                 .h(px(240.))
-                                .rounded_xl()
+                                .rounded(px(design::radius::PANEL))
                                 .overflow_hidden()
                                 .bg(cx.theme().muted.opacity(0.5))
                                 .on_mouse_down(
@@ -20105,7 +20110,7 @@ impl EditorView {
                                         .h(gpui::relative(draft[3]))
                                         .border_2()
                                         .border_color(cx.theme().primary)
-                                        .rounded_lg()
+                                        .rounded(px(design::radius::CARD))
                                         .bg(cx.theme().primary.opacity(0.12))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -20198,7 +20203,7 @@ impl EditorView {
                 .h(px(30.))
                 .items_center()
                 .justify_center()
-                .rounded_lg()
+                .rounded(px(design::radius::CARD))
                 .border_2()
                 .border_color(cx.theme().primary)
                 .bg(cx.theme().primary.opacity(0.16))
@@ -20324,16 +20329,16 @@ impl EditorView {
                     .py_1()
                     // Rounded rectangle on all four corners (the
                     // old top-only rounding read as a trapezoid).
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.45))
+                    .border_color(cx.theme().border.opacity(design::hairline::ROW))
                     .bg(if active {
                         cx.theme().popover.opacity(0.95)
                     } else {
                         cx.theme().muted.opacity(0.45)
                     })
                     .when(!active, |this| {
-                        this.hover(|style| style.bg(cx.theme().muted.opacity(0.8)))
+                        this.hover(|style| style.bg(cx.theme().muted.opacity(0.55)))
                     })
                     .on_mouse_down(
                         MouseButton::Left,
@@ -20513,9 +20518,9 @@ impl EditorView {
                     .gap_1()
                     .px_2()
                     .py_1()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.45))
+                    .border_color(cx.theme().border.opacity(design::hairline::ROW))
                     .shadow_sm()
                     .bg(if self.folder_active {
                         cx.theme().popover.opacity(0.95)
@@ -20575,7 +20580,7 @@ impl EditorView {
             .relative()
             .w_full()
             .when(drop_target, |this| {
-                this.rounded_lg()
+                this.rounded(px(design::radius::CARD))
                     .border_2()
                     .border_color(cx.theme().primary.opacity(0.75))
                     .bg(cx.theme().primary.opacity(0.07))
@@ -20851,7 +20856,7 @@ impl EditorView {
             .p_0p5()
             .rounded_full()
             .border_1()
-            .border_color(cx.theme().border.opacity(0.8))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(cx.theme().popover)
             .shadow_sm()
             .child(self.source_segment("source-only", t("仅源码"), false, cx))
@@ -21068,10 +21073,13 @@ impl EditorView {
                 .px_2()
                 .py_1()
                 .when(highlighted.contains(&block_id), |this| {
-                    this.rounded_lg().bg(theme.warning.opacity(0.22))
+                    this.rounded(px(design::radius::CARD))
+                        .bg(theme.warning.opacity(0.22))
                 })
                 .when(located_block == Some(block_id), |this| {
-                    this.rounded_lg().border_1().border_color(theme.primary)
+                    this.rounded(px(design::radius::CARD))
+                        .border_1()
+                        .border_color(theme.primary)
                 })
                 .when(editable, |this| {
                     let weak = weak.clone();
@@ -21416,7 +21424,7 @@ impl EditorView {
                         .relative()
                         .w(px(92.))
                         .h(px(62.))
-                        .rounded_xl()
+                        .rounded(px(design::radius::PANEL))
                         .border_2()
                         .border_color(if selected { primary } else { border })
                         .bg(surface)
@@ -22155,7 +22163,7 @@ impl EditorView {
             .bottom(px(44.))
             .w(px(width))
             .occlude()
-            .rounded_br_2xl()
+            .rounded_br(px(design::radius::DIALOG))
             .border_r_1()
             .border_b_1()
             .border_color(if high_contrast {
@@ -23563,12 +23571,7 @@ impl EditorView {
         // motion_duration, landing straight at rest.
         let seq = self.settings_open_seq;
         Some(
-            drawer
-                .with_animation(
-                    ("settings-drawer-slide", seq),
-                    gpui::Animation::new(self.motion_duration(280, cx)),
-                    move |element, t| element.ml(px(-(1. - t) * width)).opacity(0.4 + 0.6 * t),
-                )
+            self.drawer_motion(("settings-drawer-slide", seq), drawer, -width, cx)
                 .into_any_element(),
         )
     }
@@ -23949,7 +23952,7 @@ impl EditorView {
                         .max_w(px((self.viewport_w - 32.).max(300.)))
                         .gap_3()
                         .p_6()
-                        .rounded_2xl()
+                        .rounded(px(design::radius::DIALOG))
                         .border_1()
                         .border_color(cx.theme().danger.opacity(0.5))
                         .bg(cx.theme().popover)
@@ -24013,6 +24016,7 @@ impl EditorView {
                     note
                 },
                 t("点「退出登录」后可用基本功能与本机激活码；如有疑问请联系发布者。点「保存全部」保存未保存的文档，窗口可以正常关闭。"),
+                true,
                 false,
                 true,
                 cx,
@@ -24025,6 +24029,7 @@ impl EditorView {
                 t("你的网络所在地区不在发布者的服务范围内，已激活也不例外。切换网络后点「重新检查」；点「保存全部」保存未保存的文档，窗口可以正常关闭，设置仍可打开，也可以点「退出程序」。"),
                 false,
                 false,
+                false,
                 cx,
             ));
         }
@@ -24033,6 +24038,7 @@ impl EditorView {
                 t("需要升级后继续使用"),
                 message,
                 t("点「检查更新」到设置「更新」下载新版本；点「保存全部」保存未保存的文档，窗口可以正常关闭。"),
+                false,
                 true,
                 false,
                 cx,
@@ -24047,6 +24053,7 @@ impl EditorView {
                     message
                 },
                 t("点「检查更新」到设置「更新」安装最新版，装好重启即可；点「保存全部」保存未保存的文档，窗口可以正常关闭。"),
+                false,
                 true,
                 false,
                 cx,
@@ -24065,6 +24072,7 @@ impl EditorView {
                     message
                 },
                 t("维护期间编辑等功能暂时受限；点「保存全部」保存未保存的文档，窗口可以正常关闭，设置、检查更新和反馈仍可用。稍后点「重新检查」。"),
+                false,
                 true,
                 false,
                 cx,
@@ -24075,6 +24083,7 @@ impl EditorView {
                 t("软件文件校验不通过"),
                 t("这份软件与发布者签名清单里的正式版不一致，疑似被篡改或文件已损坏。").to_owned(),
                 t("请从官网重新下载安装正式版；不要使用来历不明的安装包。点「保存全部」保存未保存的文档，窗口可以正常关闭，设置仍可打开。"),
+                true,
                 true,
                 false,
                 cx,
@@ -24087,11 +24096,13 @@ impl EditorView {
     /// screens (same surface language as the banned screen):
     /// copy-device-code for appeals plus a recheck that re-runs
     /// the integrity verdict and the heartbeat.
+    #[allow(clippy::too_many_arguments)]
     fn notice_overlay(
         &self,
         title: &'static str,
         message: String,
         hint: &'static str,
+        danger: bool,
         show_update: bool,
         show_logout: bool,
         cx: &mut Context<Self>,
@@ -24110,9 +24121,13 @@ impl EditorView {
                     .max_w(px((self.viewport_w - 32.).max(300.)))
                     .gap_3()
                     .p_6()
-                    .rounded_2xl()
+                    .rounded(px(design::radius::DIALOG))
                     .border_1()
-                    .border_color(cx.theme().danger.opacity(0.5))
+                    .border_color(if danger {
+                        cx.theme().danger.opacity(0.5)
+                    } else {
+                        cx.theme().border.opacity(design::hairline::SHELL)
+                    })
                     .bg(cx.theme().popover)
                     .text_color(cx.theme().popover_foreground)
                     .shadow_lg()
@@ -24120,7 +24135,11 @@ impl EditorView {
                         div()
                             .text_2xl()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().danger)
+                            .text_color(if danger {
+                                cx.theme().danger
+                            } else {
+                                cx.theme().popover_foreground
+                            })
                             .child(title),
                     )
                     .child(div().text_sm().child(message))
@@ -24849,9 +24868,9 @@ impl EditorView {
                 .max_w(px(320.))
                 .px_2()
                 .py_0p5()
-                .rounded_md()
+                .rounded(px(design::radius::ROW))
                 .border_1()
-                .border_color(cx.theme().border.opacity(0.8))
+                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                 .bg(gpui::Hsla {
                     a: 0.96,
                     ..cx.theme().popover
@@ -25851,9 +25870,9 @@ impl EditorView {
                     .top(px(drag.current.1 + 12.))
                     .px_2()
                     .py_1()
-                    .rounded_md()
+                    .rounded(px(design::radius::ROW))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.8))
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                     .bg(cx.theme().popover)
                     .shadow_md()
                     .text_xs()
@@ -25936,7 +25955,7 @@ impl EditorView {
                     .min_w_0()
                     .gap_0p5()
                     .p_2()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .bg(cx.theme().muted.opacity(0.45))
                     .child(
                         div()
@@ -25963,7 +25982,7 @@ impl EditorView {
                                 .flex_none()
                                 .w(px(44.))
                                 .h(px(44.))
-                                .rounded_xl()
+                                .rounded(px(design::radius::PANEL))
                                 .bg(cx.theme().primary.opacity(0.16))
                                 .flex()
                                 .items_center()
@@ -26020,9 +26039,9 @@ impl EditorView {
                         .items_center()
                         .gap_2()
                         .p_2()
-                        .rounded_lg()
+                        .rounded(px(design::radius::CARD))
                         .border_1()
-                        .border_color(cx.theme().border.opacity(0.7))
+                        .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                         .bg(cx.theme().muted.opacity(0.30))
                         .child(
                             v_flex()
@@ -26256,9 +26275,9 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.7))
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                     .child(div().flex_1().min_w_0().text_sm().child(preview))
                     .child(
                         Button::new(("restore-block", row))
@@ -26483,11 +26502,11 @@ impl EditorView {
                     .max_w(px(720.))
                     .max_h(px((self.viewport_h - 48.).clamp(240., 640.)))
                     .overflow_hidden()
-                    .gap_2()
+                    .gap_3()
                     .p_4()
-                    .rounded_xl()
+                    .rounded(px(design::radius::DIALOG))
                     .border_1()
-                    .border_color(cx.theme().border.opacity(0.8))
+                    .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                     // Opaque flat frosted, no gradient.
                     .bg(cx.theme().popover)
                     .shadow_lg()
@@ -26578,7 +26597,7 @@ impl EditorView {
                     .border_color(if active {
                         cx.theme().primary
                     } else {
-                        cx.theme().border.opacity(0.8)
+                        cx.theme().border.opacity(design::hairline::SHELL)
                     })
                     .bg(rgb(*hex))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -26603,7 +26622,7 @@ impl EditorView {
                 .h(px(16.))
                 .rounded_full()
                 .border_1()
-                .border_color(cx.theme().border.opacity(0.8))
+                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                 .bg(linear_gradient(
                     90.,
                     linear_color_stop(rgb(0xe5484d), 0.),
@@ -26721,7 +26740,7 @@ impl EditorView {
                                 .h(px(28.))
                                 .rounded_full()
                                 .border_1()
-                                .border_color(cx.theme().border.opacity(0.8))
+                                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                                 .bg(rgb(preview)),
                         )
                         .child(
@@ -26840,12 +26859,12 @@ impl EditorView {
                         .gap_2()
                         .px_2()
                         .py_1()
-                        .rounded_lg()
+                        .rounded(px(design::radius::CARD))
                         .border_1()
                         .border_color(if is_dragged {
                             cx.theme().primary.opacity(0.9)
                         } else {
-                            cx.theme().border.opacity(0.7)
+                            cx.theme().border.opacity(design::hairline::SHELL)
                         })
                         .when(insert_before(index), |this| {
                             this.border_t_2().border_color(cx.theme().primary)
@@ -26981,12 +27000,12 @@ impl EditorView {
                         .flex_none()
                         .gap_1()
                         .p_2()
-                        .rounded_xl()
+                        .rounded(px(design::radius::PANEL))
                         .border_1()
                         .border_color(if is_dragged {
                             cx.theme().primary.opacity(0.9)
                         } else {
-                            cx.theme().border.opacity(0.8)
+                            cx.theme().border.opacity(design::hairline::SHELL)
                         })
                         .when(insert_before(index), |this| {
                             this.border_l_2().border_color(cx.theme().primary)

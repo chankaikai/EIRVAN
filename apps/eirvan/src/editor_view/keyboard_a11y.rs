@@ -194,7 +194,7 @@ impl EditorView {
         div()
             .absolute()
             .inset_0()
-            .rounded_xl()
+            .rounded(px(design::radius::PANEL))
             .border_2()
             .border_color(cx.theme().ring)
     }

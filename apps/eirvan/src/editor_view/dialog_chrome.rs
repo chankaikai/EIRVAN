@@ -410,24 +410,28 @@ impl EditorView {
                         ),
                 )
                 .child(
-                    // Shift a full-size box by the drag offset.
-                    // This must NOT be `inset_0().left(dx)`: that
-                    // keeps `right: 0`, pinning the box's right
-                    // edge to the window edge while only its
-                    // width changes — and the cards anchor to
-                    // `right: 16`, so horizontally they never
-                    // moved at all (the "only vertical drag"
-                    // bug; vertically the top anchor did move).
-                    // A same-size box translated by (dx, dy)
-                    // moves right-anchored, left-anchored and
-                    // centred cards alike, in any direction.
-                    div()
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .w(px(width))
-                        .h(px(height))
-                        .child(overlay),
+                    self.panel_motion(
+                        format!("tool-dialog-{key}"),
+                        // Shift a full-size box by the drag offset.
+                        // This must NOT be `inset_0().left(dx)`: that
+                        // keeps `right: 0`, pinning the box's right
+                        // edge to the window edge while only its
+                        // width changes — and the cards anchor to
+                        // `right: 16`, so horizontally they never
+                        // moved at all (the "only vertical drag"
+                        // bug; vertically the top anchor did move).
+                        // A same-size box translated by (dx, dy)
+                        // moves right-anchored, left-anchored and
+                        // centred cards alike, in any direction.
+                        div()
+                            .absolute()
+                            .left(px(left))
+                            .top(px(top))
+                            .w(px(width))
+                            .h(px(height))
+                            .child(overlay),
+                        cx,
+                    ),
                 )
                 .into_any_element(),
         )

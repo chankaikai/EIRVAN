@@ -265,9 +265,9 @@ impl EditorView {
                 .w(px(width))
                 .gap_1()
                 .p_3()
-                .rounded_xl()
+                .rounded(px(design::radius::PANEL))
                 .border_1()
-                .border_color(cx.theme().border)
+                .border_color(cx.theme().border.opacity(design::hairline::SHELL))
                 // Opaque flat frosted, no gradient.
                 .bg(cx.theme().popover)
                 .text_color(cx.theme().popover_foreground)
@@ -606,7 +606,7 @@ impl EditorView {
                 v_flex()
                     .gap_1()
                     .p_2()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .border_1()
                     .border_color(cx.theme().border)
                     .child(
@@ -981,7 +981,7 @@ impl EditorView {
                         v_flex()
                             .gap_1()
                             .p_2()
-                            .rounded_lg()
+                            .rounded(px(design::radius::CARD))
                             .bg(cx.theme().muted.opacity(0.5))
                             .child(
                                 div()
@@ -1169,7 +1169,7 @@ impl EditorView {
                 v_flex()
                     .gap_0p5()
                     .p_2()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .border_1()
                     .border_color(cx.theme().border)
                     .child(
@@ -1540,7 +1540,7 @@ impl EditorView {
                 .child(
                     div()
                         .p_2()
-                        .rounded_lg()
+                        .rounded(px(design::radius::CARD))
                         .bg(cx.theme().muted.opacity(0.5))
                         .text_size(px(14. * font_scale))
                         .line_height(px(14. * font_scale * line_height))
@@ -1728,7 +1728,7 @@ impl EditorView {
                     v_flex()
                         .gap_1()
                         .p_2()
-                        .rounded_lg()
+                        .rounded(px(design::radius::CARD))
                         .bg(cx.theme().muted.opacity(0.5))
                         .child(row(t("文件"), path_text, cx))
                         .when(!file_size.is_empty(), |this| {
@@ -2326,7 +2326,7 @@ impl EditorView {
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .rounded_lg()
+                    .rounded(px(design::radius::CARD))
                     .border_1()
                     .border_color(cx.theme().border)
                     .child(
@@ -2405,7 +2405,7 @@ impl EditorView {
                     v_flex()
                         .gap_1()
                         .p_2()
-                        .rounded_lg()
+                        .rounded(px(design::radius::CARD))
                         .bg(cx.theme().muted.opacity(0.5))
                         .child(Input::new(&self.phrase_name_input))
                         .child(Textarea::new(&self.phrase_text_input))

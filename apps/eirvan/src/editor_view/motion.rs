@@ -38,6 +38,10 @@ use std::time::Instant;
 pub(super) struct Toast {
     pub text: SharedString,
     pub seq: u64,
+    /// Exit in flight: fading/sliding out (160ms, faster than
+    /// the entrance) before removal. A newer report replaces
+    /// it instantly — exits never queue behind entrances.
+    pub closing: bool,
 }
 
 /// Theme crossfade state: previous background colour fading out
@@ -67,21 +71,48 @@ pub(super) fn ease_out_cubic(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }
 
-/// Overshoot ease: passes 1.0 then settles back — the elastic
-/// feel. `strength` 0 degrades to a plain ease-out.
-pub(super) fn ease_out_back(t: f32, strength: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    let u = t - 1.;
-    1. + (strength + 1.) * u * u * u + strength * u * u
+/// Panel entrance pose at raw progress `t`: (vertical offset px,
+/// opacity). Full is a short strong ease-out rise;
+/// reduced is a fade with a whisper of movement; off is there.
+pub(super) fn panel_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
+    // Emil rules: strong ease-out, no overshoot/bounce in chrome,
+    // a few px of rise only. Reduced = fade with a whisper of
+    // movement; off = end state.
+    match mode {
+        AnimationMode::Full => (
+            (1. - design::ease_out_strong(t)) * 10.,
+            design::ease_out_strong((t * 1.6).min(1.)),
+        ),
+        AnimationMode::Reduced => (
+            (1. - design::ease_out_strong(t)) * 3.,
+            design::ease_out_strong((t * 1.6).min(1.)),
+        ),
+        AnimationMode::Off => (0., 1.),
+    }
 }
 
-/// Panel entrance pose at raw progress `t`: (vertical offset px,
-/// opacity). Full overshoots slightly past the resting place;
-/// reduced is a short fade-rise; off is already there.
-pub(super) fn panel_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
+/// Menu/popover entrance pose: smaller and faster than a panel,
+/// anchored feel — 6px rise, no overshoot.
+pub(super) fn menu_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
     match mode {
-        AnimationMode::Full => ((1. - ease_out_back(t, 1.35)) * 18., ease_out_cubic(t * 1.7)),
-        AnimationMode::Reduced => ((1. - ease_out_cubic(t)) * 6., ease_out_cubic(t * 1.7)),
+        AnimationMode::Full => (
+            (1. - design::ease_out_strong(t)) * 6.,
+            design::ease_out_strong((t * 1.8).min(1.)),
+        ),
+        AnimationMode::Reduced => (0., design::ease_out_strong(t)),
+        AnimationMode::Off => (0., 1.),
+    }
+}
+
+/// Drawer entrance pose: slides from its edge on the drawer
+/// curve; `distance` is the travel in px (sign by side).
+pub(super) fn drawer_pose(t: f32, mode: AnimationMode, distance: f32) -> (f32, f32) {
+    match mode {
+        AnimationMode::Full => (
+            (1. - design::ease_drawer(t)) * distance,
+            design::ease_out_strong((t * 1.8).min(1.)),
+        ),
+        AnimationMode::Reduced => (0., design::ease_out_strong(t)),
         AnimationMode::Off => (0., 1.),
     }
 }
@@ -91,12 +122,12 @@ pub(super) fn panel_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
 pub(super) fn slide_pose(t: f32, mode: AnimationMode, distance: f32) -> (f32, f32) {
     match mode {
         AnimationMode::Full => (
-            (1. - ease_out_back(t, 1.1)) * distance,
-            ease_out_cubic(t * 1.7),
+            (1. - design::ease_out_strong(t)) * distance,
+            design::ease_out_strong((t * 1.6).min(1.)),
         ),
         AnimationMode::Reduced => (
-            (1. - ease_out_cubic(t)) * distance * 0.35,
-            ease_out_cubic(t * 1.7),
+            (1. - design::ease_out_strong(t)) * distance * 0.3,
+            design::ease_out_strong((t * 1.6).min(1.)),
         ),
         AnimationMode::Off => (0., 1.),
     }
@@ -108,7 +139,7 @@ pub(super) fn slide_pose(t: f32, mode: AnimationMode, distance: f32) -> (f32, f3
 /// reduce-motion also snaps it).
 pub(super) fn tab_spring(mode: AnimationMode) -> SpringConfig {
     match mode {
-        AnimationMode::Full => SpringConfig::new(210., 21., 1.),
+        AnimationMode::Full => SpringConfig::new(320., 34., 1.),
         AnimationMode::Reduced => SpringConfig::new(420., 42., 1.),
         AnimationMode::Off => SpringConfig::new(2000., 120., 1.),
     }
@@ -173,7 +204,7 @@ pub(super) fn skeleton_alpha(t: f32, mode: AnimationMode) -> f32 {
 pub(super) fn selection_spread(t: f32, mode: AnimationMode) -> (f32, f32) {
     match mode {
         AnimationMode::Full => {
-            let eased = ease_out_back(t, 1.6);
+            let eased = design::ease_out_strong(t);
             (0.55 + 0.45 * eased, 6. * ease_out_cubic(t))
         }
         AnimationMode::Reduced => (0.8 + 0.2 * ease_out_cubic(t), 2. * ease_out_cubic(t)),
@@ -248,7 +279,7 @@ impl EditorView {
         let mode = self.motion_mode(cx);
         element.with_animation(
             id,
-            gpui::Animation::new(self.motion_duration(320, cx)),
+            gpui::Animation::new(self.motion_duration(design::duration::PANEL, cx)),
             move |element, t| {
                 let (dy, opacity) = panel_pose(t, mode);
                 element.mt(px(dy)).opacity(opacity)
@@ -269,9 +300,53 @@ impl EditorView {
         let mode = self.motion_mode(cx);
         element.with_animation(
             id,
-            gpui::Animation::new(self.motion_duration(360, cx)),
+            gpui::Animation::new(self.motion_duration(design::duration::TOAST, cx)),
             move |element, t| {
-                let (dx, opacity) = slide_pose(t, mode, 56.);
+                let (dx, opacity) = slide_pose(t, mode, 40.);
+                element.ml(px(dx)).opacity(opacity)
+            },
+        )
+    }
+
+    /// Menu/popover entrance wrapper: 160ms, 6px rise.
+    pub(super) fn menu_motion<E>(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        element: E,
+        cx: &App,
+    ) -> gpui::AnimationElement<E>
+    where
+        E: IntoElement + gpui::Styled + 'static,
+    {
+        let mode = self.motion_mode(cx);
+        element.with_animation(
+            id,
+            gpui::Animation::new(self.motion_duration(design::duration::MENU, cx)),
+            move |element, t| {
+                let (dy, opacity) = menu_pose(t, mode);
+                element.mt(px(dy)).opacity(opacity)
+            },
+        )
+    }
+
+    /// Drawer entrance wrapper: 260ms slide from the edge the
+    /// drawer lives on (negative distance = from the left).
+    pub(super) fn drawer_motion<E>(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        element: E,
+        distance: f32,
+        cx: &App,
+    ) -> gpui::AnimationElement<E>
+    where
+        E: IntoElement + gpui::Styled + 'static,
+    {
+        let mode = self.motion_mode(cx);
+        element.with_animation(
+            id,
+            gpui::Animation::new(self.motion_duration(design::duration::DRAWER, cx)),
+            move |element, t| {
+                let (dx, opacity) = drawer_pose(t, mode, distance);
                 element.ml(px(dx)).opacity(opacity)
             },
         )
@@ -321,6 +396,7 @@ impl EditorView {
         self.toast = Some(Toast {
             text: text.to_owned().into(),
             seq,
+            closing: false,
         });
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -328,8 +404,7 @@ impl EditorView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.toast.as_ref().is_some_and(|toast| toast.seq == seq) {
-                    this.toast = None;
-                    cx.notify();
+                    this.dismiss_toast(cx);
                 }
             });
         })
@@ -337,8 +412,31 @@ impl EditorView {
     }
 
     pub(super) fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
-        self.toast = None;
+        let Some(toast) = &mut self.toast else {
+            return;
+        };
+        if toast.closing {
+            return;
+        }
+        toast.closing = true;
+        let seq = toast.seq;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(design::duration::EXIT))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .toast
+                    .as_ref()
+                    .is_some_and(|toast| toast.seq == seq && toast.closing)
+                {
+                    this.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Bottom-right stack: update popup above, toast below.
@@ -370,9 +468,9 @@ impl EditorView {
             .items_start()
             .gap_2()
             .p_3()
-            .rounded_lg()
+            .rounded(px(design::radius::PANEL))
             .border_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(cx.theme().popover)
             .text_color(cx.theme().popover_foreground)
             .shadow_lg()
@@ -401,10 +499,26 @@ impl EditorView {
                         this.dismiss_toast(cx);
                     })),
             );
-        Some(
-            self.slide_motion(("toast-slide", toast.seq as usize), card, cx)
+        if toast.closing {
+            // Exit: same path as the entrance, faster (160ms).
+            let mode = self.motion_mode(cx);
+            Some(
+                card.with_animation(
+                    ("toast-exit", toast.seq as usize),
+                    gpui::Animation::new(self.motion_duration(design::duration::EXIT, cx)),
+                    move |element, t| {
+                        let (dx, opacity) = slide_pose(1. - t, mode, 40.);
+                        element.ml(px(dx)).opacity(opacity)
+                    },
+                )
                 .into_any_element(),
-        )
+            )
+        } else {
+            Some(
+                self.slide_motion(("toast-slide", toast.seq as usize), card, cx)
+                    .into_any_element(),
+            )
+        }
     }
 
     /// Update popup （更新右下角弹窗）: appears on its own when a
@@ -550,10 +664,10 @@ impl EditorView {
         let card = v_flex()
             .id("update-popup")
             .gap_2()
-            .p_3()
-            .rounded_lg()
+            .p_4()
+            .rounded(px(design::radius::DIALOG))
             .border_1()
-            .border_color(cx.theme().primary.opacity(0.45))
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
             .bg(cx.theme().popover)
             .text_color(cx.theme().popover_foreground)
             .shadow_lg()
@@ -614,7 +728,7 @@ impl EditorView {
         for index in 0..lines.max(1) {
             let bar = div()
                 .h(px(12.))
-                .rounded_md()
+                .rounded(px(design::radius::ROW))
                 .bg(cx.theme().muted)
                 .w(gpui::relative(widths[index % widths.len()]));
             column = column.child(if mode.decorative() {
@@ -766,7 +880,7 @@ impl EditorView {
         div()
             .absolute()
             .inset_0()
-            .rounded_xl()
+            .rounded(px(design::radius::PANEL))
             .bg(bg)
             .with_animation(
                 ("selection-spread", index),
@@ -854,8 +968,8 @@ impl EditorView {
 /// click visibly lands. Off mode keeps the component default.
 pub(super) fn press_feedback(button: Button, mode: AnimationMode) -> Button {
     match mode {
-        AnimationMode::Full => button.active(|style| style.opacity(0.68).shadow_md()),
-        AnimationMode::Reduced => button.active(|style| style.opacity(0.8)),
+        AnimationMode::Full => button.active(|style| style.opacity(0.78)),
+        AnimationMode::Reduced => button.active(|style| style.opacity(0.88)),
         AnimationMode::Off => button,
     }
 }
@@ -906,10 +1020,20 @@ mod tests {
             assert!(dx.abs() < 0.01);
         }
         assert_eq!(panel_pose(0.5, AnimationMode::Off), (0., 1.));
-        // Full overshoots past rest mid-flight (elastic), reduced
-        // never does.
-        assert!(panel_pose(0.72, AnimationMode::Full).0 < 0.);
-        assert!(panel_pose(0.72, AnimationMode::Reduced).0 >= 0.);
+        // No overshoot anywhere in the chrome (emil rules):
+        // offsets stay on the entrance side and shrink to rest.
+        for mode in [AnimationMode::Full, AnimationMode::Reduced] {
+            let mut previous = f32::MAX;
+            for step in 0..=10 {
+                let (dy, opacity) = panel_pose(step as f32 / 10., mode);
+                assert!(dy >= 0. && dy <= previous, "{mode:?} dy {dy}");
+                assert!((0. ..=1.).contains(&opacity));
+                previous = dy;
+            }
+            assert_eq!(menu_pose(1., mode), (0., 1.));
+            assert_eq!(drawer_pose(1., mode, -320.), (0., 1.));
+        }
+        assert_eq!(menu_pose(0.5, AnimationMode::Off), (0., 1.));
     }
 
     #[test]
@@ -919,8 +1043,9 @@ mod tests {
         let off = tab_spring(AnimationMode::Off);
         assert!(full.stiffness < reduced.stiffness);
         assert!(reduced.stiffness < off.stiffness);
-        // Full overshoots (damping ratio < 1), reduced does not.
-        assert!(full.canonical().1 < 1.);
+        // Near-critically damped: neighbours make room without
+        // a visible bounce past their resting place.
+        assert!(full.canonical().1 >= 0.9);
         assert!(reduced.canonical().1 >= 1.);
     }
 
