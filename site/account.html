@@ -47,6 +47,7 @@
   <section class="account-card" aria-label="账号操作">
     <!-- 未登录 -->
     <div id="authView">
+      <p class="entry-hidden-note" id="entryHiddenNote" hidden>登录 / 注册入口暂时关闭，已登录的账号不受影响。</p>
       <noscript><p class="noscript-note">登录和注册需要开启 JavaScript 才能安全提交；开启后刷新本页即可。</p></noscript>
       <div class="tabs" role="tablist" aria-label="登录或注册">
         <button type="button" role="tab" id="tabLogin" aria-selected="true" aria-controls="panelLogin">登录</button>
@@ -137,8 +138,56 @@
 
     <!-- 已登录 -->
     <div id="meView" hidden>
-      <h2 class="panel-title" id="meEmail"></h2>
+      <div class="me-head">
+        <span class="avatar" id="meAvatar" aria-hidden="true">E</span>
+        <div>
+          <h2 class="panel-title" id="meUsername"></h2>
+          <p class="me-email" id="meEmail"></p>
+        </div>
+      </div>
       <p class="me-meta" id="meMeta"></p>
+      <div class="me-block">
+        <h3>资料</h3>
+        <form id="profileForm" method="post" novalidate>
+          <label class="field"><span>用户名</span>
+            <input type="text" name="username" autocomplete="nickname" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="24">
+            <small class="field-msg" aria-live="polite">2–24 字，中英数下划线连字符；与软件同步显示</small>
+          </label>
+          <div class="profile-row">
+            <button class="btn btn-ghost" type="submit" id="profileSave">保存用户名</button>
+            <label class="btn btn-ghost avatar-upload">上传头像
+              <input type="file" id="avatarFile" accept="image/png,image/jpeg,image/webp" hidden>
+            </label>
+            <button class="btn btn-ghost" type="button" id="avatarClear" hidden>清除头像</button>
+          </div>
+          <p class="form-error" role="alert" hidden></p>
+          <p class="form-ok" role="status" hidden></p>
+        </form>
+      </div>
+      <div class="me-block">
+        <h3>修改密码</h3>
+        <form id="changePasswordForm" method="post" novalidate>
+          <label class="field"><span>旧密码</span>
+            <span class="pw-wrap">
+              <input type="password" name="old_password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+              <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
+            </span>
+            <small class="field-msg" aria-live="polite"></small>
+          </label>
+          <label class="field"><span>新密码</span>
+            <span class="pw-wrap">
+              <input type="password" name="new_password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+              <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
+            </span>
+            <span class="strength" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <small class="field-msg" aria-live="polite">至少 10 位，字母、数字、符号至少混两种</small>
+          </label>
+          <label class="remember"><input type="checkbox" name="logout_others" checked><span>改密码后其他设备下线</span></label>
+          <p class="form-error" role="alert" hidden></p>
+          <p class="form-ok" role="status" hidden></p>
+          <button class="btn btn-ghost btn-block" type="submit">修改密码</button>
+        </form>
+      </div>
       <div class="me-block">
         <h3>权益</h3>
         <p id="meEntitlement"></p>
@@ -152,18 +201,6 @@
         <ul class="device-list" id="meHistory"></ul>
         <p class="me-note">标「异地」的记录请确认是不是你本人登录；不是的话尽快改密码。</p>
       </div>
-      <form id="panelChangePw" method="post" novalidate>
-        <h3 class="panel-title">修改密码</h3>
-        <label class="field"><span>旧密码</span>
-          <input type="password" name="old_password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
-        </label>
-        <label class="field"><span>新密码</span>
-          <input type="password" name="new_password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
-          <small class="field-msg" aria-live="polite">至少 10 位，字母、数字、符号至少混两种；改完其他设备要重新登录</small>
-        </label>
-        <p class="form-error" role="alert" hidden></p>
-        <button class="btn btn-ghost btn-block" type="submit">修改密码</button>
-      </form>
       <p class="form-error" role="alert" hidden></p>
       <button class="btn btn-ghost btn-block" type="button" id="logoutBtn">退出登录</button>
     </div>

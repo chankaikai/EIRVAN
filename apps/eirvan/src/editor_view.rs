@@ -814,6 +814,9 @@ enum Command {
     AccountLogout,
     AccountRefresh,
     AccountChangePassword,
+    AccountSaveProfile,
+    AccountUploadAvatar,
+    AccountClearAvatar,
     AccountResetPassword,
     AccountUnbindDevice(String),
     AccountBindLicense,
@@ -1510,6 +1513,9 @@ impl Command {
             | Command::AccountLogout
             | Command::AccountRefresh
             | Command::AccountChangePassword
+            | Command::AccountSaveProfile
+            | Command::AccountUploadAvatar
+            | Command::AccountClearAvatar
             | Command::AccountResetPassword
             | Command::AccountUnbindDevice(_)
             | Command::AccountBindLicense
@@ -3481,6 +3487,12 @@ pub struct EditorView {
     account_captcha_input: Entity<InputState>,
     account_foreign_note: String,
     account_delete_armed: bool,
+    /// Settings「账号」profile editing: username box, the change-password
+    /// "other devices sign out" checkbox (default on), and the
+    /// decoded avatar image cache keyed by its data URL.
+    account_username_input: Entity<InputState>,
+    account_logout_others: bool,
+    account_avatar_cache: RefCell<Option<(String, Arc<gpui::Image>)>>,
     /// Recent sign-ins fetched on demand (settings「账号」);
     /// empty until 「查看登录记录」is tapped.
     account_login_history: Vec<eirvan_update::LoginHistoryEntry>,
@@ -3984,6 +3996,11 @@ impl EditorView {
             InputState::new(window, cx)
                 .context_menu(false)
                 .placeholder(t("输入验证码答案"))
+        });
+        let account_username_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(t("新用户名（2–24 字）"))
         });
         let faq_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -4717,6 +4734,9 @@ impl EditorView {
             account_captcha_input,
             account_foreign_note: String::new(),
             account_delete_armed: false,
+            account_username_input,
+            account_logout_others: true,
+            account_avatar_cache: RefCell::new(None),
             account_login_history: Vec::new(),
             faq_input,
             faq_results: Vec::new(),
@@ -7691,6 +7711,9 @@ impl EditorView {
                 | Command::AccountLogin
                 | Command::AccountRefresh
                 | Command::AccountChangePassword
+                | Command::AccountSaveProfile
+                | Command::AccountUploadAvatar
+                | Command::AccountClearAvatar
                 | Command::AccountResetPassword
                 | Command::AccountUnbindDevice(_)
                 | Command::AccountBindLicense
@@ -8914,6 +8937,9 @@ impl EditorView {
             Command::AccountLogout => self.do_account_logout(cx),
             Command::AccountRefresh => self.do_account_refresh(cx),
             Command::AccountChangePassword => self.do_account_change_password(cx),
+            Command::AccountSaveProfile => self.do_account_save_profile(cx),
+            Command::AccountUploadAvatar => self.do_account_upload_avatar(window, cx),
+            Command::AccountClearAvatar => self.do_account_clear_avatar(cx),
             Command::AccountResetPassword => self.do_account_reset_password(cx),
             Command::AccountUnbindDevice(device) => self.do_account_unbind(device, cx),
             Command::AccountBindLicense => self.do_account_bind_license(cx),
@@ -23230,7 +23256,15 @@ impl EditorView {
                             .when_some(trial_status.clone(), |this, trial| {
                                 this.child(div().text_sm().child(trial))
                             })
-                            .when(self.feature("activation", cx), |this| {
+                            .when(
+                                self.feature("activation", cx)
+                                    && self
+                                        .shared
+                                        .online
+                                        .read(cx)
+                                        .entry_visibility()
+                                        .show_activation,
+                                |this| {
                                 this.child(
                                 div()
                                     .text_xs()

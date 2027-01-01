@@ -35,6 +35,27 @@
       return "密码里别带邮箱名";
     return "";
   }
+  /* 字母头像首字：与软件同一规则（薄荷底白字，
+     默认 Eirid_ 用户名显示 E） */
+  function avatarInitial(username) {
+    var first = String(username || "").trim().charAt(0);
+    return first ? first.toUpperCase() : "E";
+  }
+  function usernameError(name) {
+    name = String(name || "").trim();
+    if (!/^[\p{L}\p{N}_-]{2,24}$/u.test(name))
+      return "用户名应为 2 到 24 个字，只能用中文、字母、数字、下划线和连字符";
+    return "";
+  }
+  /* 入口开关：只有明确 false 才藏，缺失/拉不到都按显示 */
+  function entryVisibility(data) {
+    var v = (data && data.entry_visibility) || {};
+    return {
+      show_login: v.show_login !== false,
+      show_register: v.show_register !== false,
+      show_activation: v.show_activation !== false
+    };
+  }
   function normAngle(deg) { return ((deg % 360) + 360) % 360; }
   function angleDiff(a, b) {
     var d = Math.abs(normAngle(a) - normAngle(b));
@@ -42,7 +63,9 @@
   }
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { emailOk: emailOk, passwordLevel: passwordLevel,
-      passwordError: passwordError, normAngle: normAngle, angleDiff: angleDiff };
+      passwordError: passwordError, normAngle: normAngle, angleDiff: angleDiff,
+      avatarInitial: avatarInitial, usernameError: usernameError,
+      entryVisibility: entryVisibility };
     return;
   }
 
@@ -1008,11 +1031,30 @@
   function fmtDate(ms) {
     return ms ? new Date(ms).toLocaleDateString("zh-CN") : "—";
   }
+  var meData = null;
+  function renderProfile(user) {
+    var username = user.username || "";
+    $("meUsername").textContent = username || user.email;
+    $("meEmail").textContent = user.email;
+    var avatar = $("meAvatar");
+    if (user.avatar) {
+      avatar.classList.add("has-image");
+      avatar.style.backgroundImage = "url(" + user.avatar + ")";
+      avatar.textContent = "";
+    } else {
+      avatar.classList.remove("has-image");
+      avatar.style.backgroundImage = "";
+      avatar.textContent = avatarInitial(username);
+    }
+    $("profileForm").username.value = username;
+    $("avatarClear").hidden = !user.avatar;
+  }
   function showMe(data) {
+    meData = data;
     $("authView").hidden = true;
     $("recoveryView").hidden = true;
     $("meView").hidden = false;
-    $("meEmail").textContent = data.user.email;
+    renderProfile(data.user);
     $("meMeta").textContent = "注册于 " + fmtDate(data.user.created_ms) +
       (data.user.banned ? " · 账号已被封禁" : "");
     var ent = data.entitlement || {};
@@ -1292,31 +1334,159 @@
              new_password: form.new_password.value };
   }, function (data) { showRecovery(data.recovery_code, null); });
 
-  $("panelChangePw").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var form = $("panelChangePw");
-    var err = passwordError(form.new_password.value, $("meEmail").textContent);
-    if (!form.old_password.value) err = "先填旧密码";
-    if (err) { showError(form, err); return; }
-    showError(form, "");
-    api("/auth/change-password", { auth: true, body: {
-      old_password: form.old_password.value,
-      new_password: form.new_password.value } })
+  /* ---------- 资料：用户名/头像 ---------- */
+  function formOk(form, msg) {
+    var el = form.querySelector(".form-ok");
+    if (el) { el.textContent = msg || ""; el.hidden = !msg; }
+  }
+  function saveProfile(body, form) {
+    showError(form, ""); formOk(form, "");
+    return api("/auth/profile", { auth: true, body: body, timeoutMs: 30000 })
       .then(function (data) {
-        if (data.ok) {
-          form.reset();
-          showError(form, "密码已修改，其他设备需要重新登录");
-        } else showError(form, data.error || "修改失败，请重试");
+        if (!data.ok) { showError(form, data.error || "保存失败，请重试"); return null; }
+        meData = data;
+        renderProfile(data.user);
+        formOk(form, "资料已保存，软件里同步显示");
+        return data;
       })
-      .catch(function (e) { showError(form, e.message); });
+      .catch(function (err) {
+        showError(form, (err && err.message) || "保存失败，请重试");
+        return null;
+      });
+  }
+  $("profileForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var form = $("profileForm");
+    var name = form.username.value.trim();
+    var err = usernameError(name);
+    if (err) { fieldMsg(form.username, err, "bad"); return; }
+    fieldMsg(form.username, "", "");
+    var btn = $("profileSave");
+    busy(btn, true, "保存用户名");
+    saveProfile({ username: name }, form).then(function () {
+      busy(btn, false, "保存用户名");
+    });
   });
+  /* 头像：浏览器里居中裁方 + 缩到 256px 再传（服务端上限
+     128KB）；PNG 超限自动换 JPEG。 */
+  $("avatarFile").addEventListener("change", function () {
+    var input = $("avatarFile");
+    var file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    var form = $("profileForm");
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+      showError(form, "头像只支持 png/jpeg/webp 图片");
+      return;
+    }
+    if (file.size > 16 * 1024 * 1024) {
+      showError(form, "头像文件太大了，换一张 16MB 以内的图片");
+      return;
+    }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      var side = Math.min(img.naturalWidth, img.naturalHeight);
+      if (!side) { showError(form, "这张图读不出来，换一张"); return; }
+      var canvas = document.createElement("canvas");
+      canvas.width = 256; canvas.height = 256;
+      var ctx = canvas.getContext("2d");
+      ctx.drawImage(img,
+        (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2,
+        side, side, 0, 0, 256, 256);
+      var dataUrl = canvas.toDataURL("image/png");
+      if (dataUrl.length > 170000)
+        dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      saveProfile({ avatar: dataUrl }, form);
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      showError(form, "这张图读不出来，换一张 png/jpeg/webp");
+    };
+    img.src = url;
+  });
+  $("avatarClear").addEventListener("click", function () {
+    saveProfile({ avatar: "" }, $("profileForm"));
+  });
+
+  /* ---------- 修改密码（验旧密码；勾选其他设备下线） ---------- */
+  $("changePasswordForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var form = $("changePasswordForm");
+    showError(form, ""); formOk(form, "");
+    if (!form.old_password.value) {
+      fieldMsg(form.old_password, "请输入旧密码", "bad"); return;
+    }
+    var err = passwordError(form.new_password.value,
+      meData && meData.user ? meData.user.email : "");
+    if (err) { fieldMsg(form.new_password, err, "bad"); return; }
+    var btn = form.querySelector('button[type="submit"]');
+    busy(btn, true, "修改密码");
+    api("/auth/change-password", { auth: true, timeoutMs: 30000, body: {
+      old_password: form.old_password.value,
+      new_password: form.new_password.value,
+      logout_others: !!form.logout_others.checked
+    } }).then(function (data) {
+      busy(btn, false, "修改密码");
+      if (!data.ok) { showError(form, data.error || "修改失败，请重试"); return; }
+      form.old_password.value = "";
+      form.new_password.value = "";
+      formOk(form, data.logout_others
+        ? "密码已修改，其他设备已下线（" + (data.sessions_revoked || 0) +
+          " 个会话），需要重新登录"
+        : "密码已修改，其他设备保持登录");
+    }).catch(function (err) {
+      busy(btn, false, "修改密码");
+      showError(form, (err && err.message) || "修改失败，请重试");
+    });
+  });
+  /* 新密码强度条（与注册/重置同规则） */
+  (function () {
+    var form = $("changePasswordForm");
+    var pw = form.new_password;
+    var bar = form.querySelector(".strength");
+    pw.addEventListener("input", function () {
+      bar.setAttribute("data-level", String(passwordLevel(pw.value)));
+      var err = pw.value ? passwordError(pw.value,
+        meData && meData.user ? meData.user.email : "") : "";
+      fieldMsg(pw, err || (pw.value ? "这个密码可以" :
+        "至少 10 位，字母、数字、符号至少混两种"), err ? "bad" : "good");
+    });
+  })();
+
+  /* ---------- 入口开关（/public/status；失败静默按全显示） ----------
+     只藏未登录的登录/注册入口；已登录的账号页不受影响。 */
+  function applyEntryVisibility(v) {
+    var loginTab = $("tabLogin"), registerTab = $("tabRegister");
+    loginTab.hidden = !v.show_login;
+    registerTab.hidden = !v.show_register;
+    if (!v.show_login && !v.show_register) {
+      document.querySelector(".tabs").hidden = true;
+      $("panelLogin").hidden = true;
+      $("panelRegister").hidden = true;
+      $("panelReset").hidden = true;
+      $("entryHiddenNote").hidden = false;
+      return;
+    }
+    if (!v.show_login) showPanel("panelRegister");
+    else if (!v.show_register) showPanel("panelLogin");
+  }
+  fetch(API + "/public/status", {
+    credentials: "omit", referrerPolicy: "no-referrer"
+  }).then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (data) {
+      if (data) applyEntryVisibility(entryVisibility(data));
+    }).catch(function () { /* 拉不到就全显示，不打扰 */ });
 
   $("logoutBtn").addEventListener("click", function () {
     api("/auth/logout", { auth: true, body: {} }).catch(function () {});
     setToken("");
+    meData = null;
     $("meView").hidden = true;
     $("authView").hidden = false;
-    showPanel("panelLogin");
+    if (!$("tabLogin").hidden) showPanel("panelLogin");
+    else if (!$("tabRegister").hidden) showPanel("panelRegister");
   });
 
   /* 已有会话则直接进账号页 */

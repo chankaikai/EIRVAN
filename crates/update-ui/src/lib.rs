@@ -10,9 +10,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eirvan_update::{
     AccountInfo, Activation, Announcement, AuthOutcome, BanInfo, BlacklistShareEntry, Client,
-    CrashReport, Faq, Feedback, FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC, Heartbeat,
+    CrashReport, EntryVisibility, Faq, Feedback, FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC, Heartbeat,
     IntegrityStatus, Level, LicenseTimeError, Manifest, Product, PushEvent, Release,
-    ServerAnnouncement, SupportInfo, TicketInfo, blacklist_ban, entitlement_union,
+    ServerAnnouncement, SupportInfo, TicketInfo, account_me, blacklist_ban, entitlement_union,
     experiment_allows, global_activation_active, license_time_verdict, local_timezone,
     local_tz_offset_min, merge_server_announcements, os_description, paid_active, post_crash,
     post_feedback, post_feedback_outcome, post_feedback_reply_read, post_heartbeat_as, post_report,
@@ -188,6 +188,18 @@ pub struct UpdateCenter {
     feedback_suggestions: Vec<Faq>,
     /// Last full account snapshot (devices etc.) for settings.
     account_info: Option<AccountInfo>,
+    /// Display profile (username + avatar data URL), persisted
+    /// in State; heartbeat username/avatar-hash keep it synced
+    /// when the profile changes on another device or the site.
+    account_username: String,
+    account_avatar: String,
+    account_avatar_hash: String,
+    /// Guards the background /auth/me refetch after a heartbeat
+    /// reports a different avatar hash.
+    profile_refreshing: bool,
+    /// Entry visibility verdict (login/register/activation
+    /// entries), persisted; default all shown.
+    entry_visibility: EntryVisibility,
     /// Entitlement snapshot from the last heartbeat that carried
     /// one (persisted in `State`, restored at startup so trial /
     /// paid / support / overrides work offline): trial expiry +
@@ -335,6 +347,11 @@ impl UpdateCenter {
             account_delete_requested_ms: state.account_delete_requested_ms,
             feedback_suggestions: Vec::new(),
             account_info: None,
+            account_username: state.account_username.clone(),
+            account_avatar: state.account_avatar.clone(),
+            account_avatar_hash: String::new(),
+            profile_refreshing: false,
+            entry_visibility: state.entry_visibility,
             region_block_message: state.region_block_message.clone(),
             server_announcements: state.server_announcements.clone(),
             read_server_announcements: state.read_server_announcements.clone(),
@@ -705,6 +722,9 @@ impl UpdateCenter {
         state.version_disabled = self.version_disabled;
         state.version_disabled_message = self.version_disabled_message.clone();
         state.account_delete_requested_ms = self.account_delete_requested_ms;
+        state.account_username = self.account_username.clone();
+        state.account_avatar = self.account_avatar.clone();
+        state.entry_visibility = self.entry_visibility;
         let _ = self.client.save_state(&state);
     }
 
@@ -936,6 +956,23 @@ impl UpdateCenter {
         self.account_info.as_ref()
     }
 
+    /// Display name of the logged-in account (empty = logged
+    /// out or old worker; settings falls back to the email).
+    pub fn account_username(&self) -> &str {
+        &self.account_username
+    }
+
+    /// Avatar data URL (empty = mint letter avatar).
+    pub fn account_avatar(&self) -> &str {
+        &self.account_avatar
+    }
+
+    /// Whether login/register/activation entries are shown.
+    /// Display only: a logged-in account always keeps its UI.
+    pub fn entry_visibility(&self) -> EntryVisibility {
+        self.entry_visibility
+    }
+
     /// Whether account-bound licenses currently unlock pro
     /// features here (logged in, not banned, entitlement live).
     pub fn account_entitled(&self) -> bool {
@@ -978,6 +1015,15 @@ impl UpdateCenter {
     /// Records a refreshed account snapshot (me/bind/unbind).
     pub fn apply_account_info(&mut self, info: AccountInfo) {
         self.account_email = info.email.clone();
+        // An old worker sends no profile: keep what we have
+        // instead of blanking the username/avatar.
+        if !info.username.is_empty() {
+            self.account_username = info.username.clone();
+        }
+        if !info.username.is_empty() {
+            self.account_avatar = info.avatar.clone();
+            self.account_avatar_hash = info.avatar_hash.clone();
+        }
         self.account_banned = info.banned;
         if !info.banned {
             self.account_ban_note.clear();
@@ -1001,6 +1047,9 @@ impl UpdateCenter {
     pub fn clear_account(&mut self, cx: &mut Context<Self>) {
         self.account_email.clear();
         self.account_token.clear();
+        self.account_username.clear();
+        self.account_avatar.clear();
+        self.account_avatar_hash.clear();
         self.account_banned = false;
         self.account_ban_note.clear();
         self.account_entitled_until_ms = 0;
@@ -1182,12 +1231,18 @@ impl UpdateCenter {
                     this.server_maintenance_message = status.maintenance_message.clone();
                     this.version_disabled = status.version_disabled;
                     this.version_disabled_message = status.version_disabled_message.clone();
+                    if let Some(visibility) = status.entry_visibility {
+                        this.entry_visibility = visibility;
+                    }
                     if status.account_session_invalid {
                         // Token revoked/expired server-side
                         // (logout elsewhere, password reset,
                         // unbind): drop to logged-out locally.
                         this.account_email.clear();
                         this.account_token.clear();
+                        this.account_username.clear();
+                        this.account_avatar.clear();
+                        this.account_avatar_hash.clear();
                         this.account_banned = false;
                         this.account_ban_note.clear();
                         this.account_entitled_until_ms = 0;
@@ -1195,6 +1250,48 @@ impl UpdateCenter {
                         this.account_delete_requested_ms = 0;
                         this.account_info = None;
                     } else if status.account_present {
+                        if !status.account_username.is_empty() {
+                            this.account_username = status.account_username.clone();
+                        }
+                        // Avatar changed elsewhere (hash differs,
+                        // including cleared -> ""): refetch the
+                        // profile once in the background. The
+                        // known hash updates first so repeated
+                        // heartbeats do not refetch in a loop;
+                        // a failed fetch retries next heartbeat
+                        // only if the hash changes again or the
+                        // user refreshes in settings.
+                        if status
+                            .account_avatar_hash
+                            .as_deref()
+                            .is_some_and(|hash| hash != this.account_avatar_hash)
+                            && !this.profile_refreshing
+                            && !this.account_token.is_empty()
+                        {
+                            this.account_avatar_hash =
+                                status.account_avatar_hash.clone().unwrap_or_default();
+                            if this.account_avatar_hash.is_empty() {
+                                this.account_avatar.clear();
+                            } else if let Some(endpoint) = this.server_endpoint() {
+                                this.profile_refreshing = true;
+                                let token = this.account_token.clone();
+                                let fetch = cx
+                                    .background_spawn(async move { account_me(&endpoint, &token) });
+                                cx.spawn(async move |this, cx| {
+                                    let result = fetch.await;
+                                    this.update(cx, |this, cx| {
+                                        this.profile_refreshing = false;
+                                        if let Ok(info) = result {
+                                            this.apply_account_info(info);
+                                            this.persist_license_state();
+                                        }
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                })
+                                .detach();
+                            }
+                        }
                         this.account_delete_requested_ms = status.account_delete_requested_ms;
                         this.account_banned = status.account_banned;
                         this.account_ban_note = status.account_ban_note.clone();
@@ -1340,6 +1437,9 @@ impl UpdateCenter {
                     state.version_disabled = this.version_disabled;
                     state.version_disabled_message = this.version_disabled_message.clone();
                     state.account_delete_requested_ms = this.account_delete_requested_ms;
+                    state.account_username = this.account_username.clone();
+                    state.account_avatar = this.account_avatar.clone();
+                    state.entry_visibility = this.entry_visibility;
                     let _ = this.client.save_state(&state);
                     this.status = this.restriction_status();
                     cx.notify();

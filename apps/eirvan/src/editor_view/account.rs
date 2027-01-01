@@ -1,8 +1,13 @@
 //! Settings「账号」section: email register/login (no mail
 //! verification — a one-time recovery code replaces it), device
 //! binding list, binding this machine's activation license to
-//! the account, password change/reset. Every button dispatches
-//! a `Command::Account*`, so the remote `account` switch gates
+//! the account, password change/reset, and the display profile
+//! (username + avatar, synced with the site; mint letter avatar
+//! when no image). Publisher entry-visibility can hide the
+//! login/register entries while logged out — display only, a
+//! logged-in account always keeps this whole section. Every
+//! button dispatches a `Command::Account*`, so the remote
+//! `account` switch gates
 //! all entry points at the dispatch layer. Not logging in never
 //! affects activation codes or basic features.
 
@@ -426,15 +431,29 @@ impl EditorView {
             self.report(t("服务器未配置，账号功能不可用"), cx);
             return;
         };
+        let logout_others = self.account_logout_others;
         let work = cx.background_spawn(async move {
-            eirvan_update::account_change_password(&endpoint, &token, &old, &new)
+            eirvan_update::account_change_password_with_options(
+                &endpoint,
+                &token,
+                &old,
+                &new,
+                logout_others,
+            )
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => {
-                        this.account_note = t("密码已修改，其他设备需要重新登录").to_owned();
+                    Ok(revoked) => {
+                        this.account_note = if logout_others {
+                            tf(
+                                "密码已修改，其他设备已下线（{count} 个会话），需要重新登录",
+                                &[("count", revoked.to_string())],
+                            )
+                        } else {
+                            t("密码已修改，其他设备保持登录").to_owned()
+                        };
                         this.report(t("密码已修改"), cx);
                     }
                     Err(error) => this.report(error.message, cx),
@@ -444,6 +463,158 @@ impl EditorView {
             .ok();
         })
         .detach();
+    }
+
+    /// Saves the username from the profile box.
+    pub(super) fn do_account_save_profile(&mut self, cx: &mut Context<Self>) {
+        let username = self
+            .account_username_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        if username.is_empty() {
+            self.report(t("先填用户名（2–24 字）"), cx);
+            return;
+        }
+        self.do_account_profile_update(Some(username), None, cx);
+    }
+
+    /// Clears the avatar back to the mint letter avatar.
+    pub(super) fn do_account_clear_avatar(&mut self, cx: &mut Context<Self>) {
+        self.do_account_profile_update(None, Some(String::new()), cx);
+    }
+
+    fn do_account_profile_update(
+        &mut self,
+        username: Option<String>,
+        avatar: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.account_busy {
+            return;
+        }
+        let (endpoint, token) = {
+            let online = self.shared.online.read(cx);
+            (online.server_endpoint(), online.account_token().to_owned())
+        };
+        let Some(endpoint) = endpoint else {
+            self.report(t("服务器未配置，账号功能不可用"), cx);
+            return;
+        };
+        self.account_busy = true;
+        cx.notify();
+        let work = cx.background_spawn(async move {
+            eirvan_update::account_update_profile(
+                &endpoint,
+                &token,
+                username.as_deref(),
+                avatar.as_deref(),
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.account_busy = false;
+                match result {
+                    Ok(info) => {
+                        this.account_note = t("资料已保存，官网和管理端同步显示").to_owned();
+                        this.shared.online.update(cx, |online, cx| {
+                            online.apply_account_info(info);
+                            online.heartbeat(cx);
+                        });
+                        this.report(t("资料已保存"), cx);
+                    }
+                    Err(error) => this.report(error.message, cx),
+                }
+                this.shared.notify_all(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Picks an image file, downscales it to a 256px PNG
+    /// (well under the server's 128KB cap) and uploads it as
+    /// the avatar. PNG/JPEG input (the image crate's formats);
+    /// anything else gets a plain-words refusal.
+    pub(super) fn do_account_upload_avatar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t("选择头像图片（PNG/JPEG，会自动缩小）").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.first()
+            {
+                let path = path.clone();
+                let prepared = cx
+                    .background_spawn(async move { prepare_avatar_data_url(&path) })
+                    .await;
+                this.update_in(cx, |this, _, cx| match prepared {
+                    Ok(data_url) => this.do_account_profile_update(None, Some(data_url), cx),
+                    Err(message) => this.report(message, cx),
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Avatar element: uploaded image, else the mint letter
+    /// avatar (username initial, white on mint — same rule as
+    /// the site and the admin list).
+    fn account_avatar_element_for(
+        &self,
+        username: &str,
+        avatar: &str,
+        size: f32,
+    ) -> gpui::AnyElement {
+        if !avatar.is_empty() {
+            let cached = {
+                let cache = self.account_avatar_cache.borrow();
+                cache
+                    .as_ref()
+                    .filter(|(key, _)| key == avatar)
+                    .map(|(_, image)| image.clone())
+            };
+            let image = cached.or_else(|| {
+                let image = decode_avatar_image(avatar)?;
+                *self.account_avatar_cache.borrow_mut() = Some((avatar.to_owned(), image.clone()));
+                Some(image)
+            });
+            if let Some(image) = image {
+                return div()
+                    .flex_none()
+                    .w(px(size))
+                    .h(px(size))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .child(
+                        gpui::img(image)
+                            .w(px(size))
+                            .h(px(size))
+                            .object_fit(gpui::ObjectFit::Cover),
+                    )
+                    .into_any_element();
+            }
+        }
+        div()
+            .flex_none()
+            .w(px(size))
+            .h(px(size))
+            .rounded_full()
+            .bg(rgb(0x0f7a57))
+            .text_color(rgb(0xffffff))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(eirvan_update::avatar_initial(username))
+            .into_any_element()
     }
 
     /// Forgot-password reset with the recovery code; the fresh
@@ -570,9 +741,19 @@ impl EditorView {
     pub(super) fn account_settings_rows(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let online = self.shared.online.read(cx);
         let email = online.account_email().to_owned();
+        let username = online.account_username().to_owned();
+        let avatar = online.account_avatar().to_owned();
+        let visibility = online.entry_visibility();
         let info = online.account_info().cloned();
         let entitled = online.account_entitled();
         let this_device = eirvan_settings::device::device_code().to_owned();
+        // Entry visibility (publisher switch, default shown):
+        // while logged out, hidden login+register entries hide
+        // the whole section; one hidden entry hides just its
+        // button/form. Logged in: always the full section.
+        if email.is_empty() && !visibility.show_login && !visibility.show_register {
+            return div().into_any_element();
+        }
         let mut rows = v_flex()
             .gap_2()
             .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(t("账号")))
@@ -591,23 +772,27 @@ impl EditorView {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(
-                            Button::new("account-login")
-                                .small()
-                                .label(t("登录"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.dispatch(Command::AccountLogin, window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("account-register")
-                                .small()
-                                .ghost()
-                                .label(t("注册新账号"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.dispatch(Command::AccountRegister, window, cx);
-                                })),
-                        ),
+                        .when(visibility.show_login, |this| {
+                            this.child(
+                                Button::new("account-login")
+                                    .small()
+                                    .label(t("登录"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dispatch(Command::AccountLogin, window, cx);
+                                    })),
+                            )
+                        })
+                        .when(visibility.show_register, |this| {
+                            this.child(
+                                Button::new("account-register")
+                                    .small()
+                                    .ghost()
+                                    .label(t("注册新账号"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dispatch(Command::AccountRegister, window, cx);
+                                    })),
+                            )
+                        }),
                 )
                 .when_some(self.account_captcha.clone(), |this, challenge| {
                     this.child(div().text_sm().child(tf(
@@ -642,31 +827,119 @@ impl EditorView {
                             .child(t("填好答案后，再点上面的「登录」或「注册新账号」")),
                     )
                 })
+                .when(visibility.show_login, |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(
+                                "忘了密码：填邮箱、恢复码和新密码（下方），点「用恢复码重置密码」",
+                            )),
+                    )
+                    .child(Input::new(&self.account_recovery_input))
+                    .child(Input::new(&self.account_new_password_input))
+                    .child(
+                        Button::new("account-reset")
+                            .small()
+                            .ghost()
+                            .label(t("用恢复码重置密码"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::AccountResetPassword, window, cx);
+                            })),
+                    )
+                });
+        } else {
+            rows = rows
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(self.account_avatar_element_for(&username, &avatar, 40.))
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(div().text_sm().font_weight(
+                                    gpui::FontWeight::SEMIBOLD,
+                                ).child(if username.is_empty() {
+                                    email.clone()
+                                } else {
+                                    username.clone()
+                                }))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(tf(
+                                            "已登录：{email}",
+                                            &[("email", email.clone())],
+                                        )),
+                                ),
+                        ),
+                )
                 .child(
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(t(
-                            "忘了密码：填邮箱、恢复码和新密码（下方），点「用恢复码重置密码」",
+                            "用户名和头像与官网同一套，改完同步显示；不传头像时显示薄荷底字母头像。",
                         )),
                 )
-                .child(Input::new(&self.account_recovery_input))
-                .child(Input::new(&self.account_new_password_input))
                 .child(
-                    Button::new("account-reset")
-                        .small()
-                        .ghost()
-                        .label(t("用恢复码重置密码"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(Command::AccountResetPassword, window, cx);
-                        })),
-                );
-        } else {
-            rows = rows
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.account_username_input)),
+                        )
+                        .child(
+                            Button::new("account-save-profile")
+                                .small()
+                                .flex_none()
+                                .label(t("保存用户名"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dispatch(
+                                        Command::AccountSaveProfile,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        ),
+                )
                 .child(
-                    div()
-                        .text_sm()
-                        .child(tf("已登录：{email}", &[("email", email.clone())])),
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            Button::new("account-upload-avatar")
+                                .small()
+                                .ghost()
+                                .label(t("上传头像"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dispatch(
+                                        Command::AccountUploadAvatar,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .when(!avatar.is_empty(), |this| {
+                            this.child(
+                                Button::new("account-clear-avatar")
+                                    .small()
+                                    .ghost()
+                                    .label(t("清除头像"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dispatch(
+                                            Command::AccountClearAvatar,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -771,6 +1044,23 @@ impl EditorView {
                 .child(Input::new(&self.account_password_input))
                 .child(Input::new(&self.account_new_password_input))
                 .child(
+                    h_flex().child(
+                        Button::new("account-logout-others")
+                            .small()
+                            .ghost()
+                            .selected(self.account_logout_others)
+                            .label(if self.account_logout_others {
+                                t("☑ 改密码后其他设备下线")
+                            } else {
+                                t("☐ 改密码后其他设备下线")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.account_logout_others = !this.account_logout_others;
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(
                     Button::new("account-change-password")
                         .small()
                         .ghost()
@@ -846,4 +1136,65 @@ impl EditorView {
         }
         rows.into_any_element()
     }
+}
+
+/// Decodes an avatar data URL into a GPUI image (png/jpeg/webp).
+fn decode_avatar_image(avatar: &str) -> Option<Arc<gpui::Image>> {
+    let (meta, b64) = avatar.split_once(";base64,")?;
+    let format = match meta {
+        "data:image/png" => gpui::ImageFormat::Png,
+        "data:image/jpeg" => gpui::ImageFormat::Jpeg,
+        "data:image/webp" => gpui::ImageFormat::Webp,
+        _ => return None,
+    };
+    let bytes = eirvan_update::base64_decode(b64)?;
+    if bytes.is_empty() || bytes.len() > 128 * 1024 {
+        return None;
+    }
+    Some(Arc::new(gpui::Image {
+        format,
+        bytes,
+        id: image_id_of(avatar),
+    }))
+}
+
+/// Reads an image file and returns a 256px PNG avatar data URL
+/// (center-cropped square, well under the 128KB server cap).
+fn prepare_avatar_data_url(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|error| tf("读头像文件失败：{error}", &[("error", error.to_string())]))?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err(t("头像文件太大了，换一张 16MB 以内的图片").to_owned());
+    }
+    let decoded = image::load_from_memory(&bytes)
+        .map_err(|_| t("这张图读不出来，换一张 PNG/JPEG 图片").to_owned())?;
+    let side = decoded.width().min(decoded.height()).max(1);
+    let x = (decoded.width() - side) / 2;
+    let y = (decoded.height() - side) / 2;
+    let square = decoded.crop_imm(x, y, side, side).thumbnail(256, 256);
+    let mut png = std::io::Cursor::new(Vec::new());
+    square
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|_| t("头像处理失败，换一张图再试").to_owned())?;
+    let png = png.into_inner();
+    if png.len() <= 128 * 1024 {
+        return Ok(format!(
+            "data:image/png;base64,{}",
+            eirvan_update::base64_encode(&png)
+        ));
+    }
+    // Noisy photo: PNG blows the cap, JPEG does not.
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    square
+        .to_rgb8()
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .map_err(|_| t("头像处理失败，换一张图再试").to_owned())?;
+    let jpeg = jpeg.into_inner();
+    if jpeg.len() > 128 * 1024 {
+        return Err(t("头像处理后还是超过 128KB，换一张简单点的图").to_owned());
+    }
+    Ok(format!(
+        "data:image/jpeg;base64,{}",
+        eirvan_update::base64_encode(&jpeg)
+    ))
 }

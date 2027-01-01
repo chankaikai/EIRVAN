@@ -30,6 +30,15 @@ pub struct AccountDevice {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountInfo {
     pub email: String,
+    /// Display name (server default `Eirid_<random>`; empty only
+    /// from an old worker that predates profiles).
+    pub username: String,
+    /// Avatar data URL (png/jpeg/webp, <=128KB decoded); empty =
+    /// render the mint letter avatar ([`avatar_initial`]).
+    pub avatar: String,
+    /// SHA-256 hex of `avatar` (empty when no avatar); heartbeats
+    /// carry only this, a change means "refetch /auth/me".
+    pub avatar_hash: String,
     pub banned: bool,
     pub devices: Vec<AccountDevice>,
     pub device_limit: u64,
@@ -111,12 +120,17 @@ impl std::error::Error for AccountError {}
 fn parse_info(value: &serde_json::Value) -> AccountInfo {
     let user = value.get("user");
     let entitlement = value.get("entitlement");
-    AccountInfo {
-        email: user
-            .and_then(|u| u.get("email"))
+    let text = |key: &str| {
+        user.and_then(|u| u.get(key))
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
-            .to_owned(),
+            .to_owned()
+    };
+    AccountInfo {
+        email: text("email"),
+        username: text("username"),
+        avatar: text("avatar"),
+        avatar_hash: text("avatar_hash"),
         banned: user
             .and_then(|u| u.get("banned"))
             .and_then(serde_json::Value::as_bool)
@@ -361,22 +375,80 @@ pub fn account_logout(endpoint: &str, token: &str) -> Result<(), AccountError> {
     auth_request(endpoint, "POST", "/auth/logout", token, None).map(|_| ())
 }
 
+/// Letter-avatar initial for a username: first character
+/// uppercased ("E" for the default `Eirid_…` names and for an
+/// empty username). Client, site and admin render the same
+/// mint-background white letter when no avatar image is set.
+pub fn avatar_initial(username: &str) -> String {
+    username
+        .trim()
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| "E".to_owned())
+}
+
+/// Edits the display profile (`POST /auth/profile`): `None`
+/// leaves a field untouched, `Some("")` avatar clears back to
+/// the letter avatar. Returns the fresh account snapshot.
+pub fn account_update_profile(
+    endpoint: &str,
+    token: &str,
+    username: Option<&str>,
+    avatar: Option<&str>,
+) -> Result<AccountInfo, AccountError> {
+    let mut payload = serde_json::json!({});
+    if let Some(username) = username {
+        payload["username"] = username.into();
+    }
+    if let Some(avatar) = avatar {
+        payload["avatar"] = avatar.into();
+    }
+    Ok(parse_info(&auth_request(
+        endpoint,
+        "POST",
+        "/auth/profile",
+        token,
+        Some(&payload),
+    )?))
+}
+
 pub fn account_change_password(
     endpoint: &str,
     token: &str,
     old_password: &str,
     new_password: &str,
 ) -> Result<(), AccountError> {
-    auth_request(
+    account_change_password_with_options(endpoint, token, old_password, new_password, true)
+        .map(|_| ())
+}
+
+/// Change password verifying the old one. `logout_others`
+/// (the checkbox in settings / on the site, default on) kills
+/// every other session; off keeps other devices signed in.
+/// Returns how many other sessions were revoked.
+pub fn account_change_password_with_options(
+    endpoint: &str,
+    token: &str,
+    old_password: &str,
+    new_password: &str,
+    logout_others: bool,
+) -> Result<u64, AccountError> {
+    let value = auth_request(
         endpoint,
         "POST",
         "/auth/change-password",
         token,
         Some(&serde_json::json!({
             "old_password": old_password, "new_password": new_password,
+            "logout_others": logout_others,
         })),
-    )
-    .map(|_| ())
+    )?;
+    Ok(value
+        .get("sessions_revoked")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0))
 }
 
 /// Password reset with the recovery code; returns the fresh
@@ -496,7 +568,10 @@ mod tests {
     fn parses_account_payload_and_errors() {
         let value = serde_json::json!({
             "ok": true, "token": "abc", "recovery_code": "AAAA-BBBB",
-            "user": {"id": 1, "email": "a@test.com", "banned": false},
+            "user": {"id": 1, "email": "a@test.com", "banned": false,
+                     "username": "池小池_01",
+                     "avatar": "data:image/png;base64,iVBORw0KGgo=",
+                     "avatar_hash": "abc123"},
             "devices": [{"device_code": "E-AAAA", "first_ms": 1, "last_ms": 2}],
             "device_limit": 3,
             "entitlement": {"entitled": true, "permanent": false,
@@ -506,6 +581,14 @@ mod tests {
         assert_eq!(out.token, "abc");
         assert_eq!(out.recovery_code, "AAAA-BBBB");
         assert_eq!(out.info.email, "a@test.com");
+        assert_eq!(out.info.username, "池小池_01");
+        assert!(out.info.avatar.starts_with("data:image/png"));
+        assert_eq!(out.info.avatar_hash, "abc123");
+        assert_eq!(avatar_initial("Eirid_AB3K9Q"), "E");
+        assert_eq!(avatar_initial("池小池"), "池");
+        assert_eq!(avatar_initial("alice"), "A");
+        assert_eq!(avatar_initial(""), "E");
+        assert_eq!(avatar_initial("  "), "E");
         assert_eq!(out.info.devices.len(), 1);
         assert!(out.info.entitled && out.info.expires_ms == Some(123456));
 

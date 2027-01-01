@@ -72,6 +72,16 @@ document.addEventListener("DOMContentLoaded", function () {
       referrerPolicy: "no-referrer"
     }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
+        /* 入口开关：登录/注册入口显隐（默认全显示，只有明确
+           false 才藏；已登录不受影响，这里只是导航入口） */
+        var vis = (data && data.entry_visibility) || {};
+        var showLogin = vis.show_login !== false;
+        var showRegister = vis.show_register !== false;
+        document.querySelectorAll("[data-account-entry]").forEach(function (el) {
+          if (!showLogin && !showRegister) el.hidden = true;
+          else if (!showRegister) el.textContent = "登录";
+          else if (!showLogin) el.textContent = "注册";
+        });
         var maintenance = data && data.maintenance;
         if (!maintenance || maintenance.enabled !== true) return;
         var banner = document.getElementById("maintenanceBanner");

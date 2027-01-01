@@ -247,3 +247,20 @@ html[data-theme="dark"] .captcha-passed span{color:var(--mint)}
 .link-inline{width:auto;margin:0;padding:10px 4px;min-height:44px}
 .caps-hint{color:var(--warn,#b45309)}
 button[disabled]{opacity:.55;cursor:not-allowed}
+
+/* ---- 资料：头像/用户名/改密码 ---- */
+.me-head{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+.me-head .panel-title{margin-bottom:2px}
+.me-email{color:var(--ink-2);font-size:14px;word-break:break-all}
+.avatar{
+  flex:none;width:56px;height:56px;border-radius:50%;
+  background:#0f7a57;color:#fff;font-weight:700;font-size:24px;
+  display:flex;align-items:center;justify-content:center;
+  overflow:hidden;background-size:cover;background-position:center;
+}
+.avatar.has-image{color:transparent}
+.profile-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.profile-row .btn{width:auto}
+.avatar-upload{cursor:pointer;display:inline-flex;align-items:center}
+.form-ok{color:var(--mint);font-size:14px;font-weight:700;margin:8px 0}
+.entry-hidden-note{color:var(--ink-2);font-size:15px;line-height:1.7;padding:var(--s3) 0}

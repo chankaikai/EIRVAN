@@ -77,6 +77,54 @@ impl From<std::io::Error> for ClientError {
     }
 }
 
+/// Entry-point visibility from the server (heartbeat
+/// `entry_visibility`): whether login / register / activation
+/// entries are shown in the client and on the site. Default all
+/// shown; hiding is display only — auth/activation keep working
+/// and a logged-in account keeps its full UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryVisibility {
+    #[serde(default = "default_true")]
+    pub show_login: bool,
+    #[serde(default = "default_true")]
+    pub show_register: bool,
+    #[serde(default = "default_true")]
+    pub show_activation: bool,
+}
+
+impl Default for EntryVisibility {
+    fn default() -> Self {
+        Self {
+            show_login: true,
+            show_register: true,
+            show_activation: true,
+        }
+    }
+}
+
+impl EntryVisibility {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Parses the heartbeat object; missing fields stay shown,
+    /// only an explicit `false` hides an entry.
+    pub fn parse(value: Option<&serde_json::Value>) -> Option<Self> {
+        let value = value.filter(|v| v.is_object())?;
+        let shown = |key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true)
+        };
+        Some(Self {
+            show_login: shown("show_login"),
+            show_register: shown("show_register"),
+            show_activation: shown("show_activation"),
+        })
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct State {
     /// Random, local only; decides rollout membership.
@@ -185,6 +233,19 @@ pub struct State {
     /// offline too; entitlement expiry (0 = none, u64::MAX =
     /// permanent) lets account-bound licenses unlock pro
     /// features between heartbeats.
+    /// Display profile of the logged-in account (username +
+    /// avatar data URL), persisted so settings shows them
+    /// offline; refreshed by login/me/profile edits and by the
+    /// heartbeat avatar-hash check.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub account_username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub account_avatar: String,
+    /// Last entry-visibility verdict the heartbeat confirmed,
+    /// persisted so a hidden entry stays hidden offline; an old
+    /// worker that sends none leaves it untouched.
+    #[serde(default, skip_serializing_if = "EntryVisibility::is_default")]
+    pub entry_visibility: EntryVisibility,
     #[serde(default)]
     pub account_banned: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1710,6 +1771,17 @@ pub struct LicenseStatus {
     pub version_disabled_message: String,
     /// Pending account deletion request time (0 = none).
     pub account_delete_requested_ms: u64,
+    /// Account display name from the heartbeat (empty = old
+    /// worker / logged out: keep the persisted one).
+    pub account_username: String,
+    /// Avatar hash from the heartbeat; differs from the local
+    /// avatar's hash => the profile changed elsewhere and the
+    /// host refetches /auth/me. `Some("")` = avatar cleared;
+    /// `None` = old worker that sends no hash (keep local).
+    pub account_avatar_hash: Option<String>,
+    /// Entry visibility; `None` = the answer carried none (old
+    /// worker: keep the persisted verdict).
+    pub entry_visibility: Option<EntryVisibility>,
     /// Invite campaign (`invite:{enabled,reward_days}`).
     /// `None` = no `invite` field (old worker: keep persisted).
     pub invite: Option<(bool, u64)>,
@@ -1938,6 +2010,16 @@ fn parse_license_status(value: &serde_json::Value) -> LicenseStatus {
             .pointer("/account/delete_requested_ms")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0),
+        account_username: value
+            .pointer("/account/username")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        account_avatar_hash: value
+            .pointer("/account/avatar_hash")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        entry_visibility: EntryVisibility::parse(value.get("entry_visibility")),
         invite: value.get("invite").filter(|v| v.is_object()).map(|invite| {
             (
                 invite
@@ -2433,6 +2515,27 @@ mod tests {
         }
         assert_eq!(valid_heartbeat_interval_sec(30), Some(30));
         assert_eq!(valid_heartbeat_interval_sec(3600), Some(3600));
+        // Entry visibility + profile: explicit false hides,
+        // missing fields/worker keep everything shown (None =
+        // keep the persisted verdict).
+        let entries = parse_license_status(&serde_json::json!({
+            "ok": true,
+            "entry_visibility": {"show_register": false,
+                                 "show_activation": false},
+            "account": {"username": "池小池_01", "avatar_hash": "beef"},
+        }));
+        let visibility = entries.entry_visibility.expect("visibility parsed");
+        assert!(visibility.show_login);
+        assert!(!visibility.show_register && !visibility.show_activation);
+        assert_eq!(entries.account_username, "池小池_01");
+        assert_eq!(entries.account_avatar_hash.as_deref(), Some("beef"));
+        assert!(clean.account_avatar_hash.is_none());
+        assert!(clean.entry_visibility.is_none());
+        assert!(clean.account_username.is_empty());
+        assert_eq!(EntryVisibility::default().is_default(), true);
+        let partial: EntryVisibility =
+            serde_json::from_value(serde_json::json!({"show_login": false})).unwrap();
+        assert!(!partial.show_login && partial.show_register && partial.show_activation);
     }
 
     #[test]

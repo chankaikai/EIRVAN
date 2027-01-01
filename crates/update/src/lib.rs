@@ -13,13 +13,15 @@ mod service;
 
 pub use account::{
     AccountDevice, AccountError, AccountInfo, AuthOutcome, ForeignLogin, LoginHistoryEntry,
-    LoginPlace, account_bind_license, account_change_password, account_login,
+    LoginPlace, account_bind_license, account_change_password, account_change_password_with_options,
+    account_login,
     account_login_history, account_login_with_captcha, account_logout, account_me,
     account_register, account_register_with_captcha, account_reset_password, account_unbind_device,
+    account_update_profile, avatar_initial,
 };
 pub use activation::{ACTIVATION_PRODUCT, Activation, ActivationError, verify_activation_code};
 pub use client::{
-    BanInfo, BlacklistShareEntry, Client, ClientError, CrashReport, ExperimentAssignment, Feedback,
+    BanInfo, BlacklistShareEntry, Client, ClientError, CrashReport, EntryVisibility, ExperimentAssignment, Feedback,
     FeedbackReply, HEARTBEAT_INTERVAL_DEFAULT_SEC, HEARTBEAT_INTERVAL_MAX_SEC,
     HEARTBEAT_INTERVAL_MIN_SEC, Heartbeat, IntegrityStatus, InviteOutcome,
     LICENSE_OFFLINE_GRACE_MS, LicenseStatus, LicenseTimeError, RedeemOutcome, ServerAnnouncement,
