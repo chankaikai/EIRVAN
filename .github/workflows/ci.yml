@@ -1,0 +1,28 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    # Publications from the admin app only touch the signed manifest.
+    paths-ignore: [release/channel.json]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p eirvan -p eirvan-admin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eirvan-windows-x64
+          path: |
+            target/release/eirvan.exe
+            target/release/eirvan-admin.exe

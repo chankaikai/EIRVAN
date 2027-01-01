@@ -1,0 +1,2559 @@
+{
+ "schema": 1,
+ "id": "dict-en-zh",
+ "kind": "dictionary",
+ "name": "英汉词典（常用词）",
+ "version": "1.0.0",
+ "entries": [
+  {
+   "source": "account",
+   "target": "账户；账号；叙述",
+   "note": "n."
+  },
+  {
+   "source": "actually",
+   "target": "实际上；其实",
+   "note": "adv."
+  },
+  {
+   "source": "afternoon",
+   "target": "下午",
+   "note": "n."
+  },
+  {
+   "source": "agree",
+   "target": "同意",
+   "note": "v."
+  },
+  {
+   "source": "air",
+   "target": "空气",
+   "note": "n."
+  },
+  {
+   "source": "airport",
+   "target": "机场",
+   "note": "n."
+  },
+  {
+   "source": "almost",
+   "target": "几乎；差不多",
+   "note": "adv."
+  },
+  {
+   "source": "alone",
+   "target": "独自的；单独地",
+   "note": "adj./adv."
+  },
+  {
+   "source": "already",
+   "target": "已经",
+   "note": "adv."
+  },
+  {
+   "source": "also",
+   "target": "也；还",
+   "note": "adv."
+  },
+  {
+   "source": "always",
+   "target": "总是；一直",
+   "note": "adv."
+  },
+  {
+   "source": "amount",
+   "target": "数量；金额",
+   "note": "n."
+  },
+  {
+   "source": "ancient",
+   "target": "古代的",
+   "note": "adj."
+  },
+  {
+   "source": "angry",
+   "target": "生气的",
+   "note": "adj."
+  },
+  {
+   "source": "animal",
+   "target": "动物",
+   "note": "n."
+  },
+  {
+   "source": "announcement",
+   "target": "公告；通知",
+   "note": "n."
+  },
+  {
+   "source": "answer",
+   "target": "回答；答案",
+   "note": "v./n."
+  },
+  {
+   "source": "apple",
+   "target": "苹果",
+   "note": "n."
+  },
+  {
+   "source": "area",
+   "target": "区域；面积",
+   "note": "n."
+  },
+  {
+   "source": "art",
+   "target": "艺术",
+   "note": "n."
+  },
+  {
+   "source": "ask",
+   "target": "问；请求",
+   "note": "v."
+  },
+  {
+   "source": "author",
+   "target": "作者",
+   "note": "n."
+  },
+  {
+   "source": "automatic",
+   "target": "自动的",
+   "note": "adj."
+  },
+  {
+   "source": "autumn",
+   "target": "秋天",
+   "note": "n."
+  },
+  {
+   "source": "available",
+   "target": "可用的；有空的",
+   "note": "adj."
+  },
+  {
+   "source": "average",
+   "target": "平均的；平均数",
+   "note": "adj./n."
+  },
+  {
+   "source": "back",
+   "target": "背；后面；回来",
+   "note": "n./adv."
+  },
+  {
+   "source": "backup",
+   "target": "备份",
+   "note": "n."
+  },
+  {
+   "source": "bad",
+   "target": "坏的；差的",
+   "note": "adj."
+  },
+  {
+   "source": "banana",
+   "target": "香蕉",
+   "note": "n."
+  },
+  {
+   "source": "bank",
+   "target": "银行；河岸",
+   "note": "n."
+  },
+  {
+   "source": "basically",
+   "target": "基本上；大体上",
+   "note": "adv."
+  },
+  {
+   "source": "batch",
+   "target": "一批；批量",
+   "note": "n."
+  },
+  {
+   "source": "beautiful",
+   "target": "美丽的",
+   "note": "adj."
+  },
+  {
+   "source": "begin",
+   "target": "开始",
+   "note": "v."
+  },
+  {
+   "source": "believe",
+   "target": "相信",
+   "note": "v."
+  },
+  {
+   "source": "big",
+   "target": "大的",
+   "note": "adj."
+  },
+  {
+   "source": "bike",
+   "target": "自行车",
+   "note": "n."
+  },
+  {
+   "source": "bird",
+   "target": "鸟",
+   "note": "n."
+  },
+  {
+   "source": "birthday",
+   "target": "生日",
+   "note": "n."
+  },
+  {
+   "source": "boat",
+   "target": "船",
+   "note": "n."
+  },
+  {
+   "source": "body",
+   "target": "身体；主体",
+   "note": "n."
+  },
+  {
+   "source": "book",
+   "target": "书；预订",
+   "note": "n./v."
+  },
+  {
+   "source": "boy",
+   "target": "男孩",
+   "note": "n."
+  },
+  {
+   "source": "bridge",
+   "target": "桥",
+   "note": "n."
+  },
+  {
+   "source": "bright",
+   "target": "明亮的",
+   "note": "adj."
+  },
+  {
+   "source": "bring",
+   "target": "带来",
+   "note": "v."
+  },
+  {
+   "source": "build",
+   "target": "建造；建立",
+   "note": "v."
+  },
+  {
+   "source": "bus",
+   "target": "公共汽车",
+   "note": "n."
+  },
+  {
+   "source": "business",
+   "target": "生意；业务",
+   "note": "n."
+  },
+  {
+   "source": "busy",
+   "target": "忙的",
+   "note": "adj."
+  },
+  {
+   "source": "button",
+   "target": "按钮；纽扣",
+   "note": "n."
+  },
+  {
+   "source": "buy",
+   "target": "买",
+   "note": "v."
+  },
+  {
+   "source": "car",
+   "target": "汽车",
+   "note": "n."
+  },
+  {
+   "source": "carefully",
+   "target": "仔细地；小心地",
+   "note": "adv."
+  },
+  {
+   "source": "carry",
+   "target": "携带；搬运",
+   "note": "v."
+  },
+  {
+   "source": "case",
+   "target": "情况；案例；箱子",
+   "note": "n."
+  },
+  {
+   "source": "cat",
+   "target": "猫",
+   "note": "n."
+  },
+  {
+   "source": "certain",
+   "target": "确定的；某些",
+   "note": "adj."
+  },
+  {
+   "source": "certainly",
+   "target": "当然；肯定",
+   "note": "adv."
+  },
+  {
+   "source": "chance",
+   "target": "机会；可能性",
+   "note": "n."
+  },
+  {
+   "source": "change",
+   "target": "改变；零钱",
+   "note": "v./n."
+  },
+  {
+   "source": "check",
+   "target": "检查；核对",
+   "note": "v."
+  },
+  {
+   "source": "child",
+   "target": "孩子",
+   "note": "n."
+  },
+  {
+   "source": "chinese",
+   "target": "中文；中国人",
+   "note": "n."
+  },
+  {
+   "source": "choice",
+   "target": "选择",
+   "note": "n."
+  },
+  {
+   "source": "choose",
+   "target": "选择",
+   "note": "v."
+  },
+  {
+   "source": "city",
+   "target": "城市",
+   "note": "n."
+  },
+  {
+   "source": "class",
+   "target": "课；班级；类别",
+   "note": "n."
+  },
+  {
+   "source": "clean",
+   "target": "干净的",
+   "note": "adj."
+  },
+  {
+   "source": "clear",
+   "target": "清楚的；清除",
+   "note": "adj./v."
+  },
+  {
+   "source": "click",
+   "target": "点击",
+   "note": "v."
+  },
+  {
+   "source": "close",
+   "target": "关闭；近的",
+   "note": "v./adj."
+  },
+  {
+   "source": "cold",
+   "target": "冷的",
+   "note": "adj."
+  },
+  {
+   "source": "college",
+   "target": "学院；大学",
+   "note": "n."
+  },
+  {
+   "source": "color",
+   "target": "颜色",
+   "note": "n."
+  },
+  {
+   "source": "common",
+   "target": "常见的；共同的",
+   "note": "adj."
+  },
+  {
+   "source": "community",
+   "target": "社区；群体",
+   "note": "n."
+  },
+  {
+   "source": "company",
+   "target": "公司；陪伴",
+   "note": "n."
+  },
+  {
+   "source": "complex",
+   "target": "复杂的",
+   "note": "adj."
+  },
+  {
+   "source": "computer",
+   "target": "电脑；计算机",
+   "note": "n."
+  },
+  {
+   "source": "cool",
+   "target": "凉爽的；酷的",
+   "note": "adj."
+  },
+  {
+   "source": "copy",
+   "target": "复制；副本",
+   "note": "v./n."
+  },
+  {
+   "source": "country",
+   "target": "国家；乡村",
+   "note": "n."
+  },
+  {
+   "source": "create",
+   "target": "创造；创建",
+   "note": "v."
+  },
+  {
+   "source": "culture",
+   "target": "文化",
+   "note": "n."
+  },
+  {
+   "source": "daily",
+   "target": "每日的；每天",
+   "note": "adj./adv."
+  },
+  {
+   "source": "dance",
+   "target": "跳舞；舞蹈",
+   "note": "v./n."
+  },
+  {
+   "source": "dangerous",
+   "target": "危险的",
+   "note": "adj."
+  },
+  {
+   "source": "dark",
+   "target": "黑暗的；深色的",
+   "note": "adj."
+  },
+  {
+   "source": "data",
+   "target": "数据",
+   "note": "n."
+  },
+  {
+   "source": "day",
+   "target": "天；日子",
+   "note": "n."
+  },
+  {
+   "source": "decide",
+   "target": "决定",
+   "note": "v."
+  },
+  {
+   "source": "decrypt",
+   "target": "解密",
+   "note": "v."
+  },
+  {
+   "source": "degree",
+   "target": "度；学位；程度",
+   "note": "n."
+  },
+  {
+   "source": "delete",
+   "target": "删除",
+   "note": "v."
+  },
+  {
+   "source": "design",
+   "target": "设计",
+   "note": "v./n."
+  },
+  {
+   "source": "develop",
+   "target": "发展；开发",
+   "note": "v."
+  },
+  {
+   "source": "dictionary",
+   "target": "词典；字典",
+   "note": "n."
+  },
+  {
+   "source": "different",
+   "target": "不同的",
+   "note": "adj."
+  },
+  {
+   "source": "difficult",
+   "target": "难的；困难的",
+   "note": "adj."
+  },
+  {
+   "source": "digital",
+   "target": "数字的；数码的",
+   "note": "adj."
+  },
+  {
+   "source": "directly",
+   "target": "直接地",
+   "note": "adv."
+  },
+  {
+   "source": "dirty",
+   "target": "脏的",
+   "note": "adj."
+  },
+  {
+   "source": "doctor",
+   "target": "医生；博士",
+   "note": "n."
+  },
+  {
+   "source": "document",
+   "target": "文档",
+   "note": "n."
+  },
+  {
+   "source": "dog",
+   "target": "狗",
+   "note": "n."
+  },
+  {
+   "source": "door",
+   "target": "门",
+   "note": "n."
+  },
+  {
+   "source": "double",
+   "target": "双倍的；加倍",
+   "note": "adj./v."
+  },
+  {
+   "source": "download",
+   "target": "下载",
+   "note": "v."
+  },
+  {
+   "source": "draft",
+   "target": "草稿；草案",
+   "note": "n."
+  },
+  {
+   "source": "dream",
+   "target": "梦想；做梦",
+   "note": "n./v."
+  },
+  {
+   "source": "drink",
+   "target": "喝",
+   "note": "v."
+  },
+  {
+   "source": "early",
+   "target": "早的；提早",
+   "note": "adj./adv."
+  },
+  {
+   "source": "earth",
+   "target": "地球；土地",
+   "note": "n."
+  },
+  {
+   "source": "easily",
+   "target": "容易地",
+   "note": "adv."
+  },
+  {
+   "source": "easy",
+   "target": "容易的",
+   "note": "adj."
+  },
+  {
+   "source": "eat",
+   "target": "吃",
+   "note": "v."
+  },
+  {
+   "source": "economic",
+   "target": "经济的",
+   "note": "adj."
+  },
+  {
+   "source": "education",
+   "target": "教育",
+   "note": "n."
+  },
+  {
+   "source": "electronic",
+   "target": "电子的",
+   "note": "adj."
+  },
+  {
+   "source": "email",
+   "target": "电子邮件",
+   "note": "n."
+  },
+  {
+   "source": "encrypt",
+   "target": "加密",
+   "note": "v."
+  },
+  {
+   "source": "end",
+   "target": "结束；末端",
+   "note": "n."
+  },
+  {
+   "source": "energy",
+   "target": "能量；精力",
+   "note": "n."
+  },
+  {
+   "source": "english",
+   "target": "英语",
+   "note": "n."
+  },
+  {
+   "source": "enjoy",
+   "target": "享受；喜欢",
+   "note": "v."
+  },
+  {
+   "source": "enough",
+   "target": "足够的；足够地",
+   "note": "adj./adv."
+  },
+  {
+   "source": "entire",
+   "target": "整个的；全部的",
+   "note": "adj."
+  },
+  {
+   "source": "environment",
+   "target": "环境",
+   "note": "n."
+  },
+  {
+   "source": "especially",
+   "target": "尤其；特别",
+   "note": "adv."
+  },
+  {
+   "source": "evening",
+   "target": "傍晚；晚上",
+   "note": "n."
+  },
+  {
+   "source": "eventually",
+   "target": "最终；终于",
+   "note": "adv."
+  },
+  {
+   "source": "exactly",
+   "target": "确切地；正是",
+   "note": "adv."
+  },
+  {
+   "source": "exam",
+   "target": "考试",
+   "note": "n."
+  },
+  {
+   "source": "export",
+   "target": "导出；出口",
+   "note": "v./n."
+  },
+  {
+   "source": "eye",
+   "target": "眼睛",
+   "note": "n."
+  },
+  {
+   "source": "face",
+   "target": "脸；表面",
+   "note": "n."
+  },
+  {
+   "source": "fact",
+   "target": "事实",
+   "note": "n."
+  },
+  {
+   "source": "failure",
+   "target": "失败",
+   "note": "n."
+  },
+  {
+   "source": "false",
+   "target": "假的；错误的",
+   "note": "adj."
+  },
+  {
+   "source": "family",
+   "target": "家庭；家人",
+   "note": "n."
+  },
+  {
+   "source": "famous",
+   "target": "著名的",
+   "note": "adj."
+  },
+  {
+   "source": "fast",
+   "target": "快的；快速地",
+   "note": "adj./adv."
+  },
+  {
+   "source": "father",
+   "target": "父亲",
+   "note": "n."
+  },
+  {
+   "source": "favorite",
+   "target": "最喜欢的；收藏",
+   "note": "adj./n."
+  },
+  {
+   "source": "feature",
+   "target": "功能；特征",
+   "note": "n."
+  },
+  {
+   "source": "file",
+   "target": "文件；档案",
+   "note": "n."
+  },
+  {
+   "source": "final",
+   "target": "最后的；最终的",
+   "note": "adj."
+  },
+  {
+   "source": "finally",
+   "target": "最后；终于",
+   "note": "adv."
+  },
+  {
+   "source": "financial",
+   "target": "金融的；财务的",
+   "note": "adj."
+  },
+  {
+   "source": "find",
+   "target": "找到；发现",
+   "note": "v."
+  },
+  {
+   "source": "finish",
+   "target": "完成；结束",
+   "note": "v."
+  },
+  {
+   "source": "fire",
+   "target": "火",
+   "note": "n."
+  },
+  {
+   "source": "fish",
+   "target": "鱼",
+   "note": "n."
+  },
+  {
+   "source": "flower",
+   "target": "花",
+   "note": "n."
+  },
+  {
+   "source": "folder",
+   "target": "文件夹",
+   "note": "n."
+  },
+  {
+   "source": "font",
+   "target": "字体；字号",
+   "note": "n."
+  },
+  {
+   "source": "food",
+   "target": "食物",
+   "note": "n."
+  },
+  {
+   "source": "force",
+   "target": "力量；强迫",
+   "note": "n./v."
+  },
+  {
+   "source": "forest",
+   "target": "森林",
+   "note": "n."
+  },
+  {
+   "source": "forget",
+   "target": "忘记",
+   "note": "v."
+  },
+  {
+   "source": "fortunately",
+   "target": "幸运地",
+   "note": "adv."
+  },
+  {
+   "source": "free",
+   "target": "免费的；自由的；空闲的",
+   "note": "adj."
+  },
+  {
+   "source": "friend",
+   "target": "朋友",
+   "note": "n."
+  },
+  {
+   "source": "future",
+   "target": "未来；将来",
+   "note": "n."
+  },
+  {
+   "source": "game",
+   "target": "游戏；比赛",
+   "note": "n."
+  },
+  {
+   "source": "garden",
+   "target": "花园",
+   "note": "n."
+  },
+  {
+   "source": "general",
+   "target": "一般的；总体的",
+   "note": "adj."
+  },
+  {
+   "source": "generally",
+   "target": "一般地；通常",
+   "note": "adv."
+  },
+  {
+   "source": "gift",
+   "target": "礼物；天赋",
+   "note": "n."
+  },
+  {
+   "source": "girl",
+   "target": "女孩",
+   "note": "n."
+  },
+  {
+   "source": "give",
+   "target": "给；给予",
+   "note": "v."
+  },
+  {
+   "source": "global",
+   "target": "全球的",
+   "note": "adj."
+  },
+  {
+   "source": "goal",
+   "target": "目标",
+   "note": "n."
+  },
+  {
+   "source": "good",
+   "target": "好的",
+   "note": "adj."
+  },
+  {
+   "source": "goodbye",
+   "target": "再见",
+   "note": "int."
+  },
+  {
+   "source": "government",
+   "target": "政府",
+   "note": "n."
+  },
+  {
+   "source": "group",
+   "target": "组；群体",
+   "note": "n."
+  },
+  {
+   "source": "guide",
+   "target": "指南；向导",
+   "note": "n."
+  },
+  {
+   "source": "hand",
+   "target": "手",
+   "note": "n."
+  },
+  {
+   "source": "happy",
+   "target": "开心的；幸福的",
+   "note": "adj."
+  },
+  {
+   "source": "hard",
+   "target": "硬的；难的；努力地",
+   "note": "adj."
+  },
+  {
+   "source": "hardware",
+   "target": "硬件",
+   "note": "n."
+  },
+  {
+   "source": "hash",
+   "target": "哈希；散列",
+   "note": "n."
+  },
+  {
+   "source": "hate",
+   "target": "讨厌；恨",
+   "note": "v."
+  },
+  {
+   "source": "head",
+   "target": "头；首领",
+   "note": "n."
+  },
+  {
+   "source": "health",
+   "target": "健康",
+   "note": "n."
+  },
+  {
+   "source": "hear",
+   "target": "听见",
+   "note": "v."
+  },
+  {
+   "source": "heart",
+   "target": "心；心脏",
+   "note": "n."
+  },
+  {
+   "source": "height",
+   "target": "高度",
+   "note": "n."
+  },
+  {
+   "source": "hello",
+   "target": "你好",
+   "note": "int."
+  },
+  {
+   "source": "help",
+   "target": "帮助",
+   "note": "v./n."
+  },
+  {
+   "source": "high",
+   "target": "高的",
+   "note": "adj."
+  },
+  {
+   "source": "history",
+   "target": "历史",
+   "note": "n."
+  },
+  {
+   "source": "holiday",
+   "target": "假期；节日",
+   "note": "n."
+  },
+  {
+   "source": "home",
+   "target": "家",
+   "note": "n."
+  },
+  {
+   "source": "homework",
+   "target": "家庭作业",
+   "note": "n."
+  },
+  {
+   "source": "hope",
+   "target": "希望",
+   "note": "v./n."
+  },
+  {
+   "source": "hospital",
+   "target": "医院",
+   "note": "n."
+  },
+  {
+   "source": "hot",
+   "target": "热的",
+   "note": "adj."
+  },
+  {
+   "source": "hotel",
+   "target": "酒店；宾馆",
+   "note": "n."
+  },
+  {
+   "source": "hour",
+   "target": "小时",
+   "note": "n."
+  },
+  {
+   "source": "house",
+   "target": "房子",
+   "note": "n."
+  },
+  {
+   "source": "human",
+   "target": "人类的；人",
+   "note": "adj./n."
+  },
+  {
+   "source": "idea",
+   "target": "想法；主意",
+   "note": "n."
+  },
+  {
+   "source": "immediately",
+   "target": "立即；马上",
+   "note": "adv."
+  },
+  {
+   "source": "import",
+   "target": "导入；进口",
+   "note": "v./n."
+  },
+  {
+   "source": "important",
+   "target": "重要的",
+   "note": "adj."
+  },
+  {
+   "source": "improve",
+   "target": "改善；提高",
+   "note": "v."
+  },
+  {
+   "source": "information",
+   "target": "信息",
+   "note": "n."
+  },
+  {
+   "source": "internet",
+   "target": "互联网",
+   "note": "n."
+  },
+  {
+   "source": "issue",
+   "target": "问题；议题；发行",
+   "note": "n."
+  },
+  {
+   "source": "job",
+   "target": "工作；职位",
+   "note": "n."
+  },
+  {
+   "source": "just",
+   "target": "刚刚；只是；正好",
+   "note": "adv."
+  },
+  {
+   "source": "key",
+   "target": "钥匙；关键",
+   "note": "n."
+  },
+  {
+   "source": "keyboard",
+   "target": "键盘",
+   "note": "n."
+  },
+  {
+   "source": "kid",
+   "target": "小孩",
+   "note": "n."
+  },
+  {
+   "source": "kind",
+   "target": "种类；友善的",
+   "note": "n./adj."
+  },
+  {
+   "source": "know",
+   "target": "知道；认识",
+   "note": "v."
+  },
+  {
+   "source": "lake",
+   "target": "湖",
+   "note": "n."
+  },
+  {
+   "source": "language",
+   "target": "语言",
+   "note": "n."
+  },
+  {
+   "source": "late",
+   "target": "晚的；迟到",
+   "note": "adj./adv."
+  },
+  {
+   "source": "law",
+   "target": "法律",
+   "note": "n."
+  },
+  {
+   "source": "learn",
+   "target": "学；学习",
+   "note": "v."
+  },
+  {
+   "source": "legal",
+   "target": "法律的；合法的",
+   "note": "adj."
+  },
+  {
+   "source": "length",
+   "target": "长度",
+   "note": "n."
+  },
+  {
+   "source": "lesson",
+   "target": "课；教训",
+   "note": "n."
+  },
+  {
+   "source": "letter",
+   "target": "信；字母",
+   "note": "n."
+  },
+  {
+   "source": "level",
+   "target": "水平；等级",
+   "note": "n."
+  },
+  {
+   "source": "library",
+   "target": "图书馆",
+   "note": "n."
+  },
+  {
+   "source": "life",
+   "target": "生活；生命",
+   "note": "n."
+  },
+  {
+   "source": "light",
+   "target": "光；灯；轻的",
+   "note": "n./adj."
+  },
+  {
+   "source": "like",
+   "target": "喜欢；像",
+   "note": "v./prep."
+  },
+  {
+   "source": "line",
+   "target": "线；行；线路",
+   "note": "n."
+  },
+  {
+   "source": "list",
+   "target": "列表；清单",
+   "note": "n."
+  },
+  {
+   "source": "listen",
+   "target": "听",
+   "note": "v."
+  },
+  {
+   "source": "local",
+   "target": "本地的；当地的",
+   "note": "adj."
+  },
+  {
+   "source": "long",
+   "target": "长的",
+   "note": "adj."
+  },
+  {
+   "source": "look",
+   "target": "看；看起来",
+   "note": "v."
+  },
+  {
+   "source": "lose",
+   "target": "失去；输",
+   "note": "v."
+  },
+  {
+   "source": "lot",
+   "target": "许多；地块",
+   "note": "n."
+  },
+  {
+   "source": "loud",
+   "target": "大声的；吵的",
+   "note": "adj."
+  },
+  {
+   "source": "love",
+   "target": "爱；喜欢",
+   "note": "v./n."
+  },
+  {
+   "source": "low",
+   "target": "低的",
+   "note": "adj."
+  },
+  {
+   "source": "make",
+   "target": "做；制造；使",
+   "note": "v."
+  },
+  {
+   "source": "man",
+   "target": "男人；人",
+   "note": "n."
+  },
+  {
+   "source": "manual",
+   "target": "手册；说明书",
+   "note": "n."
+  },
+  {
+   "source": "map",
+   "target": "地图",
+   "note": "n."
+  },
+  {
+   "source": "margin",
+   "target": "页边距；边缘",
+   "note": "n."
+  },
+  {
+   "source": "market",
+   "target": "市场",
+   "note": "n."
+  },
+  {
+   "source": "math",
+   "target": "数学",
+   "note": "n."
+  },
+  {
+   "source": "maybe",
+   "target": "也许；可能",
+   "note": "adv."
+  },
+  {
+   "source": "medical",
+   "target": "医疗的；医学的",
+   "note": "adj."
+  },
+  {
+   "source": "meet",
+   "target": "遇见；开会",
+   "note": "v."
+  },
+  {
+   "source": "meeting",
+   "target": "会议",
+   "note": "n."
+  },
+  {
+   "source": "member",
+   "target": "成员",
+   "note": "n."
+  },
+  {
+   "source": "memory",
+   "target": "记忆；内存",
+   "note": "n."
+  },
+  {
+   "source": "mental",
+   "target": "心理的；精神的",
+   "note": "adj."
+  },
+  {
+   "source": "minute",
+   "target": "分钟",
+   "note": "n."
+  },
+  {
+   "source": "modern",
+   "target": "现代的",
+   "note": "adj."
+  },
+  {
+   "source": "moment",
+   "target": "时刻；片刻",
+   "note": "n."
+  },
+  {
+   "source": "money",
+   "target": "钱",
+   "note": "n."
+  },
+  {
+   "source": "month",
+   "target": "月；月份",
+   "note": "n."
+  },
+  {
+   "source": "monthly",
+   "target": "每月的；每月",
+   "note": "adj./adv."
+  },
+  {
+   "source": "moon",
+   "target": "月亮",
+   "note": "n."
+  },
+  {
+   "source": "morning",
+   "target": "早晨；上午",
+   "note": "n."
+  },
+  {
+   "source": "mother",
+   "target": "母亲",
+   "note": "n."
+  },
+  {
+   "source": "mountain",
+   "target": "山",
+   "note": "n."
+  },
+  {
+   "source": "mouse",
+   "target": "鼠标；老鼠",
+   "note": "n."
+  },
+  {
+   "source": "move",
+   "target": "移动；搬家",
+   "note": "v."
+  },
+  {
+   "source": "movie",
+   "target": "电影",
+   "note": "n."
+  },
+  {
+   "source": "music",
+   "target": "音乐",
+   "note": "n."
+  },
+  {
+   "source": "name",
+   "target": "名字；名称",
+   "note": "n."
+  },
+  {
+   "source": "natural",
+   "target": "自然的",
+   "note": "adj."
+  },
+  {
+   "source": "nature",
+   "target": "自然；本性",
+   "note": "n."
+  },
+  {
+   "source": "necessary",
+   "target": "必要的",
+   "note": "adj."
+  },
+  {
+   "source": "need",
+   "target": "需要",
+   "note": "v./n."
+  },
+  {
+   "source": "network",
+   "target": "网络",
+   "note": "n."
+  },
+  {
+   "source": "never",
+   "target": "从不；永不",
+   "note": "adv."
+  },
+  {
+   "source": "new",
+   "target": "新的",
+   "note": "adj."
+  },
+  {
+   "source": "night",
+   "target": "夜晚",
+   "note": "n."
+  },
+  {
+   "source": "normal",
+   "target": "正常的",
+   "note": "adj."
+  },
+  {
+   "source": "note",
+   "target": "笔记；注意",
+   "note": "n./v."
+  },
+  {
+   "source": "number",
+   "target": "数字；数量",
+   "note": "n."
+  },
+  {
+   "source": "nurse",
+   "target": "护士",
+   "note": "n."
+  },
+  {
+   "source": "office",
+   "target": "办公室",
+   "note": "n."
+  },
+  {
+   "source": "offline",
+   "target": "离线的；离线",
+   "note": "adj./adv."
+  },
+  {
+   "source": "often",
+   "target": "经常；常常",
+   "note": "adv."
+  },
+  {
+   "source": "old",
+   "target": "旧的；老的",
+   "note": "adj."
+  },
+  {
+   "source": "online",
+   "target": "在线的；在线",
+   "note": "adj./adv."
+  },
+  {
+   "source": "open",
+   "target": "打开；开着的",
+   "note": "v./adj."
+  },
+  {
+   "source": "orange",
+   "target": "橙子；橙色的",
+   "note": "n./adj."
+  },
+  {
+   "source": "others",
+   "target": "其他人",
+   "note": "n."
+  },
+  {
+   "source": "package",
+   "target": "包；包裹；软件包",
+   "note": "n."
+  },
+  {
+   "source": "parent",
+   "target": "父母之一",
+   "note": "n."
+  },
+  {
+   "source": "park",
+   "target": "公园；停车",
+   "note": "n."
+  },
+  {
+   "source": "part",
+   "target": "部分",
+   "note": "n."
+  },
+  {
+   "source": "party",
+   "target": "聚会；政党",
+   "note": "n."
+  },
+  {
+   "source": "password",
+   "target": "密码",
+   "note": "n."
+  },
+  {
+   "source": "past",
+   "target": "过去；过去的",
+   "note": "n./adj."
+  },
+  {
+   "source": "pay",
+   "target": "付钱；支付",
+   "note": "v."
+  },
+  {
+   "source": "people",
+   "target": "人们；人民",
+   "note": "n."
+  },
+  {
+   "source": "percent",
+   "target": "百分比",
+   "note": "n."
+  },
+  {
+   "source": "person",
+   "target": "人",
+   "note": "n."
+  },
+  {
+   "source": "personal",
+   "target": "个人的",
+   "note": "adj."
+  },
+  {
+   "source": "phone",
+   "target": "电话；手机",
+   "note": "n."
+  },
+  {
+   "source": "photo",
+   "target": "照片",
+   "note": "n."
+  },
+  {
+   "source": "phrase",
+   "target": "短语；词组",
+   "note": "n."
+  },
+  {
+   "source": "physical",
+   "target": "身体的；物理的",
+   "note": "adj."
+  },
+  {
+   "source": "picture",
+   "target": "图片；图画",
+   "note": "n."
+  },
+  {
+   "source": "place",
+   "target": "地方；位置",
+   "note": "n."
+  },
+  {
+   "source": "plan",
+   "target": "计划",
+   "note": "v./n."
+  },
+  {
+   "source": "plane",
+   "target": "飞机；平面",
+   "note": "n."
+  },
+  {
+   "source": "play",
+   "target": "玩；打（球）；演奏",
+   "note": "v."
+  },
+  {
+   "source": "please",
+   "target": "请；请吧",
+   "note": "adv."
+  },
+  {
+   "source": "plugin",
+   "target": "插件",
+   "note": "n."
+  },
+  {
+   "source": "point",
+   "target": "点；要点；分数",
+   "note": "n."
+  },
+  {
+   "source": "police",
+   "target": "警察",
+   "note": "n."
+  },
+  {
+   "source": "political",
+   "target": "政治的",
+   "note": "adj."
+  },
+  {
+   "source": "poor",
+   "target": "贫穷的；可怜的",
+   "note": "adj."
+  },
+  {
+   "source": "popular",
+   "target": "流行的；受欢迎的",
+   "note": "adj."
+  },
+  {
+   "source": "possible",
+   "target": "可能的",
+   "note": "adj."
+  },
+  {
+   "source": "power",
+   "target": "力量；权力；电力",
+   "note": "n."
+  },
+  {
+   "source": "practice",
+   "target": "练习",
+   "note": "v./n."
+  },
+  {
+   "source": "prepare",
+   "target": "准备",
+   "note": "v."
+  },
+  {
+   "source": "present",
+   "target": "现在；礼物；出席的",
+   "note": "n./adj."
+  },
+  {
+   "source": "pressure",
+   "target": "压力",
+   "note": "n."
+  },
+  {
+   "source": "price",
+   "target": "价格",
+   "note": "n."
+  },
+  {
+   "source": "print",
+   "target": "打印；印刷",
+   "note": "v."
+  },
+  {
+   "source": "privacy",
+   "target": "隐私",
+   "note": "n."
+  },
+  {
+   "source": "private",
+   "target": "私人的；私有的",
+   "note": "adj."
+  },
+  {
+   "source": "probably",
+   "target": "可能；大概",
+   "note": "adv."
+  },
+  {
+   "source": "problem",
+   "target": "问题",
+   "note": "n."
+  },
+  {
+   "source": "program",
+   "target": "程序；节目；计划",
+   "note": "n."
+  },
+  {
+   "source": "project",
+   "target": "项目；工程",
+   "note": "n."
+  },
+  {
+   "source": "property",
+   "target": "属性；财产",
+   "note": "n."
+  },
+  {
+   "source": "protect",
+   "target": "保护",
+   "note": "v."
+  },
+  {
+   "source": "public",
+   "target": "公共的；公众的",
+   "note": "adj."
+  },
+  {
+   "source": "quality",
+   "target": "质量；品质",
+   "note": "n."
+  },
+  {
+   "source": "quantity",
+   "target": "数量",
+   "note": "n."
+  },
+  {
+   "source": "question",
+   "target": "问题；疑问",
+   "note": "n."
+  },
+  {
+   "source": "quickly",
+   "target": "快速地",
+   "note": "adv."
+  },
+  {
+   "source": "quiet",
+   "target": "安静的",
+   "note": "adj."
+  },
+  {
+   "source": "quite",
+   "target": "相当；十分",
+   "note": "adv."
+  },
+  {
+   "source": "rain",
+   "target": "雨",
+   "note": "n."
+  },
+  {
+   "source": "rather",
+   "target": "宁愿；相当",
+   "note": "adv."
+  },
+  {
+   "source": "read",
+   "target": "读；阅读",
+   "note": "v."
+  },
+  {
+   "source": "reading",
+   "target": "阅读",
+   "note": "n."
+  },
+  {
+   "source": "ready",
+   "target": "准备好的",
+   "note": "adj."
+  },
+  {
+   "source": "reason",
+   "target": "原因；理由",
+   "note": "n."
+  },
+  {
+   "source": "receive",
+   "target": "收到；接收",
+   "note": "v."
+  },
+  {
+   "source": "recent",
+   "target": "最近的",
+   "note": "adj."
+  },
+  {
+   "source": "recently",
+   "target": "最近；近来",
+   "note": "adv."
+  },
+  {
+   "source": "regular",
+   "target": "定期的；常规的",
+   "note": "adj."
+  },
+  {
+   "source": "remember",
+   "target": "记得；记住",
+   "note": "v."
+  },
+  {
+   "source": "report",
+   "target": "报告；汇报",
+   "note": "v./n."
+  },
+  {
+   "source": "research",
+   "target": "研究",
+   "note": "n./v."
+  },
+  {
+   "source": "resource",
+   "target": "资源",
+   "note": "n."
+  },
+  {
+   "source": "result",
+   "target": "结果",
+   "note": "n."
+  },
+  {
+   "source": "rich",
+   "target": "富有的；丰富的",
+   "note": "adj."
+  },
+  {
+   "source": "right",
+   "target": "正确的；右边；权利",
+   "note": "adj./n."
+  },
+  {
+   "source": "river",
+   "target": "河",
+   "note": "n."
+  },
+  {
+   "source": "road",
+   "target": "路；道路",
+   "note": "n."
+  },
+  {
+   "source": "room",
+   "target": "房间；空间",
+   "note": "n."
+  },
+  {
+   "source": "run",
+   "target": "跑；运行；经营",
+   "note": "v."
+  },
+  {
+   "source": "sad",
+   "target": "难过的；悲伤的",
+   "note": "adj."
+  },
+  {
+   "source": "safe",
+   "target": "安全的",
+   "note": "adj."
+  },
+  {
+   "source": "same",
+   "target": "相同的",
+   "note": "adj."
+  },
+  {
+   "source": "save",
+   "target": "保存；节省；拯救",
+   "note": "v."
+  },
+  {
+   "source": "school",
+   "target": "学校",
+   "note": "n."
+  },
+  {
+   "source": "science",
+   "target": "科学",
+   "note": "n."
+  },
+  {
+   "source": "screen",
+   "target": "屏幕",
+   "note": "n."
+  },
+  {
+   "source": "sea",
+   "target": "海",
+   "note": "n."
+  },
+  {
+   "source": "search",
+   "target": "搜索；查找",
+   "note": "v./n."
+  },
+  {
+   "source": "season",
+   "target": "季节",
+   "note": "n."
+  },
+  {
+   "source": "security",
+   "target": "安全；安保",
+   "note": "n."
+  },
+  {
+   "source": "see",
+   "target": "看见；明白",
+   "note": "v."
+  },
+  {
+   "source": "sell",
+   "target": "卖",
+   "note": "v."
+  },
+  {
+   "source": "send",
+   "target": "发送；寄",
+   "note": "v."
+  },
+  {
+   "source": "sentence",
+   "target": "句子",
+   "note": "n."
+  },
+  {
+   "source": "service",
+   "target": "服务",
+   "note": "n."
+  },
+  {
+   "source": "setting",
+   "target": "设置；环境",
+   "note": "n."
+  },
+  {
+   "source": "share",
+   "target": "分享；共享",
+   "note": "v."
+  },
+  {
+   "source": "shop",
+   "target": "商店",
+   "note": "n."
+  },
+  {
+   "source": "short",
+   "target": "短的；矮的",
+   "note": "adj."
+  },
+  {
+   "source": "side",
+   "target": "边；侧面",
+   "note": "n."
+  },
+  {
+   "source": "similar",
+   "target": "相似的",
+   "note": "adj."
+  },
+  {
+   "source": "simple",
+   "target": "简单的",
+   "note": "adj."
+  },
+  {
+   "source": "simply",
+   "target": "简单地；仅仅",
+   "note": "adv."
+  },
+  {
+   "source": "sing",
+   "target": "唱歌",
+   "note": "v."
+  },
+  {
+   "source": "single",
+   "target": "单个的；单身的",
+   "note": "adj."
+  },
+  {
+   "source": "size",
+   "target": "大小；尺寸",
+   "note": "n."
+  },
+  {
+   "source": "sleep",
+   "target": "睡觉",
+   "note": "v."
+  },
+  {
+   "source": "slow",
+   "target": "慢的",
+   "note": "adj."
+  },
+  {
+   "source": "slowly",
+   "target": "慢慢地",
+   "note": "adv."
+  },
+  {
+   "source": "small",
+   "target": "小的",
+   "note": "adj."
+  },
+  {
+   "source": "snow",
+   "target": "雪",
+   "note": "n."
+  },
+  {
+   "source": "social",
+   "target": "社会的；社交的",
+   "note": "adj."
+  },
+  {
+   "source": "society",
+   "target": "社会",
+   "note": "n."
+  },
+  {
+   "source": "soft",
+   "target": "柔软的；轻柔的",
+   "note": "adj."
+  },
+  {
+   "source": "software",
+   "target": "软件",
+   "note": "n."
+  },
+  {
+   "source": "sometimes",
+   "target": "有时；有时候",
+   "note": "adv."
+  },
+  {
+   "source": "song",
+   "target": "歌曲",
+   "note": "n."
+  },
+  {
+   "source": "sorry",
+   "target": "抱歉的；对不起",
+   "note": "adj."
+  },
+  {
+   "source": "sound",
+   "target": "声音",
+   "note": "n."
+  },
+  {
+   "source": "speak",
+   "target": "说；讲话",
+   "note": "v."
+  },
+  {
+   "source": "special",
+   "target": "特别的",
+   "note": "adj."
+  },
+  {
+   "source": "specific",
+   "target": "具体的；特定的",
+   "note": "adj."
+  },
+  {
+   "source": "speed",
+   "target": "速度",
+   "note": "n."
+  },
+  {
+   "source": "spring",
+   "target": "春天；泉水",
+   "note": "n."
+  },
+  {
+   "source": "star",
+   "target": "星星；明星",
+   "note": "n."
+  },
+  {
+   "source": "start",
+   "target": "开始",
+   "note": "v./n."
+  },
+  {
+   "source": "state",
+   "target": "状态；州；国家",
+   "note": "n."
+  },
+  {
+   "source": "station",
+   "target": "车站；站",
+   "note": "n."
+  },
+  {
+   "source": "still",
+   "target": "仍然；还",
+   "note": "adv."
+  },
+  {
+   "source": "stop",
+   "target": "停止；停下",
+   "note": "v."
+  },
+  {
+   "source": "story",
+   "target": "故事",
+   "note": "n."
+  },
+  {
+   "source": "strong",
+   "target": "强壮的；强的",
+   "note": "adj."
+  },
+  {
+   "source": "student",
+   "target": "学生",
+   "note": "n."
+  },
+  {
+   "source": "study",
+   "target": "学习；研究",
+   "note": "v./n."
+  },
+  {
+   "source": "success",
+   "target": "成功",
+   "note": "n."
+  },
+  {
+   "source": "suddenly",
+   "target": "突然地",
+   "note": "adv."
+  },
+  {
+   "source": "summary",
+   "target": "摘要；总结",
+   "note": "n."
+  },
+  {
+   "source": "summer",
+   "target": "夏天",
+   "note": "n."
+  },
+  {
+   "source": "sun",
+   "target": "太阳",
+   "note": "n."
+  },
+  {
+   "source": "support",
+   "target": "支持",
+   "note": "v./n."
+  },
+  {
+   "source": "swim",
+   "target": "游泳",
+   "note": "v."
+  },
+  {
+   "source": "sync",
+   "target": "同步",
+   "note": "v."
+  },
+  {
+   "source": "system",
+   "target": "系统",
+   "note": "n."
+  },
+  {
+   "source": "table",
+   "target": "桌子；表格",
+   "note": "n."
+  },
+  {
+   "source": "tag",
+   "target": "标签",
+   "note": "n."
+  },
+  {
+   "source": "take",
+   "target": "拿；带；花费（时间）",
+   "note": "v."
+  },
+  {
+   "source": "talk",
+   "target": "谈话；说话",
+   "note": "v."
+  },
+  {
+   "source": "task",
+   "target": "任务",
+   "note": "n."
+  },
+  {
+   "source": "teach",
+   "target": "教",
+   "note": "v."
+  },
+  {
+   "source": "teacher",
+   "target": "老师",
+   "note": "n."
+  },
+  {
+   "source": "team",
+   "target": "团队；队",
+   "note": "n."
+  },
+  {
+   "source": "technical",
+   "target": "技术的",
+   "note": "adj."
+  },
+  {
+   "source": "technology",
+   "target": "技术；科技",
+   "note": "n."
+  },
+  {
+   "source": "temperature",
+   "target": "温度",
+   "note": "n."
+  },
+  {
+   "source": "test",
+   "target": "测试；考试",
+   "note": "v./n."
+  },
+  {
+   "source": "thanks",
+   "target": "谢谢；感谢",
+   "note": "n."
+  },
+  {
+   "source": "theme",
+   "target": "主题",
+   "note": "n."
+  },
+  {
+   "source": "thing",
+   "target": "事情；东西",
+   "note": "n."
+  },
+  {
+   "source": "think",
+   "target": "想；认为",
+   "note": "v."
+  },
+  {
+   "source": "ticket",
+   "target": "票",
+   "note": "n."
+  },
+  {
+   "source": "time",
+   "target": "时间；时候",
+   "note": "n."
+  },
+  {
+   "source": "tired",
+   "target": "累的；疲倦的",
+   "note": "adj."
+  },
+  {
+   "source": "title",
+   "target": "标题；头衔",
+   "note": "n."
+  },
+  {
+   "source": "today",
+   "target": "今天",
+   "note": "adv./n."
+  },
+  {
+   "source": "together",
+   "target": "一起；共同",
+   "note": "adv."
+  },
+  {
+   "source": "tomorrow",
+   "target": "明天",
+   "note": "adv./n."
+  },
+  {
+   "source": "too",
+   "target": "也；太",
+   "note": "adv."
+  },
+  {
+   "source": "total",
+   "target": "总的；总计",
+   "note": "adj./n."
+  },
+  {
+   "source": "train",
+   "target": "火车；训练",
+   "note": "n."
+  },
+  {
+   "source": "translation",
+   "target": "翻译；译文",
+   "note": "n."
+  },
+  {
+   "source": "travel",
+   "target": "旅行",
+   "note": "v./n."
+  },
+  {
+   "source": "tree",
+   "target": "树",
+   "note": "n."
+  },
+  {
+   "source": "true",
+   "target": "真的；真实的",
+   "note": "adj."
+  },
+  {
+   "source": "type",
+   "target": "打字；类型",
+   "note": "v./n."
+  },
+  {
+   "source": "understand",
+   "target": "理解；懂",
+   "note": "v."
+  },
+  {
+   "source": "unfortunately",
+   "target": "不幸地；遗憾的是",
+   "note": "adv."
+  },
+  {
+   "source": "university",
+   "target": "大学",
+   "note": "n."
+  },
+  {
+   "source": "update",
+   "target": "更新",
+   "note": "v./n."
+  },
+  {
+   "source": "upload",
+   "target": "上传",
+   "note": "v."
+  },
+  {
+   "source": "useful",
+   "target": "有用的",
+   "note": "adj."
+  },
+  {
+   "source": "user",
+   "target": "用户",
+   "note": "n."
+  },
+  {
+   "source": "usually",
+   "target": "通常；一般",
+   "note": "adv."
+  },
+  {
+   "source": "various",
+   "target": "各种各样的",
+   "note": "adj."
+  },
+  {
+   "source": "verify",
+   "target": "校验；验证",
+   "note": "v."
+  },
+  {
+   "source": "version",
+   "target": "版本",
+   "note": "n."
+  },
+  {
+   "source": "very",
+   "target": "非常；很",
+   "note": "adv."
+  },
+  {
+   "source": "video",
+   "target": "视频",
+   "note": "n."
+  },
+  {
+   "source": "visit",
+   "target": "参观；拜访",
+   "note": "v."
+  },
+  {
+   "source": "voice",
+   "target": "嗓音；声音",
+   "note": "n."
+  },
+  {
+   "source": "wait",
+   "target": "等待",
+   "note": "v."
+  },
+  {
+   "source": "wake",
+   "target": "醒来；叫醒",
+   "note": "v."
+  },
+  {
+   "source": "walk",
+   "target": "走路；散步",
+   "note": "v."
+  },
+  {
+   "source": "want",
+   "target": "想要",
+   "note": "v."
+  },
+  {
+   "source": "war",
+   "target": "战争",
+   "note": "n."
+  },
+  {
+   "source": "warm",
+   "target": "温暖的",
+   "note": "adj."
+  },
+  {
+   "source": "watch",
+   "target": "观看；手表",
+   "note": "v."
+  },
+  {
+   "source": "water",
+   "target": "水",
+   "note": "n."
+  },
+  {
+   "source": "way",
+   "target": "方式；道路",
+   "note": "n."
+  },
+  {
+   "source": "weak",
+   "target": "弱的；虚弱的",
+   "note": "adj."
+  },
+  {
+   "source": "weather",
+   "target": "天气",
+   "note": "n."
+  },
+  {
+   "source": "website",
+   "target": "网站",
+   "note": "n."
+  },
+  {
+   "source": "week",
+   "target": "周；星期",
+   "note": "n."
+  },
+  {
+   "source": "weekend",
+   "target": "周末",
+   "note": "n."
+  },
+  {
+   "source": "weekly",
+   "target": "每周的；每周",
+   "note": "adj./adv."
+  },
+  {
+   "source": "weight",
+   "target": "重量；权重",
+   "note": "n."
+  },
+  {
+   "source": "welcome",
+   "target": "欢迎；受欢迎的",
+   "note": "v./adj."
+  },
+  {
+   "source": "whole",
+   "target": "整个的；完整的",
+   "note": "adj."
+  },
+  {
+   "source": "width",
+   "target": "宽度",
+   "note": "n."
+  },
+  {
+   "source": "win",
+   "target": "赢；获胜",
+   "note": "v."
+  },
+  {
+   "source": "wind",
+   "target": "风",
+   "note": "n."
+  },
+  {
+   "source": "window",
+   "target": "窗户；窗口",
+   "note": "n."
+  },
+  {
+   "source": "winter",
+   "target": "冬天",
+   "note": "n."
+  },
+  {
+   "source": "wish",
+   "target": "希望；愿望",
+   "note": "v./n."
+  },
+  {
+   "source": "woman",
+   "target": "女人",
+   "note": "n."
+  },
+  {
+   "source": "word",
+   "target": "单词；话",
+   "note": "n."
+  },
+  {
+   "source": "work",
+   "target": "工作；运转",
+   "note": "n./v."
+  },
+  {
+   "source": "workspace",
+   "target": "工作区",
+   "note": "n."
+  },
+  {
+   "source": "world",
+   "target": "世界",
+   "note": "n."
+  },
+  {
+   "source": "write",
+   "target": "写",
+   "note": "v."
+  },
+  {
+   "source": "year",
+   "target": "年",
+   "note": "n."
+  },
+  {
+   "source": "yes",
+   "target": "是；好的",
+   "note": "adv."
+  },
+  {
+   "source": "yesterday",
+   "target": "昨天",
+   "note": "adv./n."
+  },
+  {
+   "source": "young",
+   "target": "年轻的",
+   "note": "adj."
+  }
+ ]
+}

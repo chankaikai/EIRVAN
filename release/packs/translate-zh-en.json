@@ -1,0 +1,2589 @@
+{
+ "schema": 1,
+ "id": "translate-zh-en",
+ "kind": "translation",
+ "name": "中英离线翻译（常用词句）",
+ "version": "1.0.0",
+ "entries": [
+  {
+   "source": "一帆风顺",
+   "target": "may everything go smoothly"
+  },
+  {
+   "source": "一批",
+   "target": "batch"
+  },
+  {
+   "source": "一般地",
+   "target": "generally"
+  },
+  {
+   "source": "一般的",
+   "target": "general"
+  },
+  {
+   "source": "一起",
+   "target": "together"
+  },
+  {
+   "source": "一路平安",
+   "target": "have a safe trip"
+  },
+  {
+   "source": "万事如意",
+   "target": "may everything go well"
+  },
+  {
+   "source": "上传",
+   "target": "upload"
+  },
+  {
+   "source": "下午",
+   "target": "afternoon"
+  },
+  {
+   "source": "下午好",
+   "target": "good afternoon"
+  },
+  {
+   "source": "下周见",
+   "target": "see you next week"
+  },
+  {
+   "source": "下载",
+   "target": "download"
+  },
+  {
+   "source": "不同的",
+   "target": "different"
+  },
+  {
+   "source": "不客气",
+   "target": "you are welcome"
+  },
+  {
+   "source": "不幸地",
+   "target": "unfortunately"
+  },
+  {
+   "source": "不是",
+   "target": "no"
+  },
+  {
+   "source": "不要放弃",
+   "target": "never give up"
+  },
+  {
+   "source": "世界",
+   "target": "world"
+  },
+  {
+   "source": "个人的",
+   "target": "personal"
+  },
+  {
+   "source": "中国",
+   "target": "China"
+  },
+  {
+   "source": "中文",
+   "target": "Chinese"
+  },
+  {
+   "source": "为什么",
+   "target": "why"
+  },
+  {
+   "source": "主题",
+   "target": "theme"
+  },
+  {
+   "source": "也",
+   "target": "also"
+  },
+  {
+   "source": "也许",
+   "target": "maybe"
+  },
+  {
+   "source": "书",
+   "target": "book"
+  },
+  {
+   "source": "买",
+   "target": "buy"
+  },
+  {
+   "source": "事实",
+   "target": "fact"
+  },
+  {
+   "source": "事情",
+   "target": "thing"
+  },
+  {
+   "source": "互联网",
+   "target": "internet"
+  },
+  {
+   "source": "享受",
+   "target": "enjoy"
+  },
+  {
+   "source": "人",
+   "target": "person"
+  },
+  {
+   "source": "人们",
+   "target": "people"
+  },
+  {
+   "source": "人类的",
+   "target": "human"
+  },
+  {
+   "source": "什么",
+   "target": "what"
+  },
+  {
+   "source": "什么时候",
+   "target": "when"
+  },
+  {
+   "source": "今天",
+   "target": "today"
+  },
+  {
+   "source": "今天下雨了",
+   "target": "it is raining today"
+  },
+  {
+   "source": "今天天气很好",
+   "target": "the weather is nice today"
+  },
+  {
+   "source": "今天星期几",
+   "target": "what day is it today"
+  },
+  {
+   "source": "仍然",
+   "target": "still"
+  },
+  {
+   "source": "从不",
+   "target": "never"
+  },
+  {
+   "source": "仔细地",
+   "target": "carefully"
+  },
+  {
+   "source": "付钱",
+   "target": "pay"
+  },
+  {
+   "source": "价格",
+   "target": "price"
+  },
+  {
+   "source": "任务",
+   "target": "task"
+  },
+  {
+   "source": "会议",
+   "target": "meeting"
+  },
+  {
+   "source": "低的",
+   "target": "low"
+  },
+  {
+   "source": "作者",
+   "target": "author"
+  },
+  {
+   "source": "你住在哪里",
+   "target": "where do you live"
+  },
+  {
+   "source": "你叫什么名字",
+   "target": "what is your name"
+  },
+  {
+   "source": "你好",
+   "target": "hello"
+  },
+  {
+   "source": "你好吗",
+   "target": "how are you"
+  },
+  {
+   "source": "你来自哪里",
+   "target": "where are you from"
+  },
+  {
+   "source": "你能做到",
+   "target": "you can do it"
+  },
+  {
+   "source": "保存",
+   "target": "save"
+  },
+  {
+   "source": "保护",
+   "target": "protect"
+  },
+  {
+   "source": "保重",
+   "target": "take care"
+  },
+  {
+   "source": "信",
+   "target": "letter"
+  },
+  {
+   "source": "信息",
+   "target": "information"
+  },
+  {
+   "source": "借过",
+   "target": "excuse me"
+  },
+  {
+   "source": "假期",
+   "target": "holiday"
+  },
+  {
+   "source": "假期愉快",
+   "target": "have a nice holiday"
+  },
+  {
+   "source": "假的",
+   "target": "false"
+  },
+  {
+   "source": "做",
+   "target": "make"
+  },
+  {
+   "source": "做得好",
+   "target": "well done"
+  },
+  {
+   "source": "停止",
+   "target": "stop"
+  },
+  {
+   "source": "健康",
+   "target": "health"
+  },
+  {
+   "source": "傍晚",
+   "target": "evening"
+  },
+  {
+   "source": "光",
+   "target": "light"
+  },
+  {
+   "source": "免费的",
+   "target": "free"
+  },
+  {
+   "source": "全球的",
+   "target": "global"
+  },
+  {
+   "source": "公共汽车",
+   "target": "bus"
+  },
+  {
+   "source": "公共的",
+   "target": "public"
+  },
+  {
+   "source": "公司",
+   "target": "company"
+  },
+  {
+   "source": "公告",
+   "target": "announcement"
+  },
+  {
+   "source": "公园",
+   "target": "park"
+  },
+  {
+   "source": "关闭",
+   "target": "close"
+  },
+  {
+   "source": "其他人",
+   "target": "others"
+  },
+  {
+   "source": "具体的",
+   "target": "specific"
+  },
+  {
+   "source": "再见",
+   "target": "goodbye"
+  },
+  {
+   "source": "写",
+   "target": "write"
+  },
+  {
+   "source": "写作愉快",
+   "target": "happy writing"
+  },
+  {
+   "source": "冬天",
+   "target": "winter"
+  },
+  {
+   "source": "决定",
+   "target": "decide"
+  },
+  {
+   "source": "冷的",
+   "target": "cold"
+  },
+  {
+   "source": "准备",
+   "target": "prepare"
+  },
+  {
+   "source": "准备好的",
+   "target": "ready"
+  },
+  {
+   "source": "凉爽的",
+   "target": "cool"
+  },
+  {
+   "source": "几乎",
+   "target": "almost"
+  },
+  {
+   "source": "分享",
+   "target": "share"
+  },
+  {
+   "source": "分钟",
+   "target": "minute"
+  },
+  {
+   "source": "列表",
+   "target": "list"
+  },
+  {
+   "source": "刚刚",
+   "target": "just"
+  },
+  {
+   "source": "创造",
+   "target": "create"
+  },
+  {
+   "source": "删除",
+   "target": "delete"
+  },
+  {
+   "source": "别急",
+   "target": "take it easy"
+  },
+  {
+   "source": "别担心",
+   "target": "don't worry"
+  },
+  {
+   "source": "前程似锦",
+   "target": "a bright future ahead"
+  },
+  {
+   "source": "力量",
+   "target": "force"
+  },
+  {
+   "source": "办公室",
+   "target": "office"
+  },
+  {
+   "source": "功能",
+   "target": "feature"
+  },
+  {
+   "source": "加密",
+   "target": "encrypt"
+  },
+  {
+   "source": "加油",
+   "target": "come on"
+  },
+  {
+   "source": "动物",
+   "target": "animal"
+  },
+  {
+   "source": "努力",
+   "target": "effort"
+  },
+  {
+   "source": "劳驾",
+   "target": "excuse me"
+  },
+  {
+   "source": "勇气",
+   "target": "courage"
+  },
+  {
+   "source": "包",
+   "target": "package"
+  },
+  {
+   "source": "区域",
+   "target": "area"
+  },
+  {
+   "source": "医生",
+   "target": "doctor"
+  },
+  {
+   "source": "医疗的",
+   "target": "medical"
+  },
+  {
+   "source": "医院",
+   "target": "hospital"
+  },
+  {
+   "source": "单个的",
+   "target": "single"
+  },
+  {
+   "source": "单词",
+   "target": "word"
+  },
+  {
+   "source": "卖",
+   "target": "sell"
+  },
+  {
+   "source": "危险的",
+   "target": "dangerous"
+  },
+  {
+   "source": "历史",
+   "target": "history"
+  },
+  {
+   "source": "压力",
+   "target": "pressure"
+  },
+  {
+   "source": "原因",
+   "target": "reason"
+  },
+  {
+   "source": "参观",
+   "target": "visit"
+  },
+  {
+   "source": "双倍的",
+   "target": "double"
+  },
+  {
+   "source": "发展",
+   "target": "develop"
+  },
+  {
+   "source": "发送",
+   "target": "send"
+  },
+  {
+   "source": "古代的",
+   "target": "ancient"
+  },
+  {
+   "source": "句子",
+   "target": "sentence"
+  },
+  {
+   "source": "可用的",
+   "target": "available"
+  },
+  {
+   "source": "可能",
+   "target": "probably"
+  },
+  {
+   "source": "可能的",
+   "target": "possible"
+  },
+  {
+   "source": "吃",
+   "target": "eat"
+  },
+  {
+   "source": "各种各样的",
+   "target": "various"
+  },
+  {
+   "source": "同意",
+   "target": "agree"
+  },
+  {
+   "source": "同步",
+   "target": "sync"
+  },
+  {
+   "source": "名字",
+   "target": "name"
+  },
+  {
+   "source": "听",
+   "target": "listen"
+  },
+  {
+   "source": "听见",
+   "target": "hear"
+  },
+  {
+   "source": "周",
+   "target": "week"
+  },
+  {
+   "source": "周末",
+   "target": "weekend"
+  },
+  {
+   "source": "周末愉快",
+   "target": "have a nice weekend"
+  },
+  {
+   "source": "和平",
+   "target": "peace"
+  },
+  {
+   "source": "哈希",
+   "target": "hash"
+  },
+  {
+   "source": "哪里",
+   "target": "where"
+  },
+  {
+   "source": "唱歌",
+   "target": "sing"
+  },
+  {
+   "source": "商店",
+   "target": "shop"
+  },
+  {
+   "source": "喜欢",
+   "target": "like"
+  },
+  {
+   "source": "喝",
+   "target": "drink"
+  },
+  {
+   "source": "嗓音",
+   "target": "voice"
+  },
+  {
+   "source": "回答",
+   "target": "answer"
+  },
+  {
+   "source": "团队",
+   "target": "team"
+  },
+  {
+   "source": "国家",
+   "target": "country"
+  },
+  {
+   "source": "图书馆",
+   "target": "library"
+  },
+  {
+   "source": "图片",
+   "target": "picture"
+  },
+  {
+   "source": "在线的",
+   "target": "online"
+  },
+  {
+   "source": "地图",
+   "target": "map"
+  },
+  {
+   "source": "地方",
+   "target": "place"
+  },
+  {
+   "source": "地球",
+   "target": "earth"
+  },
+  {
+   "source": "坏的",
+   "target": "bad"
+  },
+  {
+   "source": "坚持下去",
+   "target": "keep going"
+  },
+  {
+   "source": "城市",
+   "target": "city"
+  },
+  {
+   "source": "基本上",
+   "target": "basically"
+  },
+  {
+   "source": "声音",
+   "target": "sound"
+  },
+  {
+   "source": "备份",
+   "target": "backup"
+  },
+  {
+   "source": "复制",
+   "target": "copy"
+  },
+  {
+   "source": "复杂的",
+   "target": "complex"
+  },
+  {
+   "source": "夏天",
+   "target": "summer"
+  },
+  {
+   "source": "多少",
+   "target": "how many"
+  },
+  {
+   "source": "多少钱",
+   "target": "how much is it"
+  },
+  {
+   "source": "夜晚",
+   "target": "night"
+  },
+  {
+   "source": "大声的",
+   "target": "loud"
+  },
+  {
+   "source": "大学",
+   "target": "university"
+  },
+  {
+   "source": "大小",
+   "target": "size"
+  },
+  {
+   "source": "大的",
+   "target": "big"
+  },
+  {
+   "source": "天",
+   "target": "day"
+  },
+  {
+   "source": "天气",
+   "target": "weather"
+  },
+  {
+   "source": "太好了",
+   "target": "great"
+  },
+  {
+   "source": "太棒了",
+   "target": "wonderful"
+  },
+  {
+   "source": "太贵了",
+   "target": "it is too expensive"
+  },
+  {
+   "source": "太阳",
+   "target": "sun"
+  },
+  {
+   "source": "失去",
+   "target": "lose"
+  },
+  {
+   "source": "失败",
+   "target": "failure"
+  },
+  {
+   "source": "头",
+   "target": "head"
+  },
+  {
+   "source": "女人",
+   "target": "woman"
+  },
+  {
+   "source": "女孩",
+   "target": "girl"
+  },
+  {
+   "source": "好久不见",
+   "target": "long time no see"
+  },
+  {
+   "source": "好的",
+   "target": "okay"
+  },
+  {
+   "source": "字体",
+   "target": "font"
+  },
+  {
+   "source": "季节",
+   "target": "season"
+  },
+  {
+   "source": "学",
+   "target": "learn"
+  },
+  {
+   "source": "学业有成",
+   "target": "success in your studies"
+  },
+  {
+   "source": "学习",
+   "target": "study"
+  },
+  {
+   "source": "学习进步",
+   "target": "make progress in your studies"
+  },
+  {
+   "source": "学校",
+   "target": "school"
+  },
+  {
+   "source": "学生",
+   "target": "student"
+  },
+  {
+   "source": "学院",
+   "target": "college"
+  },
+  {
+   "source": "孩子",
+   "target": "child"
+  },
+  {
+   "source": "宁愿",
+   "target": "rather"
+  },
+  {
+   "source": "安全",
+   "target": "security"
+  },
+  {
+   "source": "安全的",
+   "target": "safe"
+  },
+  {
+   "source": "安静的",
+   "target": "quiet"
+  },
+  {
+   "source": "完成",
+   "target": "finish"
+  },
+  {
+   "source": "定期的",
+   "target": "regular"
+  },
+  {
+   "source": "实际上",
+   "target": "actually"
+  },
+  {
+   "source": "家",
+   "target": "home"
+  },
+  {
+   "source": "家人",
+   "target": "family"
+  },
+  {
+   "source": "家庭",
+   "target": "family"
+  },
+  {
+   "source": "家庭作业",
+   "target": "homework"
+  },
+  {
+   "source": "容易地",
+   "target": "easily"
+  },
+  {
+   "source": "容易的",
+   "target": "easy"
+  },
+  {
+   "source": "宽度",
+   "target": "width"
+  },
+  {
+   "source": "密码",
+   "target": "password"
+  },
+  {
+   "source": "富有的",
+   "target": "rich"
+  },
+  {
+   "source": "对不起",
+   "target": "sorry"
+  },
+  {
+   "source": "导入",
+   "target": "import"
+  },
+  {
+   "source": "导出",
+   "target": "export"
+  },
+  {
+   "source": "小孩",
+   "target": "kid"
+  },
+  {
+   "source": "小心",
+   "target": "be careful"
+  },
+  {
+   "source": "小时",
+   "target": "hour"
+  },
+  {
+   "source": "小的",
+   "target": "small"
+  },
+  {
+   "source": "尤其",
+   "target": "especially"
+  },
+  {
+   "source": "屏幕",
+   "target": "screen"
+  },
+  {
+   "source": "属性",
+   "target": "property"
+  },
+  {
+   "source": "山",
+   "target": "mountain"
+  },
+  {
+   "source": "工作",
+   "target": "work"
+  },
+  {
+   "source": "工作区",
+   "target": "workspace"
+  },
+  {
+   "source": "工作辛苦了",
+   "target": "thanks for your hard work"
+  },
+  {
+   "source": "工作顺利",
+   "target": "success in your work"
+  },
+  {
+   "source": "已经",
+   "target": "already"
+  },
+  {
+   "source": "市场",
+   "target": "market"
+  },
+  {
+   "source": "希望",
+   "target": "hope"
+  },
+  {
+   "source": "带来",
+   "target": "bring"
+  },
+  {
+   "source": "帮助",
+   "target": "help"
+  },
+  {
+   "source": "常见的",
+   "target": "common"
+  },
+  {
+   "source": "干净的",
+   "target": "clean"
+  },
+  {
+   "source": "干得漂亮",
+   "target": "good job"
+  },
+  {
+   "source": "平均的",
+   "target": "average"
+  },
+  {
+   "source": "年",
+   "target": "year"
+  },
+  {
+   "source": "年轻的",
+   "target": "young"
+  },
+  {
+   "source": "幸运地",
+   "target": "fortunately"
+  },
+  {
+   "source": "度",
+   "target": "degree"
+  },
+  {
+   "source": "建造",
+   "target": "build"
+  },
+  {
+   "source": "开始",
+   "target": "begin"
+  },
+  {
+   "source": "开心的",
+   "target": "happy"
+  },
+  {
+   "source": "弱的",
+   "target": "weak"
+  },
+  {
+   "source": "强壮的",
+   "target": "strong"
+  },
+  {
+   "source": "当然",
+   "target": "of course"
+  },
+  {
+   "source": "心",
+   "target": "heart"
+  },
+  {
+   "source": "心想事成",
+   "target": "may all your wishes come true"
+  },
+  {
+   "source": "心理的",
+   "target": "mental"
+  },
+  {
+   "source": "必要的",
+   "target": "necessary"
+  },
+  {
+   "source": "忘记",
+   "target": "forget"
+  },
+  {
+   "source": "忙的",
+   "target": "busy"
+  },
+  {
+   "source": "快乐",
+   "target": "happiness"
+  },
+  {
+   "source": "快点",
+   "target": "hurry up"
+  },
+  {
+   "source": "快的",
+   "target": "fast"
+  },
+  {
+   "source": "快速地",
+   "target": "quickly"
+  },
+  {
+   "source": "怎么去那里",
+   "target": "how can I get there"
+  },
+  {
+   "source": "怎样",
+   "target": "how"
+  },
+  {
+   "source": "总是",
+   "target": "always"
+  },
+  {
+   "source": "总的",
+   "target": "total"
+  },
+  {
+   "source": "恭喜",
+   "target": "congratulations"
+  },
+  {
+   "source": "情况",
+   "target": "case"
+  },
+  {
+   "source": "想",
+   "target": "think"
+  },
+  {
+   "source": "想法",
+   "target": "idea"
+  },
+  {
+   "source": "想要",
+   "target": "want"
+  },
+  {
+   "source": "慢慢地",
+   "target": "slowly"
+  },
+  {
+   "source": "慢慢来",
+   "target": "take your time"
+  },
+  {
+   "source": "慢的",
+   "target": "slow"
+  },
+  {
+   "source": "成功",
+   "target": "success"
+  },
+  {
+   "source": "成员",
+   "target": "member"
+  },
+  {
+   "source": "我不同意",
+   "target": "I disagree"
+  },
+  {
+   "source": "我不明白",
+   "target": "I don't understand"
+  },
+  {
+   "source": "我不知道",
+   "target": "I don't know"
+  },
+  {
+   "source": "我叫",
+   "target": "my name is"
+  },
+  {
+   "source": "我可以坐这里吗",
+   "target": "may I sit here"
+  },
+  {
+   "source": "我可以进来吗",
+   "target": "may I come in"
+  },
+  {
+   "source": "我同意",
+   "target": "I agree"
+  },
+  {
+   "source": "我喜欢这个",
+   "target": "I like this"
+  },
+  {
+   "source": "我希望",
+   "target": "I hope"
+  },
+  {
+   "source": "我很好",
+   "target": "I am fine"
+  },
+  {
+   "source": "我很开心",
+   "target": "I am happy"
+  },
+  {
+   "source": "我很忙",
+   "target": "I am busy"
+  },
+  {
+   "source": "我忘了",
+   "target": "I forgot"
+  },
+  {
+   "source": "我想你",
+   "target": "I miss you"
+  },
+  {
+   "source": "我想要这个",
+   "target": "I want this one"
+  },
+  {
+   "source": "我找不到",
+   "target": "I cannot find it"
+  },
+  {
+   "source": "我明白了",
+   "target": "I understand"
+  },
+  {
+   "source": "我有空",
+   "target": "I am free"
+  },
+  {
+   "source": "我来自中国",
+   "target": "I am from China"
+  },
+  {
+   "source": "我渴了",
+   "target": "I am thirsty"
+  },
+  {
+   "source": "我爱你",
+   "target": "I love you"
+  },
+  {
+   "source": "我生病了",
+   "target": "I am sick"
+  },
+  {
+   "source": "我相信",
+   "target": "I believe"
+  },
+  {
+   "source": "我累了",
+   "target": "I am tired"
+  },
+  {
+   "source": "我要预订",
+   "target": "I would like to make a reservation"
+  },
+  {
+   "source": "我认为",
+   "target": "I think"
+  },
+  {
+   "source": "我记得",
+   "target": "I remember"
+  },
+  {
+   "source": "我迟到了",
+   "target": "I am late"
+  },
+  {
+   "source": "我迷路了",
+   "target": "I am lost"
+  },
+  {
+   "source": "我需要帮助",
+   "target": "I need help"
+  },
+  {
+   "source": "我饿了",
+   "target": "I am hungry"
+  },
+  {
+   "source": "战争",
+   "target": "war"
+  },
+  {
+   "source": "房子",
+   "target": "house"
+  },
+  {
+   "source": "房间",
+   "target": "room"
+  },
+  {
+   "source": "手",
+   "target": "hand"
+  },
+  {
+   "source": "手册",
+   "target": "manual"
+  },
+  {
+   "source": "手机",
+   "target": "phone"
+  },
+  {
+   "source": "打印",
+   "target": "print"
+  },
+  {
+   "source": "打字",
+   "target": "type"
+  },
+  {
+   "source": "打开",
+   "target": "open"
+  },
+  {
+   "source": "打扰一下",
+   "target": "excuse me"
+  },
+  {
+   "source": "找到",
+   "target": "find"
+  },
+  {
+   "source": "技术",
+   "target": "technology"
+  },
+  {
+   "source": "技术的",
+   "target": "technical"
+  },
+  {
+   "source": "护士",
+   "target": "nurse"
+  },
+  {
+   "source": "报告",
+   "target": "report"
+  },
+  {
+   "source": "抱歉的",
+   "target": "sorry"
+  },
+  {
+   "source": "拿",
+   "target": "take"
+  },
+  {
+   "source": "指南",
+   "target": "guide"
+  },
+  {
+   "source": "按钮",
+   "target": "button"
+  },
+  {
+   "source": "插件",
+   "target": "plugin"
+  },
+  {
+   "source": "搜索",
+   "target": "search"
+  },
+  {
+   "source": "携带",
+   "target": "carry"
+  },
+  {
+   "source": "摘要",
+   "target": "summary"
+  },
+  {
+   "source": "支持",
+   "target": "support"
+  },
+  {
+   "source": "收到",
+   "target": "receive"
+  },
+  {
+   "source": "改变",
+   "target": "change"
+  },
+  {
+   "source": "改善",
+   "target": "improve"
+  },
+  {
+   "source": "放松",
+   "target": "relax"
+  },
+  {
+   "source": "政府",
+   "target": "government"
+  },
+  {
+   "source": "政治的",
+   "target": "political"
+  },
+  {
+   "source": "故事",
+   "target": "story"
+  },
+  {
+   "source": "救命",
+   "target": "help"
+  },
+  {
+   "source": "教",
+   "target": "teach"
+  },
+  {
+   "source": "教育",
+   "target": "education"
+  },
+  {
+   "source": "数字",
+   "target": "number"
+  },
+  {
+   "source": "数字的",
+   "target": "digital"
+  },
+  {
+   "source": "数学",
+   "target": "math"
+  },
+  {
+   "source": "数据",
+   "target": "data"
+  },
+  {
+   "source": "数量",
+   "target": "amount"
+  },
+  {
+   "source": "整个的",
+   "target": "entire"
+  },
+  {
+   "source": "文件",
+   "target": "file"
+  },
+  {
+   "source": "文件夹",
+   "target": "folder"
+  },
+  {
+   "source": "文化",
+   "target": "culture"
+  },
+  {
+   "source": "文档",
+   "target": "document"
+  },
+  {
+   "source": "新年快乐",
+   "target": "happy new year"
+  },
+  {
+   "source": "新的",
+   "target": "new"
+  },
+  {
+   "source": "方式",
+   "target": "way"
+  },
+  {
+   "source": "旅行",
+   "target": "travel"
+  },
+  {
+   "source": "旅途愉快",
+   "target": "have a nice trip"
+  },
+  {
+   "source": "旧的",
+   "target": "old"
+  },
+  {
+   "source": "早上好",
+   "target": "good morning"
+  },
+  {
+   "source": "早晨",
+   "target": "morning"
+  },
+  {
+   "source": "早的",
+   "target": "early"
+  },
+  {
+   "source": "时刻",
+   "target": "moment"
+  },
+  {
+   "source": "时间",
+   "target": "time"
+  },
+  {
+   "source": "明亮的",
+   "target": "bright"
+  },
+  {
+   "source": "明天",
+   "target": "tomorrow"
+  },
+  {
+   "source": "明天见",
+   "target": "see you tomorrow"
+  },
+  {
+   "source": "星星",
+   "target": "star"
+  },
+  {
+   "source": "春天",
+   "target": "spring"
+  },
+  {
+   "source": "昨天",
+   "target": "yesterday"
+  },
+  {
+   "source": "是",
+   "target": "yes"
+  },
+  {
+   "source": "是的",
+   "target": "yes"
+  },
+  {
+   "source": "晚上好",
+   "target": "good evening"
+  },
+  {
+   "source": "晚安",
+   "target": "good night"
+  },
+  {
+   "source": "晚的",
+   "target": "late"
+  },
+  {
+   "source": "智慧",
+   "target": "wisdom"
+  },
+  {
+   "source": "更新",
+   "target": "update"
+  },
+  {
+   "source": "最后",
+   "target": "finally"
+  },
+  {
+   "source": "最后的",
+   "target": "final"
+  },
+  {
+   "source": "最喜欢的",
+   "target": "favorite"
+  },
+  {
+   "source": "最终",
+   "target": "eventually"
+  },
+  {
+   "source": "最近",
+   "target": "recently"
+  },
+  {
+   "source": "最近怎么样",
+   "target": "how have you been"
+  },
+  {
+   "source": "最近的",
+   "target": "recent"
+  },
+  {
+   "source": "月",
+   "target": "month"
+  },
+  {
+   "source": "月亮",
+   "target": "moon"
+  },
+  {
+   "source": "有时",
+   "target": "sometimes"
+  },
+  {
+   "source": "有用的",
+   "target": "useful"
+  },
+  {
+   "source": "朋友",
+   "target": "friend"
+  },
+  {
+   "source": "服务",
+   "target": "service"
+  },
+  {
+   "source": "未来",
+   "target": "future"
+  },
+  {
+   "source": "本地的",
+   "target": "local"
+  },
+  {
+   "source": "机会",
+   "target": "chance"
+  },
+  {
+   "source": "机场",
+   "target": "airport"
+  },
+  {
+   "source": "柔软的",
+   "target": "soft"
+  },
+  {
+   "source": "标签",
+   "target": "tag"
+  },
+  {
+   "source": "标题",
+   "target": "title"
+  },
+  {
+   "source": "树",
+   "target": "tree"
+  },
+  {
+   "source": "校验",
+   "target": "verify"
+  },
+  {
+   "source": "桌子",
+   "target": "table"
+  },
+  {
+   "source": "桥",
+   "target": "bridge"
+  },
+  {
+   "source": "梦想",
+   "target": "dream"
+  },
+  {
+   "source": "检查",
+   "target": "check"
+  },
+  {
+   "source": "森林",
+   "target": "forest"
+  },
+  {
+   "source": "橙子",
+   "target": "orange"
+  },
+  {
+   "source": "欢迎",
+   "target": "welcome"
+  },
+  {
+   "source": "歌曲",
+   "target": "song"
+  },
+  {
+   "source": "正常的",
+   "target": "normal"
+  },
+  {
+   "source": "正确的",
+   "target": "right"
+  },
+  {
+   "source": "母亲",
+   "target": "mother"
+  },
+  {
+   "source": "每周的",
+   "target": "weekly"
+  },
+  {
+   "source": "每日的",
+   "target": "daily"
+  },
+  {
+   "source": "每月的",
+   "target": "monthly"
+  },
+  {
+   "source": "水",
+   "target": "water"
+  },
+  {
+   "source": "水平",
+   "target": "level"
+  },
+  {
+   "source": "汽车",
+   "target": "car"
+  },
+  {
+   "source": "没事的",
+   "target": "it is all right"
+  },
+  {
+   "source": "没关系",
+   "target": "it doesn't matter"
+  },
+  {
+   "source": "没问题",
+   "target": "no problem"
+  },
+  {
+   "source": "河",
+   "target": "river"
+  },
+  {
+   "source": "法律",
+   "target": "law"
+  },
+  {
+   "source": "法律的",
+   "target": "legal"
+  },
+  {
+   "source": "注意安全",
+   "target": "take care"
+  },
+  {
+   "source": "洗手间在哪里",
+   "target": "where is the restroom"
+  },
+  {
+   "source": "流行的",
+   "target": "popular"
+  },
+  {
+   "source": "测试",
+   "target": "test"
+  },
+  {
+   "source": "海",
+   "target": "sea"
+  },
+  {
+   "source": "深呼吸",
+   "target": "take a deep breath"
+  },
+  {
+   "source": "清楚的",
+   "target": "clear"
+  },
+  {
+   "source": "温度",
+   "target": "temperature"
+  },
+  {
+   "source": "温暖的",
+   "target": "warm"
+  },
+  {
+   "source": "游戏",
+   "target": "game"
+  },
+  {
+   "source": "游泳",
+   "target": "swim"
+  },
+  {
+   "source": "湖",
+   "target": "lake"
+  },
+  {
+   "source": "火",
+   "target": "fire"
+  },
+  {
+   "source": "火车",
+   "target": "train"
+  },
+  {
+   "source": "点",
+   "target": "point"
+  },
+  {
+   "source": "点击",
+   "target": "click"
+  },
+  {
+   "source": "热的",
+   "target": "hot"
+  },
+  {
+   "source": "照片",
+   "target": "photo"
+  },
+  {
+   "source": "爱",
+   "target": "love"
+  },
+  {
+   "source": "父亲",
+   "target": "father"
+  },
+  {
+   "source": "父母之一",
+   "target": "parent"
+  },
+  {
+   "source": "版本",
+   "target": "version"
+  },
+  {
+   "source": "特别的",
+   "target": "special"
+  },
+  {
+   "source": "状态",
+   "target": "state"
+  },
+  {
+   "source": "狗",
+   "target": "dog"
+  },
+  {
+   "source": "独自的",
+   "target": "alone"
+  },
+  {
+   "source": "猫",
+   "target": "cat"
+  },
+  {
+   "source": "玩",
+   "target": "play"
+  },
+  {
+   "source": "环境",
+   "target": "environment"
+  },
+  {
+   "source": "现代的",
+   "target": "modern"
+  },
+  {
+   "source": "现在",
+   "target": "now"
+  },
+  {
+   "source": "现在几点",
+   "target": "what time is it now"
+  },
+  {
+   "source": "理解",
+   "target": "understand"
+  },
+  {
+   "source": "生意",
+   "target": "business"
+  },
+  {
+   "source": "生日",
+   "target": "birthday"
+  },
+  {
+   "source": "生日快乐",
+   "target": "happy birthday"
+  },
+  {
+   "source": "生气的",
+   "target": "angry"
+  },
+  {
+   "source": "生活",
+   "target": "life"
+  },
+  {
+   "source": "生活愉快",
+   "target": "enjoy your life"
+  },
+  {
+   "source": "用户",
+   "target": "user"
+  },
+  {
+   "source": "用餐愉快",
+   "target": "enjoy your meal"
+  },
+  {
+   "source": "电子的",
+   "target": "electronic"
+  },
+  {
+   "source": "电子邮件",
+   "target": "email"
+  },
+  {
+   "source": "电影",
+   "target": "movie"
+  },
+  {
+   "source": "电脑",
+   "target": "computer"
+  },
+  {
+   "source": "电话",
+   "target": "phone"
+  },
+  {
+   "source": "男人",
+   "target": "man"
+  },
+  {
+   "source": "男孩",
+   "target": "boy"
+  },
+  {
+   "source": "百分比",
+   "target": "percent"
+  },
+  {
+   "source": "目标",
+   "target": "goal"
+  },
+  {
+   "source": "直接地",
+   "target": "directly"
+  },
+  {
+   "source": "相似的",
+   "target": "similar"
+  },
+  {
+   "source": "相信",
+   "target": "believe"
+  },
+  {
+   "source": "相信自己",
+   "target": "believe in yourself"
+  },
+  {
+   "source": "相同的",
+   "target": "same"
+  },
+  {
+   "source": "相当",
+   "target": "quite"
+  },
+  {
+   "source": "看",
+   "target": "look"
+  },
+  {
+   "source": "看见",
+   "target": "see"
+  },
+  {
+   "source": "真有趣",
+   "target": "how interesting"
+  },
+  {
+   "source": "真漂亮",
+   "target": "how beautiful"
+  },
+  {
+   "source": "真的",
+   "target": "true"
+  },
+  {
+   "source": "真的吗",
+   "target": "really"
+  },
+  {
+   "source": "眼睛",
+   "target": "eye"
+  },
+  {
+   "source": "睡觉",
+   "target": "sleep"
+  },
+  {
+   "source": "知识",
+   "target": "knowledge"
+  },
+  {
+   "source": "知道",
+   "target": "know"
+  },
+  {
+   "source": "短的",
+   "target": "short"
+  },
+  {
+   "source": "短语",
+   "target": "phrase"
+  },
+  {
+   "source": "研究",
+   "target": "research"
+  },
+  {
+   "source": "硬件",
+   "target": "hardware"
+  },
+  {
+   "source": "硬的",
+   "target": "hard"
+  },
+  {
+   "source": "确切地",
+   "target": "exactly"
+  },
+  {
+   "source": "确定的",
+   "target": "certain"
+  },
+  {
+   "source": "礼物",
+   "target": "gift"
+  },
+  {
+   "source": "社会",
+   "target": "society"
+  },
+  {
+   "source": "社会的",
+   "target": "social"
+  },
+  {
+   "source": "社区",
+   "target": "community"
+  },
+  {
+   "source": "祝你好运",
+   "target": "good luck"
+  },
+  {
+   "source": "票",
+   "target": "ticket"
+  },
+  {
+   "source": "离线的",
+   "target": "offline"
+  },
+  {
+   "source": "私人的",
+   "target": "private"
+  },
+  {
+   "source": "秋天",
+   "target": "autumn"
+  },
+  {
+   "source": "种类",
+   "target": "kind"
+  },
+  {
+   "source": "科学",
+   "target": "science"
+  },
+  {
+   "source": "移动",
+   "target": "move"
+  },
+  {
+   "source": "程序",
+   "target": "program"
+  },
+  {
+   "source": "空气",
+   "target": "air"
+  },
+  {
+   "source": "突然地",
+   "target": "suddenly"
+  },
+  {
+   "source": "窗户",
+   "target": "window"
+  },
+  {
+   "source": "立即",
+   "target": "immediately"
+  },
+  {
+   "source": "笔记",
+   "target": "note"
+  },
+  {
+   "source": "等一下",
+   "target": "wait a moment"
+  },
+  {
+   "source": "等待",
+   "target": "wait"
+  },
+  {
+   "source": "简单地",
+   "target": "simply"
+  },
+  {
+   "source": "简单的",
+   "target": "simple"
+  },
+  {
+   "source": "系统",
+   "target": "system"
+  },
+  {
+   "source": "累的",
+   "target": "tired"
+  },
+  {
+   "source": "线",
+   "target": "line"
+  },
+  {
+   "source": "练习",
+   "target": "practice"
+  },
+  {
+   "source": "组",
+   "target": "group"
+  },
+  {
+   "source": "经常",
+   "target": "often"
+  },
+  {
+   "source": "经济的",
+   "target": "economic"
+  },
+  {
+   "source": "结束",
+   "target": "end"
+  },
+  {
+   "source": "结果",
+   "target": "result"
+  },
+  {
+   "source": "给",
+   "target": "give"
+  },
+  {
+   "source": "继续努力",
+   "target": "keep up the good work"
+  },
+  {
+   "source": "网站",
+   "target": "website"
+  },
+  {
+   "source": "网络",
+   "target": "network"
+  },
+  {
+   "source": "美丽的",
+   "target": "beautiful"
+  },
+  {
+   "source": "翻译",
+   "target": "translation"
+  },
+  {
+   "source": "老师",
+   "target": "teacher"
+  },
+  {
+   "source": "考试",
+   "target": "exam"
+  },
+  {
+   "source": "耐心",
+   "target": "patience"
+  },
+  {
+   "source": "聚会",
+   "target": "party"
+  },
+  {
+   "source": "背",
+   "target": "back"
+  },
+  {
+   "source": "能量",
+   "target": "energy"
+  },
+  {
+   "source": "脏的",
+   "target": "dirty"
+  },
+  {
+   "source": "脸",
+   "target": "face"
+  },
+  {
+   "source": "自动的",
+   "target": "automatic"
+  },
+  {
+   "source": "自然",
+   "target": "nature"
+  },
+  {
+   "source": "自然的",
+   "target": "natural"
+  },
+  {
+   "source": "自由",
+   "target": "freedom"
+  },
+  {
+   "source": "自行车",
+   "target": "bike"
+  },
+  {
+   "source": "船",
+   "target": "boat"
+  },
+  {
+   "source": "艺术",
+   "target": "art"
+  },
+  {
+   "source": "节日快乐",
+   "target": "happy holidays"
+  },
+  {
+   "source": "花",
+   "target": "flower"
+  },
+  {
+   "source": "花园",
+   "target": "garden"
+  },
+  {
+   "source": "英语",
+   "target": "English"
+  },
+  {
+   "source": "苹果",
+   "target": "apple"
+  },
+  {
+   "source": "草稿",
+   "target": "draft"
+  },
+  {
+   "source": "著名的",
+   "target": "famous"
+  },
+  {
+   "source": "观看",
+   "target": "watch"
+  },
+  {
+   "source": "视频",
+   "target": "video"
+  },
+  {
+   "source": "解密",
+   "target": "decrypt"
+  },
+  {
+   "source": "警察",
+   "target": "police"
+  },
+  {
+   "source": "计划",
+   "target": "plan"
+  },
+  {
+   "source": "讨厌",
+   "target": "hate"
+  },
+  {
+   "source": "让我们休息一下",
+   "target": "let's take a break"
+  },
+  {
+   "source": "让我们开始吧",
+   "target": "let's get started"
+  },
+  {
+   "source": "记得",
+   "target": "remember"
+  },
+  {
+   "source": "记忆",
+   "target": "memory"
+  },
+  {
+   "source": "许多",
+   "target": "lot"
+  },
+  {
+   "source": "设置",
+   "target": "setting"
+  },
+  {
+   "source": "设计",
+   "target": "design"
+  },
+  {
+   "source": "词典",
+   "target": "dictionary"
+  },
+  {
+   "source": "该出发了",
+   "target": "it is time to leave"
+  },
+  {
+   "source": "该吃饭了",
+   "target": "it is time to eat"
+  },
+  {
+   "source": "该睡觉了",
+   "target": "it is time to sleep"
+  },
+  {
+   "source": "该起床了",
+   "target": "it is time to get up"
+  },
+  {
+   "source": "语言",
+   "target": "language"
+  },
+  {
+   "source": "说",
+   "target": "speak"
+  },
+  {
+   "source": "请",
+   "target": "please"
+  },
+  {
+   "source": "请再说一遍",
+   "target": "please say it again"
+  },
+  {
+   "source": "请帮帮我",
+   "target": "please help me"
+  },
+  {
+   "source": "请慢一点",
+   "target": "please speak slowly"
+  },
+  {
+   "source": "请结账",
+   "target": "the bill please"
+  },
+  {
+   "source": "请给我一杯水",
+   "target": "a glass of water please"
+  },
+  {
+   "source": "请问",
+   "target": "excuse me"
+  },
+  {
+   "source": "读",
+   "target": "read"
+  },
+  {
+   "source": "课",
+   "target": "class"
+  },
+  {
+   "source": "谁",
+   "target": "who"
+  },
+  {
+   "source": "谈话",
+   "target": "talk"
+  },
+  {
+   "source": "谢谢",
+   "target": "thank you"
+  },
+  {
+   "source": "谢谢你",
+   "target": "thank you"
+  },
+  {
+   "source": "谢谢你的帮助",
+   "target": "thank you for your help"
+  },
+  {
+   "source": "账户",
+   "target": "account"
+  },
+  {
+   "source": "质量",
+   "target": "quality"
+  },
+  {
+   "source": "贫穷的",
+   "target": "poor"
+  },
+  {
+   "source": "资源",
+   "target": "resource"
+  },
+  {
+   "source": "赢",
+   "target": "win"
+  },
+  {
+   "source": "走路",
+   "target": "walk"
+  },
+  {
+   "source": "足够的",
+   "target": "enough"
+  },
+  {
+   "source": "跑",
+   "target": "run"
+  },
+  {
+   "source": "路",
+   "target": "road"
+  },
+  {
+   "source": "跳舞",
+   "target": "dance"
+  },
+  {
+   "source": "身体",
+   "target": "body"
+  },
+  {
+   "source": "身体健康",
+   "target": "stay healthy"
+  },
+  {
+   "source": "身体的",
+   "target": "physical"
+  },
+  {
+   "source": "车站",
+   "target": "station"
+  },
+  {
+   "source": "软件",
+   "target": "software"
+  },
+  {
+   "source": "边",
+   "target": "side"
+  },
+  {
+   "source": "过去",
+   "target": "past"
+  },
+  {
+   "source": "这在哪里",
+   "target": "where is this"
+  },
+  {
+   "source": "这是什么意思",
+   "target": "what does this mean"
+  },
+  {
+   "source": "这里",
+   "target": "here"
+  },
+  {
+   "source": "选择",
+   "target": "choice"
+  },
+  {
+   "source": "通常",
+   "target": "usually"
+  },
+  {
+   "source": "速度",
+   "target": "speed"
+  },
+  {
+   "source": "遇见",
+   "target": "meet"
+  },
+  {
+   "source": "那里",
+   "target": "there"
+  },
+  {
+   "source": "部分",
+   "target": "part"
+  },
+  {
+   "source": "酒店",
+   "target": "hotel"
+  },
+  {
+   "source": "醒来",
+   "target": "wake"
+  },
+  {
+   "source": "重要的",
+   "target": "important"
+  },
+  {
+   "source": "重量",
+   "target": "weight"
+  },
+  {
+   "source": "金融的",
+   "target": "financial"
+  },
+  {
+   "source": "钥匙",
+   "target": "key"
+  },
+  {
+   "source": "钱",
+   "target": "money"
+  },
+  {
+   "source": "银行",
+   "target": "bank"
+  },
+  {
+   "source": "键盘",
+   "target": "keyboard"
+  },
+  {
+   "source": "长度",
+   "target": "length"
+  },
+  {
+   "source": "长的",
+   "target": "long"
+  },
+  {
+   "source": "门",
+   "target": "door"
+  },
+  {
+   "source": "问",
+   "target": "ask"
+  },
+  {
+   "source": "问题",
+   "target": "issue"
+  },
+  {
+   "source": "阅读",
+   "target": "reading"
+  },
+  {
+   "source": "阅读愉快",
+   "target": "happy reading"
+  },
+  {
+   "source": "隐私",
+   "target": "privacy"
+  },
+  {
+   "source": "难的",
+   "target": "difficult"
+  },
+  {
+   "source": "难过的",
+   "target": "sad"
+  },
+  {
+   "source": "雨",
+   "target": "rain"
+  },
+  {
+   "source": "雪",
+   "target": "snow"
+  },
+  {
+   "source": "需要",
+   "target": "need"
+  },
+  {
+   "source": "非常",
+   "target": "very"
+  },
+  {
+   "source": "非常感谢",
+   "target": "thank you very much"
+  },
+  {
+   "source": "音乐",
+   "target": "music"
+  },
+  {
+   "source": "页边距",
+   "target": "margin"
+  },
+  {
+   "source": "项目",
+   "target": "project"
+  },
+  {
+   "source": "颜色",
+   "target": "color"
+  },
+  {
+   "source": "风",
+   "target": "wind"
+  },
+  {
+   "source": "飞机",
+   "target": "plane"
+  },
+  {
+   "source": "食物",
+   "target": "food"
+  },
+  {
+   "source": "香蕉",
+   "target": "banana"
+  },
+  {
+   "source": "马上就来",
+   "target": "coming right away"
+  },
+  {
+   "source": "马到成功",
+   "target": "achieve instant success"
+  },
+  {
+   "source": "高度",
+   "target": "height"
+  },
+  {
+   "source": "高的",
+   "target": "high"
+  },
+  {
+   "source": "鱼",
+   "target": "fish"
+  },
+  {
+   "source": "鸟",
+   "target": "bird"
+  },
+  {
+   "source": "黑暗的",
+   "target": "dark"
+  },
+  {
+   "source": "鼠标",
+   "target": "mouse"
+  }
+ ]
+}

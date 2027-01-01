@@ -1,0 +1,15 @@
+[package]
+name = "eirvan-history"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+eirvan-document.workspace = true
+blake3.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

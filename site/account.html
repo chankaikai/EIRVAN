@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>账号 — EIRVAN</title>
+<meta name="description" content="登录或注册 EIRVAN 账号，查看绑定设备与权益。">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#eef4ef">
+<link rel="canonical" href="https://eirvan.pages.dev/account">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="account.css">
+<script src="account.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="nav-wrap">
+  <nav class="nav" aria-label="主导航">
+    <a class="logo" href="index.html" aria-label="EIRVAN 首页"><img class="logo-mark" src="favicon-32.png" alt="" width="30" height="30">EIRVAN</a>
+    <div class="nav-links">
+      <a href="index.html#features">功能</a>
+      <a href="index.html#download">下载</a>
+      <a href="account.html" aria-current="page">账号</a>
+    </div>
+    <button class="theme-btn" id="themeBtn" type="button" aria-label="切换深浅色">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </nav>
+</header>
+
+<main id="main" class="account-main">
+  <section class="account-intro">
+    <p class="hero-kicker">EIRVAN 账号</p>
+    <h1>换电脑，<br>权益跟着你走。</h1>
+    <p class="account-lede">账号和软件里是同一套：绑定的设备、激活权益，在这里也能看。没有邮箱验证，注册时给你的恢复码就是找回密码的钥匙，请收好。</p>
+    <ul class="account-points">
+      <li>一个账号默认绑 3 台设备</li>
+      <li>限时激活权益跨设备生效</li>
+      <li>密码加盐哈希存储，我们看不到原文</li>
+    </ul>
+  </section>
+
+  <section class="account-card" aria-label="账号操作">
+    <!-- 未登录 -->
+    <div id="authView">
+      <noscript><p class="noscript-note">登录和注册需要开启 JavaScript 才能安全提交；开启后刷新本页即可。</p></noscript>
+      <div class="tabs" role="tablist" aria-label="登录或注册">
+        <button type="button" role="tab" id="tabLogin" aria-selected="true" aria-controls="panelLogin">登录</button>
+        <button type="button" role="tab" id="tabRegister" aria-selected="false" aria-controls="panelRegister" tabindex="-1">注册</button>
+      </div>
+
+      <form id="panelLogin" role="tabpanel" aria-labelledby="tabLogin" method="post" novalidate>
+        <label class="field"><span>邮箱</span>
+          <input type="email" name="email" autocomplete="email" inputmode="email" required>
+          <small class="field-msg" aria-live="polite"></small>
+        </label>
+        <label class="field"><span>密码</span>
+          <span class="pw-wrap">
+            <input type="password" name="password" autocomplete="current-password" required>
+            <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
+          </span>
+          <small class="field-msg" aria-live="polite"></small>
+        </label>
+        <input class="honeypot" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">登录</button>
+        <button class="link-btn" type="button" id="toReset">忘了密码？用恢复码重置</button>
+      </form>
+
+      <form id="panelRegister" role="tabpanel" aria-labelledby="tabRegister" method="post" novalidate hidden>
+        <label class="field"><span>邮箱</span>
+          <input type="email" name="email" autocomplete="email" inputmode="email" required>
+          <small class="field-msg" aria-live="polite"></small>
+        </label>
+        <label class="field"><span>密码</span>
+          <span class="pw-wrap">
+            <input type="password" name="password" autocomplete="new-password" required>
+            <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
+          </span>
+          <span class="strength" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <small class="field-msg" aria-live="polite">至少 10 位，字母、数字、符号至少混两种</small>
+        </label>
+        <label class="field"><span>再输一次密码</span>
+          <input type="password" name="password2" autocomplete="new-password" required>
+          <small class="field-msg" aria-live="polite"></small>
+        </label>
+        <input class="honeypot" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">注册</button>
+        <p class="privacy-note">只用邮箱登录和绑定权益，不会公开或出售你的邮箱。</p>
+      </form>
+
+      <form id="panelReset" method="post" novalidate hidden>
+        <h2 class="panel-title">用恢复码重置密码</h2>
+        <label class="field"><span>邮箱</span>
+          <input type="email" name="email" autocomplete="email" inputmode="email" required>
+          <small class="field-msg" aria-live="polite"></small>
+        </label>
+        <label class="field"><span>恢复码</span>
+          <input type="text" name="recovery_code" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required>
+          <small class="field-msg" aria-live="polite"></small>
+        </label>
+        <label class="field"><span>新密码</span>
+          <span class="pw-wrap">
+            <input type="password" name="new_password" autocomplete="new-password" required>
+            <button type="button" class="pw-toggle" aria-label="显示密码">显示</button>
+          </span>
+          <span class="strength" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <small class="field-msg" aria-live="polite">至少 10 位，字母、数字、符号至少混两种</small>
+        </label>
+        <input class="honeypot" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">重置密码</button>
+        <button class="link-btn" type="button" id="toLogin">想起来了，回去登录</button>
+      </form>
+    </div>
+
+    <!-- 恢复码（只显示一次） -->
+    <div id="recoveryView" hidden>
+      <h2 class="panel-title">收好你的恢复码</h2>
+      <p class="recovery-note">忘了密码时靠它重置。它只显示这一次，我们只存它的哈希，丢了只能联系发布者。</p>
+      <p class="recovery-code" id="recoveryCode"></p>
+      <button class="btn btn-ghost btn-block" type="button" id="copyRecovery">复制恢复码</button>
+      <label class="confirm-row">
+        <input type="checkbox" id="recoverySaved">
+        <span>我已经把恢复码保存好了</span>
+      </label>
+      <button class="btn btn-primary btn-block" type="button" id="recoveryDone" disabled>进入账号</button>
+    </div>
+
+    <!-- 已登录 -->
+    <div id="meView" hidden>
+      <h2 class="panel-title" id="meEmail"></h2>
+      <p class="me-meta" id="meMeta"></p>
+      <div class="me-block">
+        <h3>权益</h3>
+        <p id="meEntitlement"></p>
+      </div>
+      <div class="me-block">
+        <h3>绑定设备 <span class="me-count" id="meDeviceCount"></span></h3>
+        <ul class="device-list" id="meDevices"></ul>
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <button class="btn btn-ghost btn-block" type="button" id="logoutBtn">退出登录</button>
+    </div>
+  </section>
+</main>
+
+<footer class="account-foot">
+  <a href="index.html">← 回官网</a>
+  <span>登录状态只保存在本标签页，关掉即失效。</span>
+</footer>
+</body>
+</html>

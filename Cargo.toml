@@ -1,0 +1,85 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+default-members = ["apps/eirvan"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+eirvan-document = { path = "crates/document" }
+eirvan-annotations = { path = "crates/annotations" }
+eirvan-history = { path = "crates/history" }
+eirvan-format = { path = "crates/format" }
+eirvan-session = { path = "crates/session" }
+eirvan-update = { path = "crates/update" }
+eirvan-update-ui = { path = "crates/update-ui" }
+eirvan-settings = { path = "crates/settings" }
+eirvan-guide = { path = "crates/guide" }
+eirvan-fileops = { path = "crates/fileops" }
+eirvan-vault-crypto = { path = "crates/vault-crypto" }
+eirvan-audio = { path = "crates/audio" }
+eirvan-theme = { path = "crates/theme" }
+eirvan-i18n = { path = "crates/i18n" }
+eirvan-plugin = { path = "crates/plugin" }
+eirvan-sync = { path = "crates/sync" }
+eirvan-ocr = { path = "crates/ocr" }
+
+blake3 = "1.8"
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
+ed25519-dalek = "3"
+encoding_rs = "0.8"
+getrandom = "0.4"
+hex = "0.4"
+qbsdiff = "1.4"
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.11"
+ureq = "3"
+# WebSocket push channel (ban/revoke/update notices); rustls
+# TLS reuses the stack ureq already pulls in.
+tungstenite = { version = "0.28", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+similar = "3"
+tempfile = "3"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+sys-locale = "0.3"
+# "wav" (symphonia) decodes the embedded real page-turn recording
+# in crates/audio; source/licence in docs/audio-licenses.md.
+# wav: page-turn recording; mp3: built-in ambient loops + local
+# songs; flac/vorbis/mp4: imported local songs (m4a/aac).
+rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "mp3", "flac", "vorbis", "mp4"] }
+# png/jpeg decode the custom background for crop + pre-blur.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Silent recycle-bin deletion on Windows (shell API in-process,
+# no PowerShell/console window flash).
+trash = "5"
+# Embeds assets/icon/eirvan.ico into eirvan.exe at resource ID 1
+# (apps/eirvan/build.rs; Windows target only).
+winresource = "0.1"
+
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+gpui-component = "=1.2.0"
+# Direct dep only for motion tokens (Spring) in theme_apply:
+# the dock drop placeholder springs on theme.motion.spring_move.
+gpui-base = "=1.2.0"
+gpui-kit-assets = "=1.2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

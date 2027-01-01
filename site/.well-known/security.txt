@@ -1,0 +1,4 @@
+Contact: https://github.com/chankaikai/EIRVAN/issues
+Preferred-Languages: zh-CN, en
+Canonical: https://eirvan.pages.dev/.well-known/security.txt
+Expires: 2028-01-01T00:00:00.000Z

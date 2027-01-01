@@ -1,0 +1,447 @@
+//! Markdown formatting commands: ribbon 开始/插入 groups, shortcuts,
+//! glass-menu format items and tool search all funnel through
+//! `Command` dispatch into `apply_format` here. The text transforms
+//! themselves are pure functions in `eirvan_document::format`
+//! (selected text gets marks, pressing again removes them, no
+//! selection inserts a template with the placeholder selected).
+//!
+//! Target surface: while a preview paragraph holds the caret the
+//! format lands in that focus paragraph (preview mode and
+//! source+preview both write live); otherwise the source editor's
+//! selection is used and the preview re-renders from the synced
+//! session text.
+
+use std::ops::Range;
+
+use eirvan_document::{
+    BlockTemplate, ColumnAlign, InlineFormat, ListKind, TextAlign, insert_block_template,
+    make_table, parse_table, render_table, set_align, set_heading, table_add_col, table_add_row,
+    table_delete_col, table_delete_row, table_set_align_col, toc, toggle_inline, toggle_list,
+    toggle_quote, word_count_range,
+};
+use eirvan_i18n::{t, tf};
+use gpui::{
+    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Styled as _,
+    Window, div, px,
+};
+use gpui_component::{
+    ActiveTheme as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
+};
+
+use super::{Command, EditorView, Mode, TableOpKind};
+
+/// One formatting operation, modeled once for every entry point.
+pub(super) enum FormatOp {
+    Inline(InlineFormat),
+    Heading(u8),
+    List(ListKind),
+    Quote,
+    Align(TextAlign),
+    Template(BlockTemplate),
+    Toc,
+    Table(usize, usize),
+}
+
+fn transform(text: &str, range: Range<usize>, op: &FormatOp) -> (String, Range<usize>) {
+    match op {
+        FormatOp::Inline(format) => toggle_inline(text, range, *format),
+        FormatOp::Heading(level) => set_heading(text, range.start, *level),
+        FormatOp::List(kind) => toggle_list(text, range, *kind),
+        FormatOp::Quote => toggle_quote(text, range),
+        FormatOp::Align(align) => set_align(text, range, *align),
+        FormatOp::Template(template) => insert_block_template(text, range, template),
+        FormatOp::Toc => {
+            let directory = toc(text);
+            let body = if directory.is_empty() {
+                t("（暂无标题，添加标题后可生成目录）").to_owned()
+            } else {
+                directory
+            };
+            insert_block(text, range, &body)
+        }
+        FormatOp::Table(rows, cols) => {
+            let table = make_table(*rows, *cols);
+            let (new_text, selection) = insert_block(text, range, &table);
+            // Select the first header cell so typing starts there.
+            let header = table.lines().next().unwrap_or("");
+            let cell_at = header.find('列').unwrap_or(2);
+            let cell_len = header[cell_at..]
+                .find([' ', '|'])
+                .unwrap_or(header.len() - cell_at);
+            let at = selection.start + cell_at;
+            (new_text, at..at + cell_len)
+        }
+    }
+}
+
+/// Inserts a block body at `range` with blank lines around it as
+/// needed (same spacing rule as the document crate templates) and
+/// selects the inserted body.
+fn insert_block(text: &str, range: Range<usize>, body: &str) -> (String, Range<usize>) {
+    let start = range.start.min(text.len());
+    let end = range.end.min(text.len()).max(start);
+    let prefix = if start == 0 || text[..start].ends_with("\n\n") {
+        ""
+    } else if text[..start].ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let suffix = if end >= text.len() || text[end..].starts_with("\n\n") {
+        ""
+    } else if text[end..].starts_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let mut out = String::with_capacity(text.len() + body.len() + 4);
+    out.push_str(&text[..start]);
+    out.push_str(prefix);
+    let body_at = out.len();
+    out.push_str(body);
+    out.push_str(suffix);
+    out.push_str(&text[end..]);
+    (out, body_at..body_at + body.len())
+}
+
+impl EditorView {
+    /// Applies one formatting operation to the active editing
+    /// surface (the preview focus paragraph while it holds the
+    /// caret, else the source editor) and restores focus +
+    /// selection.
+    pub(super) fn apply_format(
+        &mut self,
+        op: FormatOp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.folder_active {
+            self.report(t("先打开一个文档再使用格式功能"), cx);
+            return;
+        }
+        if self.tab().preview_editing.is_some() {
+            let text = self.block_editor.read(cx).value().to_string();
+            let range = self.block_editor.read(cx).selected_range();
+            let (new_text, selection) = transform(&text, range, &op);
+            if new_text != text {
+                let editor = self.block_editor.clone();
+                editor.update(cx, |editor, cx| {
+                    editor.set_value(new_text.clone(), window, cx);
+                    editor.set_selected_range(selection, cx);
+                    editor.focus(window, cx);
+                });
+                self.apply_block_edit(&new_text, window, cx);
+            }
+            cx.notify();
+            return;
+        }
+        let editor = self.tab().editor.clone();
+        let text = editor.read(cx).value().to_string();
+        let range = editor.read(cx).selected_range();
+        let (new_text, selection) = transform(&text, range, &op);
+        if new_text != text {
+            editor.update(cx, |editor, cx| {
+                editor.set_value(new_text, window, cx);
+                editor.set_selected_range(selection, cx);
+            });
+        }
+        // Keep the user where they are: in preview mode the block
+        // click is the editing entry, so do not steal focus to the
+        // hidden source editor; in source modes refocus it.
+        if self.tab().mode == Mode::Source {
+            editor.update(cx, |editor, cx| editor.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Replaces one preview paragraph's text (table sync edits,
+    /// task checkbox toggles) and syncs the source editor, exactly
+    /// like a focus-paragraph edit, so source and preview never
+    /// drift.
+    fn replace_block(
+        &mut self,
+        index: usize,
+        new_block: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let blocks = self.tab().session.blocks();
+        if index >= blocks.len() {
+            return;
+        }
+        let edited = format!("{}\n\n", new_block.trim_end());
+        let mut text = String::new();
+        for (i, block) in blocks.iter().enumerate() {
+            if i == index {
+                text.push_str(&edited);
+            } else {
+                text.push_str(&block.text);
+            }
+        }
+        if text == self.tab().session.text() {
+            return;
+        }
+        self.tab_mut().session.set_text(&text);
+        let editor = self.tab().editor.clone();
+        let selection = editor.read(cx).selected_range();
+        editor.update(cx, |editor, cx| {
+            editor.set_value(text, window, cx);
+            let end = editor.value().len();
+            let selection = selection.start.min(end)..selection.end.min(end);
+            editor.set_selected_range(selection, cx);
+        });
+        cx.notify();
+    }
+
+    /// Table sync edit from the preview table toolbar: parse the
+    /// block, apply the pure table operation, write it back.
+    pub(super) fn table_op(
+        &mut self,
+        index: usize,
+        op: TableOpKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(block) = self.tab().session.blocks().get(index).cloned() else {
+            return;
+        };
+        let Some(table) = parse_table(block.text.trim()) else {
+            self.report(t("这一段不是表格"), cx);
+            return;
+        };
+        let rows = table.rows();
+        let cols = table.cols();
+        let next = match op {
+            TableOpKind::AddRow => table_add_row(&table, rows),
+            TableOpKind::AddCol => table_add_col(&table, cols),
+            TableOpKind::DeleteRow => table_delete_row(&table, rows.saturating_sub(1)),
+            TableOpKind::DeleteCol => table_delete_col(&table, cols.saturating_sub(1)),
+            TableOpKind::AlignCol(align) => {
+                // Cycle alignment across every column when the
+                // toolbar button is used without a column target:
+                // apply to all columns so the preview visibly
+                // changes; per-column alignment stays available in
+                // source ( :---: etc.) and is preserved by parse.
+                let mut next = table.clone();
+                for col in 0..cols {
+                    next = table_set_align_col(&next, col, align);
+                }
+                next
+            }
+        };
+        if next == table {
+            self.report(t("表格已经是最小了，不能再删"), cx);
+            return;
+        }
+        self.replace_block(index, &render_table(&next), window, cx);
+    }
+
+    /// Task-list checkbox click in the preview: flips `- [ ]` /
+    /// `- [x]` on that line of the block, source syncs live.
+    pub(super) fn toggle_task(
+        &mut self,
+        index: usize,
+        line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(block) = self.tab().session.blocks().get(index).cloned() else {
+            return;
+        };
+        let mut lines: Vec<String> = block.text.trim_end().lines().map(str::to_owned).collect();
+        let Some(target) = lines.get_mut(line) else {
+            return;
+        };
+        if target.contains("- [ ]") {
+            *target = target.replacen("- [ ]", "- [x]", 1);
+        } else if target.contains("- [x]") || target.contains("- [X]") {
+            *target = target
+                .replacen("- [x]", "- [ ]", 1)
+                .replacen("- [X]", "- [ ]", 1);
+        } else {
+            return;
+        }
+        self.replace_block(index, &lines.join("\n"), window, cx);
+    }
+
+    /// Status-bar word count: selection (when any) over total,
+    /// counted locally from the editing surface — no plugin, no
+    /// clipboard. Returns None when the remote switch is off.
+    pub(super) fn word_count_label(&self, cx: &Context<Self>) -> Option<String> {
+        if !self.feature("word_count", cx) {
+            return None;
+        }
+        // Total from the revision cache; the selection counts
+        // only its own range over the blocks. This used to join
+        // the whole document twice and scan it on every render
+        // (22ms/frame at 100k lines — every animation and
+        // workspace-resize frame paid it).
+        let (_, total_words) = self.tab().word_count();
+        let (range, in_preview) = if self.tab().preview_editing.is_some() {
+            (self.block_editor.read(cx).selected_range(), true)
+        } else {
+            (self.tab().editor.read(cx).selected_range(), false)
+        };
+        if range.is_empty() {
+            Some(tf("共 {total} 字", &[("total", total_words.to_string())]))
+        } else {
+            let (_, selected_words) = if in_preview {
+                word_count_range(&self.block_editor.read(cx).value(), range)
+            } else {
+                self.tab().session.word_count_range(range)
+            };
+            Some(tf(
+                "已选 {selected} / 共 {total} 字",
+                &[
+                    ("selected", selected_words.to_string()),
+                    ("total", total_words.to_string()),
+                ],
+            ))
+        }
+    }
+
+    /// Selection signature for realtime word-count refresh: the
+    /// component has no selection-change event, so root mouse/key
+    /// handlers compare this and notify only when it moves.
+    pub(super) fn selection_signature(&self, cx: &Context<Self>) -> (usize, usize, usize) {
+        let range = if self.tab().preview_editing.is_some() {
+            self.block_editor.read(cx).selected_range()
+        } else {
+            self.tab().editor.read(cx).selected_range()
+        };
+        (self.active, range.start, range.end)
+    }
+
+    /// Visual table-size picker: hover the grid to choose rows x
+    /// columns, click to insert; +/- steppers customise beyond the
+    /// grid (up to 20 x 12). Modal glass dialog like the others.
+    pub(super) fn table_picker_overlay(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (rows, cols) = self.table_picker.unwrap_or((3, 3));
+        let mut grid = v_flex().gap_0p5();
+        for row in 1..=8usize {
+            let mut line = h_flex().gap_0p5();
+            for col in 1..=8usize {
+                let lit = row <= rows && col <= cols;
+                line = line.child(
+                    div()
+                        .id(("table-cell", row * 16 + col))
+                        .flex_none()
+                        .w(px(26.))
+                        .h(px(20.))
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(if lit {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().border.opacity(0.4)
+                        })
+                        .bg(if lit {
+                            cx.theme().primary.opacity(0.35)
+                        } else {
+                            cx.theme().muted.opacity(0.25)
+                        })
+                        .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                            if this.table_picker != Some((row, col)) {
+                                this.dispatch(Command::TablePickerHover(row, col), window, cx);
+                            }
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.dispatch(Command::InsertTable(row, col), window, cx);
+                            }),
+                        ),
+                );
+            }
+            grid = grid.child(line);
+        }
+        let stepper = |id: &'static str,
+                       label: &'static str,
+                       rows: usize,
+                       cols: usize,
+                       cx: &mut Context<Self>| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .label(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Command::TablePickerHover(rows, cols), window, cx);
+                }))
+        };
+        let body = v_flex()
+            .gap_2()
+            .child(div().text_sm().child(tf(
+                "{rows} 行 × {cols} 列（第一行是表头）",
+                &[("rows", rows.to_string()), ("cols", cols.to_string())],
+            )))
+            .child(grid)
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(div().text_xs().child(t("行")))
+                    .child(stepper(
+                        "table-rows-minus",
+                        "−",
+                        rows.saturating_sub(1).max(1),
+                        cols,
+                        cx,
+                    ))
+                    .child(stepper(
+                        "table-rows-plus",
+                        "+",
+                        (rows + 1).min(20),
+                        cols,
+                        cx,
+                    ))
+                    .child(div().text_xs().child(t("列")))
+                    .child(stepper(
+                        "table-cols-minus",
+                        "−",
+                        rows,
+                        cols.saturating_sub(1).max(1),
+                        cx,
+                    ))
+                    .child(stepper(
+                        "table-cols-plus",
+                        "+",
+                        rows,
+                        (cols + 1).min(12),
+                        cx,
+                    )),
+            )
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("table-picker-cancel")
+                            .ghost()
+                            .small()
+                            .label(t("取消"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Command::CancelDialog, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("table-picker-insert")
+                            .small()
+                            .label(t("插入表格"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.dispatch(Command::InsertTable(rows, cols), window, cx);
+                            })),
+                    ),
+            );
+        self.dialog_overlay(t("插入表格"), body.into_any_element(), cx)
+    }
+}
+
+/// Column alignment choices for the table toolbar, in cycle order.
+pub(super) const TABLE_ALIGNS: [(ColumnAlign, &str); 3] = [
+    (ColumnAlign::Left, "左对齐列"),
+    (ColumnAlign::Center, "居中列"),
+    (ColumnAlign::Right, "右对齐列"),
+];

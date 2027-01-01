@@ -1,0 +1,57 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version and signing key
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "v$version" = "$TAG" ] || { echo "Tag $TAG does not match version $version"; exit 1; }
+          [ -n "$(tr -d '[:space:]' < release/public_key.txt)" ] || { echo "release/public_key.txt is empty: generate the key first"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p eirvan -p eirvan-admin
+      - name: Fetch previous executables for delta patches
+        run: |
+          mkdir -p previous
+          for tag in $(gh release list --limit 3 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
+            gh release download "$tag" --pattern '*.exe' --dir "previous/$tag"
+          done
+      - run: cargo run --release --locked -p eirvan-publisher --bin eirvan-pack -- "$VERSION" target/release previous dist
+      - run: gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+      - name: Mirror the release to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ]; then
+            echo "::warning::GITEE_TOKEN is not set; domestic downloads fall back to GitHub"
+            exit 0
+          fi
+          api=https://gitee.com/api/v5/repos/lu-chen-0213/eirvan
+          id=$(curl -fsS -X POST "$api/releases" \
+            --form-string "access_token=$GITEE_TOKEN" \
+            --form-string "tag_name=$TAG" \
+            --form-string "name=$TAG" \
+            --form-string "body=$TAG" \
+            --form-string "target_commitish=main" | jq -er .id)
+          for file in dist/*; do
+            curl -fsS --retry 3 -X POST "$api/releases/$id/attach_files" \
+              --form-string "access_token=$GITEE_TOKEN" \
+              -F "file=@$file" > /dev/null
+          done

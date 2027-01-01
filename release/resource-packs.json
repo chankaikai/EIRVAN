@@ -1,0 +1,27 @@
+{
+ "schema": 1,
+ "packs": [
+  {
+   "id": "dict-en-zh",
+   "kind": "dictionary",
+   "name": "英汉词典（常用词）",
+   "description": "常用英文单词的中文释义与词性，选中英文单词即可查。",
+   "version": "1.0.0",
+   "size_bytes": 39567,
+   "blake3": "01c2ad3e0eeae78b5978a6cdfb3405c8d2e690e0aecc1050d07f9c0ddf1d3c5c",
+   "download_url": "https://raw.githubusercontent.com/chankaikai/EIRVAN/main/release/packs/dict-en-zh.json",
+   "entry_count": 510
+  },
+  {
+   "id": "translate-zh-en",
+   "kind": "translation",
+   "name": "中英离线翻译（常用词句）",
+   "description": "常用中文词句与英文互译，选中一段文字离线翻译，不联网。",
+   "version": "1.0.0",
+   "size_bytes": 36624,
+   "blake3": "20519322bcd235172cc60587d103e9e2e5880a14c40d5e0f293868d508835471",
+   "download_url": "https://raw.githubusercontent.com/chankaikai/EIRVAN/main/release/packs/translate-zh-en.json",
+   "entry_count": 645
+  }
+ ]
+}

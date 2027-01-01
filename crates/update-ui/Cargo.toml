@@ -1,0 +1,17 @@
+[package]
+name = "eirvan-update-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+eirvan-i18n.workspace = true
+eirvan-settings.workspace = true
+eirvan-update.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+semver.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,29 @@
+# EIRVAN 官网安全头（Cloudflare Pages）
+# CSP 取舍：CSS/JS 已拆为同源外部文件，script-src 除 'self' 外只放行
+# Turnstile 人机验证一家（challenges.cloudflare.com，script/frame/connect
+# 三处为其必需），无 unsafe-inline / unsafe-eval。connect-src 只放行实际用到的接口：
+# GitHub API（拉最新版本号）和自家 Worker 接口（/visit 访问/下载计数、
+# /public/status 维护横幅，Worker 侧
+# CORS 只认本站来源）；下载与反馈是普通链接/表单跳转，不走 fetch。
+# 反馈表单走 GitHub Issues 预填，不直连 Worker。
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.github.com https://eirvan-api.kaikai122148.workers.dev https://challenges.cloudflare.com; media-src 'none'; object-src 'none'; frame-src https://challenges.cloudflare.com; worker-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'self' https://github.com; frame-ancestors 'none'; upgrade-insecure-requests
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  X-Permitted-Cross-Domain-Policies: none
+  Cache-Control: public, max-age=0, must-revalidate
+
+/account
+  X-Robots-Tag: noindex, nofollow
+  ! Cache-Control
+  Cache-Control: no-store
+
+/account.html
+  X-Robots-Tag: noindex, nofollow
+  ! Cache-Control
+  Cache-Control: no-store

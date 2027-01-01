@@ -1,0 +1,236 @@
+/* EIRVAN 账号页 — 薄荷纸面延续：左编辑式文案，右表单。
+   签名互动：把倾斜的小屋转正（人机验证）。实色、无渐变。 */
+/* Author display rules (.captcha-passed/.captcha-alt/.turnstile-box
+   are display:flex) override the UA [hidden] rule, which left the
+   "✓ 验证通过，正在提交…" row visible before any verification.
+   Hidden must always win on this page. */
+[hidden]{display:none!important}
+.account-main{
+  max-width:var(--max);margin:0 auto;
+  padding:var(--s10) var(--s3) var(--s12);
+  display:grid;grid-template-columns:1.05fr .95fr;
+  gap:var(--s10);align-items:start;
+}
+.account-intro h1{
+  font-family:var(--font-serif);font-size:var(--step-3);
+  font-weight:700;line-height:1.25;text-wrap:balance;
+}
+.account-lede{margin-top:var(--s4);max-width:34em;color:var(--ink-2);line-height:1.8}
+.account-points{margin-top:var(--s5);list-style:none;display:grid;gap:var(--s2)}
+.account-points li{
+  padding-left:22px;position:relative;color:var(--ink-2);font-size:15px;
+}
+.account-points li::before{
+  content:"";position:absolute;left:0;top:.55em;
+  width:10px;height:10px;border-radius:3px;background:var(--mint);
+}
+.account-card{
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:20px;padding:var(--s5);
+  box-shadow:var(--shadow);
+}
+.noscript-note{background:#fdecea;color:#8c2418;border:1px solid #f2c4bd;
+  border-radius:12px;padding:10px 14px;font-size:14px;margin-bottom:var(--s3)}
+html[data-theme="dark"] .noscript-note{background:#3a1712;color:#f0b8ae;border-color:#5c2a20}
+.privacy-note{margin-top:var(--s2);font-size:13px;color:var(--ink-2);text-align:center}
+.tabs{
+  display:grid;grid-template-columns:1fr 1fr;gap:4px;
+  background:var(--paper-2);border-radius:999px;padding:4px;
+  margin-bottom:var(--s5);
+}
+.tabs button{
+  border:0;background:transparent;color:var(--ink-2);
+  font:inherit;font-weight:700;font-size:15px;
+  padding:10px;border-radius:999px;cursor:pointer;min-height:44px;
+  transition:background-color .25s,color .25s;
+}
+.tabs button[aria-selected="true"]{background:var(--mint-deep);color:#fff}
+.panel-title{font-family:var(--font-serif);font-size:var(--step-1);margin-bottom:var(--s3)}
+.field{display:block;margin-bottom:var(--s3)}
+.field>span:first-child{display:block;font-weight:700;font-size:14px;margin-bottom:6px}
+.field input{
+  width:100%;font:inherit;font-size:16px;color:var(--ink);
+  background:var(--paper);border:1.5px solid var(--line);
+  border-radius:12px;padding:12px 14px;min-height:48px;
+  transition:border-color .2s;
+}
+.field input:focus{outline:none;border-color:var(--mint);
+  box-shadow:0 0 0 3px var(--mint-soft)}
+.field input[aria-invalid="true"]{border-color:#c0392b}
+html[data-theme="dark"] .field input[aria-invalid="true"]{border-color:#ff9d8a}
+.field-msg{display:block;margin-top:6px;font-size:13px;color:var(--ink-2);min-height:1.2em}
+.field-msg.bad{color:#c0392b}
+html[data-theme="dark"] .field-msg.bad{color:#ff9d8a}
+.field-msg.good{color:var(--mint)}
+.pw-wrap{position:relative;display:block}
+.pw-wrap input{padding-right:64px}
+.pw-toggle{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  border:0;background:transparent;color:var(--mint);
+  font:inherit;font-size:13px;font-weight:700;cursor:pointer;
+  padding:8px 10px;min-height:36px;
+}
+.strength{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:8px}
+.strength i{height:5px;border-radius:99px;background:var(--paper-2)}
+.strength[data-level="1"] i:nth-child(1){background:#c0392b}
+.strength[data-level="2"] i:nth-child(-n+2){background:var(--amber)}
+.strength[data-level="3"] i:nth-child(-n+3){background:var(--mint)}
+.strength[data-level="4"] i{background:var(--mint)}
+.honeypot{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
+.btn-block{width:100%;justify-content:center;margin-top:var(--s2)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.link-btn{
+  display:block;margin:var(--s3) auto 0;border:0;background:none;
+  color:var(--mint);font:inherit;font-size:14px;font-weight:700;
+  cursor:pointer;padding:8px;min-height:40px;
+}
+.link-btn:hover{text-decoration:underline}
+.form-error{
+  background:#fdecea;color:#8c2418;border:1px solid #f2c4bd;
+  border-radius:12px;padding:10px 14px;font-size:14px;margin:var(--s3) 0;
+}
+html[data-theme="dark"] .form-error{background:#3a1712;color:#f0b8ae;border-color:#5c2a20}
+
+/* ---- 人机验证：把小屋转正 ---- */
+.captcha{
+  border:1.5px dashed var(--line);border-radius:16px;
+  padding:var(--s3);margin:var(--s3) 0;background:var(--paper);
+}
+.captcha-title{font-weight:700;font-size:14px;margin-bottom:4px}
+.captcha-hint{font-size:13px;color:var(--ink-2);margin-bottom:var(--s2)}
+.captcha-stage{
+  width:168px;height:168px;margin:0 auto;border-radius:50%;
+  overflow:hidden;border:2px solid var(--line);
+  touch-action:none;cursor:grab;background:#e2ece4;
+}
+.captcha-stage:active{cursor:grabbing}
+.captcha-stage img{width:100%;height:100%;display:block;pointer-events:none}
+.captcha-row{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s3)}
+.captcha-row input[type="range"]{flex:1;accent-color:var(--mint);min-height:44px}
+.captcha-nudge{
+  border:1px solid var(--line);background:var(--surface);color:var(--ink);
+  width:44px;height:44px;border-radius:50%;font-size:18px;cursor:pointer;flex:none;
+}
+.captcha-alt{display:flex;gap:var(--s3);justify-content:center;margin-top:var(--s2)}
+.captcha-alt button{
+  border:0;background:none;color:var(--mint);font:inherit;
+  font-size:13px;font-weight:700;cursor:pointer;padding:6px;min-height:36px;
+}
+.captcha-math{font-family:var(--font-serif);font-size:var(--step-2);
+  text-align:center;padding:var(--s3) 0}
+.captcha-math-img{vertical-align:middle;margin-right:10px;
+  border-radius:10px;max-width:100%;height:auto}
+.captcha-math input{
+  width:110px;font:inherit;font-size:20px;text-align:center;
+  border:1.5px solid var(--line);border-radius:12px;padding:8px;
+  background:var(--surface);color:var(--ink);
+}
+
+/* ---- 恢复码 / 账号 ---- */
+.recovery-note{color:var(--ink-2);font-size:14px;line-height:1.7}
+.recovery-code{
+  font-family:var(--font-mono);font-size:clamp(18px,4.5vw,24px);
+  font-weight:700;letter-spacing:.06em;text-align:center;
+  background:var(--mint-soft);color:var(--ink);
+  border-radius:14px;padding:var(--s3) var(--s2);margin:var(--s4) 0 var(--s3);
+  word-break:break-all;user-select:all;
+}
+.confirm-row{display:flex;gap:10px;align-items:center;margin:var(--s4) 0 var(--s2);
+  font-size:14px;cursor:pointer;min-height:44px}
+.confirm-row input{width:20px;height:20px;accent-color:var(--mint)}
+.me-meta{color:var(--ink-2);font-size:14px;margin-bottom:var(--s4)}
+.me-block{border-top:1px solid var(--line);padding:var(--s3) 0}
+.me-block h3{font-size:14px;margin-bottom:6px}
+.me-count{color:var(--ink-2);font-weight:400}
+.device-list{list-style:none;display:grid;gap:6px}
+.device-list li{
+  display:flex;justify-content:space-between;gap:var(--s2);
+  font-family:var(--font-mono);font-size:13px;
+  background:var(--paper);border:1px solid var(--line);
+  border-radius:10px;padding:8px 12px;
+}
+.device-list li span{word-break:break-all;overflow-wrap:anywhere;min-width:0}
+.device-list time{color:var(--ink-2);font-family:var(--font-sans);flex:none}
+.account-foot{
+  max-width:var(--max);margin:0 auto;padding:0 var(--s3) var(--s8);
+  display:flex;gap:var(--s4);flex-wrap:wrap;color:var(--ink-2);font-size:13px;
+}
+.account-foot a{font-weight:700;color:var(--mint)}
+
+@media (max-width:860px){
+  .account-main{grid-template-columns:1fr;gap:var(--s6);padding-top:var(--s6)}
+  .account-card{padding:var(--s4) var(--s3)}
+}
+
+/* ---- 滑块拼图 / 顺序点击验证 ---- */
+.captcha-puzzle{position:relative;border-radius:14px;overflow:hidden;
+  border:2px solid var(--line);line-height:0}
+.captcha-puzzle-bg{width:100%;display:block}
+.captcha-puzzle-piece{position:absolute;pointer-events:none;
+  filter:drop-shadow(0 2px 4px rgba(0,0,0,.35))}
+.captcha-click{position:relative;border-radius:14px;overflow:hidden;
+  border:2px solid var(--line);line-height:0;cursor:pointer;
+  touch-action:manipulation}
+.captcha-click img{width:100%;display:block;pointer-events:none}
+.captcha-dot{position:absolute;transform:translate(-50%,-50%);
+  width:24px;height:24px;border-radius:50%;background:var(--mint);
+  color:var(--paper);font-size:13px;font-weight:700;line-height:24px;
+  text-align:center;pointer-events:none;
+  box-shadow:0 0 0 2px var(--paper)}
+.captcha-click-status{flex:1;font-size:13px;color:var(--ink-2)}
+.captcha-undo{width:auto;border-radius:999px;padding:0 14px;font-size:13px}
+
+/* ---- 验证状态：成功收起 / 失败提示 ---- */
+.captcha-status{font-size:14px;font-weight:700;margin-top:var(--s2);min-height:1.4em}
+.captcha-status.bad{color:#c0392b}
+html[data-theme="dark"] .captcha-status.bad{color:#f0b8ae}
+.captcha-confirm{
+  width:100%;margin-top:var(--s2);min-height:48px;border:0;cursor:pointer;
+  border-radius:12px;background:var(--mint);color:#fff;
+  font:inherit;font-weight:700;font-size:15px;
+  transition:opacity .2s;
+}
+.captcha-confirm[disabled]{opacity:.45;cursor:not-allowed}
+.captcha.is-passed{border-style:solid;border-color:var(--mint);
+  background:var(--mint-soft);padding:10px var(--s3)}
+.captcha-passed{display:flex;align-items:center;justify-content:space-between;gap:var(--s2)}
+.captcha-passed span{font-weight:700;color:var(--mint-deep);font-size:15px}
+html[data-theme="dark"] .captcha-passed span{color:var(--mint)}
+.captcha-passed button{
+  border:0;background:none;color:var(--mint);font:inherit;
+  font-size:13px;font-weight:700;cursor:pointer;padding:8px;min-height:40px;
+}
+.captcha-submit-hint{font-size:13px;color:var(--ink-2);text-align:center;margin-top:6px}
+.turnstile-box{min-height:65px;display:flex;align-items:center;justify-content:center;color:var(--ink-2);font-size:13px}
+.turnstile-box iframe{max-width:100%}
+
+/* ---- 验证弹层：点提交后才出现 ---- */
+.captcha-overlay{
+  position:fixed;inset:0;z-index:60;display:flex;
+  align-items:center;justify-content:center;padding:var(--s3);
+  background:rgba(10,26,18,.55);
+}
+.captcha-dialog{
+  background:var(--surface);color:var(--ink);
+  border:1px solid var(--line);border-radius:20px;
+  box-shadow:var(--shadow);padding:var(--s4);
+  width:100%;max-width:430px;max-height:calc(100dvh - 32px);
+  overflow-y:auto;
+}
+.captcha-dialog-head{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:var(--s2);
+}
+.captcha-dialog-head h2{font-family:var(--font-serif);font-size:var(--step-1)}
+.captcha-cancel{
+  border:1px solid var(--line);background:var(--paper);color:var(--ink);
+  font:inherit;font-size:14px;font-weight:700;cursor:pointer;
+  border-radius:999px;padding:8px 16px;min-height:40px;flex:none;
+}
+.captcha-dialog:focus{outline:none}
+.captcha-dialog:focus-visible{outline:3px solid var(--mint);outline-offset:3px}
+.captcha-dialog-note{color:var(--ink-2);font-size:13px;margin-top:6px;line-height:1.6}
+.captcha-dialog .captcha{margin:var(--s3) 0 0}
+@media (prefers-reduced-motion:reduce){
+  .captcha-overlay,.captcha-dialog{transition:none;animation:none}
+}

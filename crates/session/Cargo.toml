@@ -1,0 +1,21 @@
+[package]
+name = "eirvan-session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+eirvan-i18n.workspace = true
+eirvan-document.workspace = true
+eirvan-annotations.workspace = true
+eirvan-history.workspace = true
+eirvan-format.workspace = true
+uuid.workspace = true
+blake3.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
