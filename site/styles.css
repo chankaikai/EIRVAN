@@ -371,3 +371,63 @@ footer{max-width:var(--max);margin:0 auto;padding:var(--s12) var(--s3) var(--s6)
   font-weight:600;
 }
 .maintenance-banner[hidden]{display:none}
+
+/* ===== 2027 重设计：品牌机制「标记折叠 + .VAN 口袋」=====
+   Brand Identity: 薄荷纸面/墨绿/口袋黄不变，新增图纸线与卫星卡；
+   Stageshow: 演示窗卫星卡在打字演示后因果入场；Dimensional: .VAN 分层图纸；
+   Emil: 入场只用 transform/opacity、ease-out、<600ms，卫星卡延迟与打字时长对齐。 */
+.hero{position:relative}
+.hero::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--s3) - 18px);
+  width:1px;background:var(--line);opacity:.7}
+@media (max-width:900px){.hero::before{display:none}}
+.stage{position:relative}
+.sat{position:absolute;display:flex;gap:10px;align-items:center;background:var(--surface);
+  border:1px solid var(--line);border-radius:14px;padding:12px 16px;box-shadow:var(--shadow);
+  opacity:0;transform:translateY(14px) scale(.97);pointer-events:none;max-width:300px}
+.sat b{display:block;font-size:14px;line-height:1.4}
+.sat small{display:block;color:var(--ink-2);font-size:12.5px;line-height:1.5}
+.sat-time{right:-14px;top:-26px;animation:satIn .55s var(--ease-out) 4.6s forwards}
+.sat-van{left:-14px;bottom:-24px;flex-direction:column;align-items:flex-start;gap:2px;
+  background:var(--amber);border-color:rgba(92,61,5,.25);color:var(--amber-ink);
+  animation:satIn .55s var(--ease-out) 5.4s forwards}
+.sat-van small{color:var(--amber-ink);opacity:.85}
+.sat-dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--mint)}
+@keyframes satIn{to{opacity:1;transform:translateY(0) scale(1)}}
+@media (max-width:900px){.sat{display:none}}
+.proof{list-style:none;display:grid;grid-template-columns:repeat(4,1fr);gap:0;
+  margin-top:var(--s10);border-top:2px solid var(--ink)}
+.proof li{padding:var(--s3) var(--s3) 0 0}
+.proof b{display:block;font-size:var(--step-1);line-height:1.4}
+.proof span{color:var(--ink-2);font-size:14px;line-height:1.6}
+@media (max-width:820px){.proof{grid-template-columns:1fr 1fr}}
+/* .VAN 分层图纸 */
+.sheet{border:1.5px solid var(--ink);border-radius:16px;background:var(--surface);
+  padding:var(--s4);transition:background-color .45s var(--ease-out)}
+.sheet-head{display:flex;gap:var(--s4);flex-wrap:wrap;font-family:var(--font-mono);
+  font-size:12px;letter-spacing:.08em;color:var(--ink-2);
+  border-bottom:1px solid var(--line);padding-bottom:var(--s2);margin-bottom:var(--s5)}
+.layers{display:grid;gap:10px;max-width:760px;margin:0 auto}
+.layer{display:flex;align-items:baseline;gap:var(--s3);border:1.5px solid var(--ink);
+  border-radius:10px;padding:14px 18px;background:var(--paper);
+  transition:transform .45s var(--ease-out),background-color .45s var(--ease-out)}
+.layer b{flex:none;font-size:16px}
+.layer span{color:var(--ink-2);font-size:14px}
+.layer i{margin-left:auto;font-family:var(--font-mono);font-style:normal;font-size:12px;color:var(--mint)}
+.l1{margin:0 72px}.l2{margin:0 48px}.l3{margin:0 24px}
+.sheet:hover .l1{transform:translateY(-6px)}
+.sheet:hover .l2{transform:translateY(-3px)}
+.sheet:hover .l4{transform:translateY(3px)}
+.layer-base{margin-top:6px;border-radius:10px;padding:16px 18px;background:var(--amber);
+  color:var(--amber-ink);display:flex;gap:var(--s3);align-items:baseline;flex-wrap:wrap}
+.layer-base span{font-size:14px;opacity:.85}
+.sheet-note{margin-top:var(--s4);color:var(--ink-2);font-size:15px;max-width:40em}
+@media (max-width:640px){.l1,.l2,.l3{margin:0}.sheet{padding:var(--s3)}}
+.steps{list-style:none;counter-reset:step;display:grid;grid-template-columns:repeat(3,1fr);
+  gap:var(--s4);margin-top:var(--s8)}
+.steps li{border-top:2px solid var(--ink);padding-top:var(--s3)}
+.steps li::before{counter-increment:step;content:"0" counter(step);
+  font-family:var(--font-mono);font-size:13px;color:var(--mint);font-weight:700}
+.steps b{display:block;font-size:var(--step-1);margin:6px 0 4px;line-height:1.45}
+.steps span{color:var(--ink-2);font-size:15px;line-height:1.7}
+@media (max-width:820px){.steps{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.sat{opacity:1;transform:none;animation:none}}

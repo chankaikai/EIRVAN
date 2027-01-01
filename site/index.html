@@ -27,6 +27,7 @@
     <a class="logo" href="#top" aria-label="EIRVAN 首页"><img class="logo-mark" src="favicon-32.png" alt="" width="30" height="30">EIRVAN</a>
     <div class="nav-links">
       <a href="#features">功能</a>
+      <a href="#van">.VAN 文件</a>
       <a href="#download">下载</a>
       <a class="nav-optional" href="https://github.com/chankaikai/EIRVAN/releases" rel="noopener noreferrer">更新日志</a>
       <a href="#feedback">反馈</a>
@@ -90,7 +91,15 @@
           </div>
         </div>
       </div>
+      <div class="sat sat-time" aria-hidden="true"><span class="sat-dot"></span><div><b>时光机</b><small>刚记录了一个版本 · 可整篇回溯</small></div></div>
+      <div class="sat sat-van" aria-hidden="true"><b>.VAN</b><small>正文 · 附件 · 批注 · 版本，一个文件</small></div>
     </div>
+    <ul class="proof" aria-label="关键事实">
+      <li><b>无 webview</b><span>原生 GPUI 绘制，预览即编辑</span></li>
+      <li><b>10 国语言</b><span>界面跟随系统或手动切换</span></li>
+      <li><b>真加密</b><span>Argon2id + XChaCha20-Poly1305</span></li>
+      <li><b>双源签名更新</b><span>GitHub / Gitee，Ed25519 校验</span></li>
+    </ul>
   </section>
 
   <!-- ================= Features ================= -->
@@ -147,6 +156,32 @@
         <p>GitHub 与 Gitee 双源，Ed25519 签名校验，增量补丁覆盖最近三个版本，更老才下全包。发现新版本在右下角提醒，可静默安装、稍后，或先看更新说明。</p>
       </article>
     </div>
+  </section>
+
+
+  <!-- ================= .VAN anatomy (dimensional sheet) ================= -->
+  <section class="section sheet-sec" id="van">
+    <div class="sec-head reveal">
+      <p class="feature-cat">文件结构</p>
+      <h2>一个 .VAN，装下整篇笔记</h2>
+      <p>纯文本装不下的东西，不用再拖一堆散文件夹。下面是它打开时的样子：层层分开，按需取用。</p>
+    </div>
+    <div class="sheet reveal" role="img" aria-label=".VAN 文件分层示意：正文、附件、批注、版本历史四层装进一个文件，打开时按需解包">
+      <div class="sheet-head" aria-hidden="true"><span>DWG · VAN-001</span><span>单位：一个文件</span><span>比例：示意</span></div>
+      <div class="layers" aria-hidden="true">
+        <div class="layer l1"><b>正文</b><span>Markdown 原文 · 保留编码与换行</span><i>L1</i></div>
+        <div class="layer l2"><b>附件</b><span>图片与文件 · 打开按需解包，不常驻内存</span><i>L2</i></div>
+        <div class="layer l3"><b>批注</b><span>段落级批注 · 跟着原文走</span><i>L3</i></div>
+        <div class="layer l4"><b>版本历史</b><span>时光机记录 · 整篇或单段回溯</span><i>L4</i></div>
+        <div class="layer-base"><b>随笔.van</b><span>拷走这一个文件，就拷走了全部</span></div>
+      </div>
+      <p class="sheet-note">不想打包也没关系：纯 .md 照常读写，.VAN 只是需要附件、批注和版本时才用。</p>
+    </div>
+    <ol class="steps reveal">
+      <li><b>打开一个文件夹</b><span>它就是笔记仓库，扇形文件夹悬浮展开，点卡片直接写。</span></li>
+      <li><b>点哪写哪</b><span>标记只在光标所在行展开，离开自动排好；表格、公式、Mermaid 原生绘制。</span></li>
+      <li><b>一个文件带走</b><span>导出 PDF / Word、全屏演示，或把 .VAN 拷到另一台电脑继续写。</span></li>
+    </ol>
   </section>
 
   <!-- ================= Download ================= -->
