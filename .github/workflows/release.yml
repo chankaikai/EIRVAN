@@ -27,14 +27,46 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p eirvan
+      # Delta patches diff against the bare update payload of the
+      # last three releases — never the installer, hence the exact
+      # asset name instead of '*.exe'. A release without the payload
+      # (or no previous release at all) just yields no patch for it;
+      # clients then take the full download.
       - name: Fetch previous executables for delta patches
         run: |
           mkdir -p previous
           for tag in $(gh release list --limit 3 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
-            gh release download "$tag" --pattern '*.exe' --dir "previous/$tag"
+            gh release download "$tag" --pattern 'eirvan-windows-x64.exe' --dir "previous/$tag" || true
           done
-      - run: cargo run --release --locked -p eirvan-pack --bin eirvan-pack -- "$VERSION" target/release previous dist
-      - run: gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+      # The installer is the only user-facing download. Inno Setup
+      # ships on the windows-latest image; install it if the image
+      # ever drops it. Signing is NOT done here: there is no code
+      # signing certificate in CI, so SmartScreen will warn until
+      # the publisher signs EIRVAN-Setup-*.exe (and ideally
+      # eirvan.exe) with their own certificate.
+      - name: Build the installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          New-Item -ItemType Directory -Force installer-out | Out-Null
+          & $iscc "/DAppVersion=$env:VERSION" "/DSourceExe=$PWD\target\release\eirvan.exe" "/O$PWD\installer-out" installer\eirvan.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+          $setup = "installer-out\EIRVAN-Setup-$env:VERSION.exe"
+          if (-not (Test-Path $setup)) { throw "installer not produced: $setup" }
+      - run: cargo run --release --locked -p eirvan-pack --bin eirvan-pack -- "$VERSION" target/release previous dist "installer-out/EIRVAN-Setup-$VERSION.exe"
+      - name: Publish the release
+        run: |
+          notes=$(printf '%s\n' \
+            "## 下载" \
+            "" \
+            "请下载 **EIRVAN-Setup-$VERSION.exe** 安装（当前用户安装，免管理员；自动注册 .md / .van 文件关联与右键菜单）。不再提供免安装版。" \
+            "" \
+            "其余文件（eirvan-windows-x64.exe、*.bsdiff、artifacts.json）是软件内增量/全量更新的载荷与清单，由软件自动下载校验，请勿单独下载使用。已安装的 EIRVAN 会在软件内自动增量更新，无需重新下载安装包。")
+          gh release create "$TAG" dist/* --title "$TAG" --notes "$notes" --generate-notes
       - name: Mirror the release to Gitee
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

@@ -9,6 +9,8 @@
 
 pub mod ambient;
 pub mod music;
+pub mod score_player;
+pub mod spectrum;
 
 use std::io::Cursor;
 use std::sync::OnceLock;

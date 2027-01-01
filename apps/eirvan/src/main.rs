@@ -144,7 +144,12 @@ gpui_kit_assets::icon_assets!(
         House,
         Import,
         FolderOpen,
-        Image
+        Image,
+        // Score blocks: pill + secondary menu + player.
+        Eye,
+        EyeOff,
+        Copy,
+        Check
     ]
 );
 

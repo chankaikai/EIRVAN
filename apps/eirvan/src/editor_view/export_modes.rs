@@ -33,7 +33,7 @@ use gpui_component::{
     v_flex,
 };
 
-use super::{Command, EditorView};
+use super::{Command, EditorView, Mode};
 
 impl EditorView {
     // ---- Export PDF / DOCX ----
@@ -324,8 +324,28 @@ impl EditorView {
 
     // ---- Focus mode ----
 
-    pub(super) fn toggle_focus_mode(&mut self, cx: &mut Context<Self>) {
+    /// Focus mode: only the document, always rendered as the
+    /// preview page (see document_area) — code/flowchart/math
+    /// blocks and highlight keep their preview rendering, long
+    /// documents scroll continuously (wheel / arrow keys, no
+    /// pagination), and clicking a paragraph edits it WYSIWYG
+    /// with no syntax characters. Chrome slides out over the
+    /// document on entry and back down the same path on exit
+    /// (motion::ChromeMotion, interruptible). The tab's
+    /// source/preview mode is untouched, so exit restores it.
+    pub(super) fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_mode = !self.focus_mode;
+        self.focus_chrome_begin(self.focus_mode, cx);
+        if self.focus_mode {
+            // Arrow keys scroll the page while no paragraph
+            // holds the caret; an editing paragraph keeps focus
+            // (arrows move its caret, wheel still scrolls).
+            if self.tab().preview_editing.is_none() {
+                self.focus_mode_focus.focus(window, cx);
+            }
+        } else if self.tab().preview_editing.is_none() && self.tab().mode == Mode::Source {
+            self.focus_active_editor(window, cx);
+        }
         self.report(
             if self.focus_mode {
                 t("专注模式：只留编辑区，Esc 或 Ctrl+Alt+F 退出")
@@ -335,6 +355,38 @@ impl EditorView {
             cx,
         );
         cx.notify();
+    }
+
+    /// Focus-mode keyboard scrolling: up/down by a few lines,
+    /// PageUp/PageDown by most of a screen, Home/End to the
+    /// document ends. Only while no paragraph holds the caret
+    /// (then arrows belong to the caret); the list itself is
+    /// one continuous scroll, never paginated.
+    pub(super) fn focus_scroll_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !self.focus_mode
+            || self.tab().preview_editing.is_some()
+            || (self.guide_open && !self.guide_floating)
+            || self.plugin_panel.is_some()
+            || self.folder_active
+        {
+            return false;
+        }
+        let list = self.tab().preview_list.clone();
+        let page = (self.viewport_h * 0.85).max(120.);
+        match key {
+            "up" => list.scroll_by(px(-72.)),
+            "down" => list.scroll_by(px(72.)),
+            "pageup" => list.scroll_by(px(-page)),
+            "pagedown" | "space" => list.scroll_by(px(page)),
+            "home" => list.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            }),
+            "end" => list.scroll_to_end(),
+            _ => return false,
+        }
+        cx.notify();
+        true
     }
 
     // ---- Word goal ----

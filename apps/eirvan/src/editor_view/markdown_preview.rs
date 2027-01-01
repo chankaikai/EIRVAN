@@ -8,10 +8,11 @@
 //! TextView's GFM + math parser; `==highlight==` is rewritten to
 //! `<mark>` for it.
 //!
-//! The preview page itself is Typora-style live preview: one page,
+//! The preview page itself is pure WYSIWYG live preview: one page,
 //! no block frames and no finish button. The paragraph holding the
-//! caret shows its Markdown source in place (markers expanded),
-//! every other paragraph renders (markers folded); leaving the
+//! caret edits its display text in place — Markdown syntax
+//! characters never show (see wysiwyg.rs for the hidden-markup
+//! model); every other paragraph renders, and leaving the
 //! paragraph re-renders it. The pure helpers below size that focus
 //! paragraph like its rendered form and map clicks / split edits
 //! back to source offsets.
@@ -44,6 +45,8 @@ use super::{Command, EditorView, ImageResolver, TableOpKind};
 /// What a preview block needs beyond plain TextView rendering.
 pub(super) enum BlockKind {
     Plain,
+    /// Score block: notation kind + body (drawn by score.rs).
+    Score(eirvan_score::ScoreKind, String),
     Mermaid(String),
     MathBlock(String),
     Table,
@@ -51,6 +54,14 @@ pub(super) enum BlockKind {
 }
 
 pub(super) fn classify(trimmed: &str) -> BlockKind {
+    if let Some(first) = trimmed.lines().next()
+        && let Some(language) = first.trim().strip_prefix("```")
+        && let Some(kind) = eirvan_score::ScoreKind::from_fence(language.trim())
+    {
+        let rest = trimmed[first.len()..].trim_start_matches(['\n', '\r']);
+        let body = rest.strip_suffix("```").unwrap_or(rest);
+        return BlockKind::Score(kind, body.trim().to_owned());
+    }
     if let Some(rest) = trimmed.strip_prefix("```mermaid") {
         let body = rest.trim_start_matches(['\n', '\r']);
         let body = body.strip_suffix("```").unwrap_or(body);
@@ -94,9 +105,10 @@ pub(super) fn heading_level(source: &str) -> Option<u8> {
 /// Typography for the focus paragraph, relative to the rendered
 /// body text, so entering/leaving a paragraph does not jump the
 /// page: headings keep TextView's size scale and semibold weight
-/// (the `##` marker stays visible and editable, Typora-style),
-/// code/table/math source goes monospace a touch smaller like the
-/// rendered code, everything else matches the body exactly.
+/// (the `##` marker itself stays hidden), code/table/math display
+/// text goes monospace a touch smaller like the rendered code,
+/// everything else matches the body exactly. `source` is the
+/// hidden Markdown source, not the display text.
 pub(super) struct FocusStyle {
     /// Font size relative to the body size.
     pub size_scale: f32,
@@ -267,7 +279,9 @@ pub(super) fn block_content(
             .child(math_element(&parse_math(src), 18., theme))
             .into_any_element(),
         BlockKind::TaskList => task_list_element(trimmed, index, weak, theme),
-        BlockKind::Plain | BlockKind::Table => {
+        // Score blocks are drawn by score.rs in preview_pane;
+        // this fallback (feature off) shows the source as code.
+        BlockKind::Plain | BlockKind::Table | BlockKind::Score(..) => {
             // Wiki links [[笔记名]] render as links with an
             // eirvan-wiki: scheme; clicks route back through
             // dispatch (wiki_links switch), other links open in
@@ -610,7 +624,7 @@ fn arrow_head(
 
 /// Diagram plus, when the source looks broken, a line-located
 /// hint under it instead of silently dropping the bad line.
-fn mermaid_with_diagnostics(src: &str, theme: &Theme) -> gpui::AnyElement {
+pub(super) fn mermaid_with_diagnostics(src: &str, theme: &Theme) -> gpui::AnyElement {
     let diagram = mermaid_element(&parse_mermaid(src), theme);
     let diagnostics = mermaid_diagnostics(src);
     if diagnostics.is_empty() {

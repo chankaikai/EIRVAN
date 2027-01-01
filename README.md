@@ -44,11 +44,13 @@ cargo test --workspace
 
 ## 安装
 
-把 Release 的 `eirvan.exe` 放到 `installer/` 旁，双击
-`installer/双击安装.cmd`：装到当前用户目录（免管理员），注册
-`.md`/`.van` 文件关联、资源管理器右键「用 EIRVAN 打开」、桌面与
-开始菜单快捷方式和卸载入口；开机启动默认关。以上都可在设置
-「关于」→「系统集成」里开关，卸载走 Windows「应用」列表。
-细节见 `docs/installer.md`。
+从官网或 Release 下载安装包 `EIRVAN-Setup-<版本>.exe` 双击安装
+（只推安装版，不再提供免安装版）：装到当前用户目录（免管理员），
+注册 `.md`/`.van` 文件关联、资源管理器右键「用 EIRVAN 打开」、
+桌面与开始菜单快捷方式和卸载入口；开机启动默认关。以上都可在
+设置「关于」→「系统集成」里开关，卸载走 Windows「应用」列表。
+之后更新在软件内自动增量完成，不用重新下载安装包；Release 里的
+裸 exe 与 `.bsdiff` 是更新载荷，请勿单独下载。细节见
+`docs/installer.md`。
 
 文档见 `docs/architecture.md` 与 `docs/van-format.md`。

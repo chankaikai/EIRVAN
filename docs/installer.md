@@ -1,15 +1,19 @@
 # 安装与系统集成
 
-EIRVAN 是单文件 exe，安装就是把它放进当前用户目录并注册 Windows
-集成，全程不需要管理员权限。
+EIRVAN 只推安装版：用户从官网或 Release 下载
+`EIRVAN-Setup-<版本>.exe` 双击安装，装进当前用户目录并注册
+Windows 集成，全程不需要管理员权限。不再提供免安装版；Release
+里的裸 `eirvan-windows-x64.exe` 与 `*.bsdiff` 只是软件内增量/全量
+更新的载荷（签名清单指向它、下一版补丁对它做 diff），不要单独
+下载使用，也不要改名。
 
 ## 安装方式
 
 | 方式 | 入口 | 说明 |
 | --- | --- | --- |
-| 双击安装包 | `installer/双击安装.cmd`（+ 同目录 `eirvan.exe`） | 复制到 `%LOCALAPPDATA%\Programs\EIRVAN\eirvan.exe`，再由 exe 自己注册集成 |
-| 脚本 | `installer/Install-EIRVAN.ps1` | 同上，可带 `-AutoStart` / `-NoShortcuts` / `-NoAssociation` / `-NoContextMenu` / `-Quiet` / `-ExePath` |
-| Inno Setup | `installer/eirvan.iss` | 打包式安装程序配置，release workflow 暂未构建；编译：`iscc /DAppVersion=<版本> /DSourceExe=<eirvan.exe 路径> eirvan.iss` |
+| 安装包（正式路线） | Release / 官网下载 `EIRVAN-Setup-<版本>.exe` | Inno Setup 安装程序，release workflow 打 `v*` tag 时自动编译并附到 GitHub/Gitee Release；官网下载按钮由脚本从最新 Release 资产解析安装包直链。装到 `%LOCALAPPDATA%\Programs\EIRVAN`，向导里可选文件关联/右键菜单/桌面快捷方式/开机启动 |
+| 脚本（开发/自用） | `installer/双击安装.cmd` 或 `Install-EIRVAN.ps1`（+ 同目录 `eirvan.exe`） | 复制到同一目录，再由 exe 自己注册集成；`Install-EIRVAN.ps1` 可带 `-AutoStart` / `-NoShortcuts` / `-NoAssociation` / `-NoContextMenu` / `-Quiet` / `-ExePath`。不再作为对外下载提供 |
+| Inno 配置 | `installer/eirvan.iss` | 手工编译：`iscc /DAppVersion=<版本> /DSourceExe=<eirvan.exe 路径> eirvan.iss` |
 | 软件内开关 | 设置「关于」→「系统集成」 | 四个开关随时改，状态从注册表/快捷方式实读 |
 
 注册表布局的单一来源是 `crates/settings/src/install.rs`（纯计划 +
@@ -55,6 +59,30 @@ Windows 设置「应用」→ EIRVAN、开始菜单「卸载 EIRVAN」或
 
 关掉单个开关时只删自己写的东西：扩展名默认值与 Run 值都带
 「仍是我们的值才删」的保护，不会误删后来别的软件设的默认。
+
+## 更新（增量优先、全量兜底）
+
+已安装的软件在软件内自动更新，不需要重新下载安装包：
+
+1. CI 打包（`crates/pack`）对最近 3 个 Release 的
+   `eirvan-windows-x64.exe` 用 qbsdiff 生成
+   `editor-v<旧>-to-v<新>.bsdiff` 增量补丁（补丁不比全量小就跳过），
+   连同安装包、全量载荷与 `artifacts.json`（大小/blake3 清单，
+   含安装包条目）一起发布到 GitHub 并镜像 Gitee。
+2. 发布者在私有仓后台把 `artifacts.json` 签进 channel 清单
+   （全量 artifact + patches 的 `from_blake3`）。
+3. 客户端（`crates/update`）按当前 exe 的 blake3 匹配补丁：
+   命中就只下载补丁、qbsdiff 还原并校验大小/blake3；补丁缺失、
+   下载失败或还原对不上，一律自动改下全量载荷再校验。校验不过
+   的字节永不落地替换；替换后启动失败会自动回滚上一版。
+
+## 代码签名（发布者待办）
+
+CI 里没有代码签名证书，安装包与 exe 目前未签名，首次运行
+Windows SmartScreen 会警告。正式分发前由发布者用自己的证书
+签名 `EIRVAN-Setup-*.exe`（最好连同 `eirvan.exe`），命令示例见
+`installer/eirvan.iss` 头注释；证书与私钥不进仓库、不经 CI
+明文传递。
 
 ## 已知边界
 

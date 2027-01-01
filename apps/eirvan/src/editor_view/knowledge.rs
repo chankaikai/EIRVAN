@@ -552,6 +552,39 @@ impl EditorView {
             self.report(t("先打开一个文档再插入双向链接"), cx);
             return;
         }
+        if self.tab().preview_editing.is_some() {
+            // WYSIWYG: insert the wiki link into the hidden
+            // source and select its display text, so no `[[ ]]`
+            // syntax ever shows; typing replaces the placeholder
+            // name inside the link.
+            let Some(markup) = self.preview_markup.as_ref() else {
+                return;
+            };
+            let source = markup.source().to_owned();
+            let display_range = self.block_editor.read(cx).selected_range();
+            let range = markup.display_range_to_source(display_range);
+            let placeholder = t("笔记名");
+            let inserted = format!("[[{placeholder}]]");
+            let mut next = String::with_capacity(source.len() + inserted.len());
+            next.push_str(&source[..range.start]);
+            next.push_str(&inserted);
+            next.push_str(&source[range.end..]);
+            let selection = range.start + 2..range.start + 2 + placeholder.len();
+            let markup = super::wysiwyg::HiddenMarkup::parse(&next);
+            let display = markup.display().to_owned();
+            let display_selection =
+                markup.source_to_display(selection.start)..markup.source_to_display(selection.end);
+            self.preview_markup = Some(markup);
+            let editor = self.block_editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_value(display, window, cx);
+                editor.set_selected_range(display_selection, cx);
+                editor.focus(window, cx);
+            });
+            self.apply_block_source(&next, selection.end, window, cx);
+            cx.notify();
+            return;
+        }
         self.insert_into_editor("[[]]", Some(2), window, cx);
         self.update_wiki_completion(cx);
         cx.notify();

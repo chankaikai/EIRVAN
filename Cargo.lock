@@ -1354,6 +1354,7 @@ dependencies = [
  "eirvan-i18n",
  "eirvan-ocr",
  "eirvan-plugin",
+ "eirvan-score",
  "eirvan-session",
  "eirvan-settings",
  "eirvan-sync",
@@ -1387,6 +1388,7 @@ dependencies = [
 name = "eirvan-audio"
 version = "0.2.1"
 dependencies = [
+ "eirvan-score",
  "rodio",
  "serde",
  "serde_json",
@@ -1495,6 +1497,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "eirvan-score"
+version = "0.2.1"
+
+[[package]]
 name = "eirvan-session"
 version = "0.2.1"
 dependencies = [
@@ -1575,6 +1581,7 @@ dependencies = [
  "eirvan-update",
  "gpui",
  "gpui-component",
+ "gpui-kit-assets",
  "semver",
 ]
 

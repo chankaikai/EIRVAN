@@ -47,7 +47,19 @@ pub(super) mod spacing {
     pub const RIBBON_GROUP_PAD: f32 = 8.;
     /// Ribbon divider height: spans both button rows, stops
     /// short of the caption line and the body edges.
-    pub const RIBBON_DIVIDER_H: f32 = 72.;
+    pub const RIBBON_DIVIDER_H: f32 = 74.;
+    /// Ribbon body height: two 36px button rows + gaps + the
+    /// group caption line pinned just above the bottom edge.
+    /// Every tab is exactly this tall, expanded or animating.
+    pub const RIBBON_BODY_H: f32 = 100.;
+    /// One ribbon button row (icon over label).
+    pub const RIBBON_ROW_H: f32 = 36.;
+    /// Group caption line height (子类标题), always the last
+    /// line above the ribbon's bottom border.
+    pub const RIBBON_CAPTION_H: f32 = 16.;
+    /// Focus-mode reading column: preview page centred at a
+    /// comfortable measure instead of stretching full width.
+    pub const FOCUS_COLUMN_W: f32 = 880.;
 }
 
 /// Hairline border alphas by layer.
@@ -65,6 +77,35 @@ pub(super) mod duration {
     pub const DRAWER: u64 = 260;
     pub const TOAST: u64 = 240;
     pub const EXIT: u64 = 160;
+}
+
+/// Announcement centre colour tokens （公告栏五彩缤纷）: the one
+/// deliberately colourful surface — mainstream-app category
+/// colours, solid only, zero gradients. The panel itself lives in
+/// `crates/update-ui` (shared with the admin program) and mirrors
+/// these alphas; the colours are theme tokens (info / chart_1..5 /
+/// danger / success / warning) so every theme restyles both.
+/// Category mapping: 服务器公告 info · 反馈回复 chart_2 ·
+/// 我的反馈工单 chart_4 · 未读公告 chart_1 · 历史公告 chart_5 ·
+/// 重要 danger. Motion is paired: 220ms out of the bell, 160ms
+/// back into it, detail slide 180ms, all interruptible.
+// The panel-side alphas are consumed in crates/update-ui, which
+// cannot import this module; they are recorded here as the token
+// source both sides mirror, hence dead_code on the host side.
+#[allow(dead_code)]
+pub(super) mod announcement {
+    /// Icon-chip tile tint alpha.
+    pub const CHIP_BG_ALPHA: f32 = 0.16;
+    /// Category/status pill tint alpha.
+    pub const PILL_BG_ALPHA: f32 = 0.14;
+    /// Card tint alpha.
+    pub const CARD_BG_ALPHA: f32 = 0.06;
+    /// Card coloured-hairline alpha.
+    pub const CARD_BORDER_ALPHA: f32 = 0.32;
+    /// Card hover tint alpha.
+    pub const CARD_HOVER_ALPHA: f32 = 0.12;
+    /// Bell backdrop tint while unread announcements wait.
+    pub const BELL_UNREAD_ALPHA: f32 = 0.16;
 }
 
 /// Strong ease-out (emil `--ease-out: cubic-bezier(0.23,1,0.32,1)`

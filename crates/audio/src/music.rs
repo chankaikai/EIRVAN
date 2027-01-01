@@ -1409,6 +1409,7 @@ enum PlaySource {
 pub struct MusicPlayer {
     commands: mpsc::Sender<PlayerCommand>,
     snapshot: Arc<Mutex<PlayerSnapshot>>,
+    spectrum: super::spectrum::SpectrumTap,
 }
 
 impl Default for MusicPlayer {
@@ -1425,11 +1426,21 @@ impl MusicPlayer {
             ..PlayerSnapshot::default()
         }));
         let shared = snapshot.clone();
-        std::thread::spawn(move || engine(receiver, shared));
+        let spectrum = super::spectrum::SpectrumTap::new();
+        let tap = spectrum.clone();
+        std::thread::spawn(move || engine(receiver, shared, tap));
         MusicPlayer {
             commands: sender,
             snapshot,
+            spectrum,
         }
+    }
+
+    /// Live spectrum bands from the actual samples flowing to
+    /// the sink (tap source in the engine), for the ambient
+    /// spectrum strip above the status bar.
+    pub fn spectrum(&self) -> super::spectrum::SpectrumSnapshot {
+        self.spectrum.snapshot()
     }
 
     pub fn snapshot(&self) -> PlayerSnapshot {
@@ -1586,7 +1597,11 @@ fn prepare_source(
     }
 }
 
-fn engine(receiver: mpsc::Receiver<PlayerCommand>, snapshot: Arc<Mutex<PlayerSnapshot>>) {
+fn engine(
+    receiver: mpsc::Receiver<PlayerCommand>,
+    snapshot: Arc<Mutex<PlayerSnapshot>>,
+    spectrum: super::spectrum::SpectrumTap,
+) {
     let mut stream: Option<rodio::OutputStream> = None;
     let mut sink: Option<rodio::Sink> = None;
     let mut volume = default_volume();
@@ -1652,7 +1667,10 @@ fn engine(receiver: mpsc::Receiver<PlayerCommand>, snapshot: Arc<Mutex<PlayerSna
                             let total = duration.or_else(|| {
                                 decoder.total_duration().map(|total| total.as_secs_f32())
                             });
-                            fresh.append(prepare_source(decoder, loops));
+                            fresh.append(super::spectrum::TapSource::new(
+                                prepare_source(decoder, loops),
+                                spectrum.clone(),
+                            ));
                             fresh.set_volume(volume);
                             if let Some(old) = sink.replace(fresh) {
                                 old.stop();

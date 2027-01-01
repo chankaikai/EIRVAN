@@ -30,6 +30,7 @@ use crate::dock_panels::{
 
 mod account;
 mod assist;
+mod code_block;
 mod delete_particles;
 mod design;
 mod desk;
@@ -48,6 +49,7 @@ mod optimize;
 mod plugins;
 mod productivity;
 mod protected;
+mod score;
 mod service;
 mod settings_extras;
 mod sync_ocr;
@@ -55,6 +57,7 @@ mod system_integration;
 mod theme_apply;
 mod workspace_plus;
 mod writing;
+mod wysiwyg;
 use glass_menu::{GlassMenuKind, GlassMenuState, TextOpKind, TextTarget};
 use gpui::{
     AnimationExt as _, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
@@ -798,6 +801,20 @@ enum Command {
     TableOp(usize, TableOpKind),
     /// Toggle a task-list checkbox: (preview block index, line in block).
     ToggleTask(usize, usize),
+    /// Code-block pill bar: toggle the language picker for a
+    /// preview block, pick a language, close the picker.
+    CodeLangToggle(usize),
+    CodeLangPick(usize, String),
+    CodeLangClose,
+    /// Copy a code block's body / as transparent PNG / save PNG.
+    CodeCopy(usize),
+    CodeCopyPng(usize),
+    /// Save PNG for the current (editing or first) code block;
+    /// tool-search entry for the clipboard fallback.
+    CodeSavePngCurrent,
+    /// Completion dropdown: pick a candidate / dismiss.
+    CodeCompletePick(usize),
+    CodeCompleteClose,
     /// Copy the unique device code from settings「关于」.
     CopyDeviceCode,
     /// Toggle device reporting (device code + version, default off).
@@ -1272,6 +1289,16 @@ enum Command {
     FindReplaceAll,
     DialogDragBegin(&'static str, f32, f32),
     CloseToolDialog(&'static str),
+    /// Score blocks （乐谱）: insert template / per-block action /
+    /// progress-bar drag (phase 0 down, 1 move, 2 up) / import.
+    ScoreInsert(eirvan_score::ScoreKind),
+    ScoreAct(u64, score::ScoreAct),
+    ScoreSeek(u64, f32, u8),
+    ScoreImport,
+    /// Ambient spectrum settings （主题设置→频谱）.
+    ScoreSpectrumToggle,
+    ScoreSpectrumStyle(u8),
+    ScoreSpectrumColor(u8),
 }
 
 /// One table sync operation from the preview table toolbar.
@@ -1496,6 +1523,14 @@ impl Command {
             | Command::InsertTable(..)
             | Command::TableOp(..)
             | Command::ToggleTask(..) => "markdown_format",
+            Command::CodeLangToggle(_)
+            | Command::CodeLangPick(..)
+            | Command::CodeLangClose
+            | Command::CodeCopy(_)
+            | Command::CodeCopyPng(_)
+            | Command::CodeSavePngCurrent
+            | Command::CodeCompletePick(_)
+            | Command::CodeCompleteClose => "code_blocks",
             Command::CopyDeviceCode => "device_code",
             Command::ToggleDeviceReport => "device_report",
             Command::ToggleUsageStats => "device_report",
@@ -1827,6 +1862,13 @@ impl Command {
             | Command::ToggleContextMenu
             | Command::ToggleAutoStart
             | Command::ToggleShortcuts => "system_integration",
+            Command::ScoreInsert(_)
+            | Command::ScoreAct(..)
+            | Command::ScoreSeek(..)
+            | Command::ScoreImport => "score_notation",
+            Command::ScoreSpectrumToggle
+            | Command::ScoreSpectrumStyle(_)
+            | Command::ScoreSpectrumColor(_) => "audio_spectrum",
         }
     }
 
@@ -1858,6 +1900,10 @@ impl Command {
             Command::RecentOpen(_) | Command::FavoriteOpen(_, false) => Some("open_document"),
             Command::FavoriteOpen(_, true) => Some("folder_tab"),
             Command::TemplateNew(_) => Some("new_document"),
+            Command::ScoreInsert(_) | Command::ScoreImport => Some("text_edit"),
+            Command::ScoreSpectrumToggle
+            | Command::ScoreSpectrumStyle(_)
+            | Command::ScoreSpectrumColor(_) => Some("settings"),
             Command::GestureSwitchTab(_) => Some("multi_tab"),
             Command::TagSearchInFiles(_) => Some("file_search"),
             Command::TodoOpen(_) => Some("open_document"),
@@ -2534,12 +2580,23 @@ pub struct SharedState {
     /// everywhere and every window's popup agrees.
     update_popup_dismissed: Rc<RefCell<Option<String>>>,
     update_notes_open: Rc<Cell<bool>>,
+    /// Update-popup exit in flight + its generation, and the
+    /// notes expand/collapse generation: entrance and exit are a
+    /// pair (slide in from the right, slide back out faster), and
+    /// a newer action (install clicked mid-exit) cancels the exit
+    /// by bumping the generation instead of queueing behind it.
+    update_popup_closing: Rc<Cell<bool>>,
+    update_popup_gen: Rc<Cell<u64>>,
+    update_notes_gen: Rc<Cell<u64>>,
     /// Declarative plugins loaded from the user data dir, shared by
     /// every window so enable/grant state is consistent.
     plugins: Rc<RefCell<Vec<eirvan_plugin::Plugin>>>,
     /// Looping ambient-sound player, one per app so windows never
     /// stack two rain loops.
     ambient: eirvan_audio::ambient::AmbientPlayer,
+    /// Score playback, one per app so windows never stack two
+    /// scores (see score.rs).
+    score_player: eirvan_audio::score_player::ScorePlayer,
     /// Ambient music page: one library + player per app.
     music: music_page::SharedMusic,
     /// WebDAV password: session memory only, shared by windows,
@@ -2729,6 +2786,9 @@ impl SharedState {
             theme_fade: Rc::new(RefCell::new(None)),
             update_popup_dismissed: Rc::new(RefCell::new(None)),
             update_notes_open: Rc::new(Cell::new(false)),
+            update_popup_closing: Rc::new(Cell::new(false)),
+            update_popup_gen: Rc::new(Cell::new(0)),
+            update_notes_gen: Rc::new(Cell::new(0)),
             unlocked: Rc::new(RefCell::new(HashMap::new())),
             windows: Rc::new(RefCell::new(Vec::new())),
             next_tab_id: Rc::new(Cell::new(1)),
@@ -2742,6 +2802,7 @@ impl SharedState {
                 eirvan_plugin::load_plugins(&eirvan_plugin::plugins_dir()).0,
             )),
             ambient: eirvan_audio::ambient::AmbientPlayer::new(),
+            score_player: eirvan_audio::score_player::ScorePlayer::new(),
             music: music_page::load_shared_music(),
             webdav_password: Rc::new(RefCell::new(String::new())),
             sync_running: Rc::new(Cell::new(false)),
@@ -3187,9 +3248,15 @@ pub struct EditorView {
     /// Presentation mode: slides split by H1/H2 + current index.
     presentation: Option<(Vec<eirvan_document::export::Slide>, usize)>,
     presentation_focus: FocusHandle,
+    /// Focus-mode scroll surface focus (arrow keys scroll the
+    /// preview page while no paragraph holds the caret).
+    focus_mode_focus: FocusHandle,
     /// Focus mode: only the document area renders (no title/menu/
-    /// ribbon/side bars/status bar).
+    /// ribbon/side bars/status bar), always in preview style.
     focus_mode: bool,
+    /// Paired enter/exit motion state for ribbon / focus chrome
+    /// / sidebars (motion::ChromeMotion).
+    chrome: motion::ChromeMotion,
     goal_dialog: bool,
     goal_input: Entity<InputState>,
     /// Ambient music page per-window UI + its inputs.
@@ -3358,6 +3425,15 @@ pub struct EditorView {
     outline_scroll: gpui::ScrollHandle,
     history_scroll: gpui::ScrollHandle,
     block_editor: Entity<TextareaState>,
+    /// Hidden-markup model of the preview paragraph holding the
+    /// caret: the block editor shows its display text (no syntax
+    /// characters), edits rebuild the Markdown source through
+    /// this. `None` while no paragraph is being edited.
+    preview_markup: Option<wysiwyg::HiddenMarkup>,
+    /// Code-block pill bar / language picker / completion state
+    /// plus the picker search box (see code_block.rs).
+    code_ui: code_block::CodeUi,
+    code_lang_search: Entity<InputState>,
     tool_search: Entity<InputState>,
     file_search: Entity<InputState>,
     active_search: Option<SearchKind>,
@@ -3450,6 +3526,8 @@ pub struct EditorView {
     /// release notes are expanded, folder-scroll inertia velocity,
     /// and the smoothed caret position for the source editor.
     toast: Option<motion::Toast>,
+    /// Score blocks + spectrum strip state (see score.rs).
+    score_ui: score::ScoreUi,
     toast_seq: u64,
     scroll_velocity: f32,
     scroll_inertia_running: bool,
@@ -3788,6 +3866,27 @@ impl EditorView {
             |this, block_editor, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.apply_block_edit(&block_editor.read(cx).value(), window, cx);
+                    this.update_code_completion_preview(cx);
+                }
+            },
+        );
+        let code_lang_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(t("搜索语言：名称 / 别名 / 扩展名，如 rust、流程图、.py"))
+        });
+        let code_lang_events = cx.subscribe_in(
+            &code_lang_search,
+            window,
+            |this, _input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    // New query: selection back to the best match,
+                    // list back to the top.
+                    if let Some(picker) = &mut this.code_ui.picker {
+                        picker.selected = 0;
+                        picker.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                    }
+                    cx.notify();
                 }
             },
         );
@@ -4545,7 +4644,9 @@ impl EditorView {
             plugin_panel: None,
             presentation: None,
             presentation_focus: cx.focus_handle(),
+            focus_mode_focus: cx.focus_handle(),
             focus_mode: false,
+            chrome: motion::ChromeMotion::default(),
             goal_dialog: false,
             goal_input,
             music_ui: music_page::MusicUi::default(),
@@ -4661,6 +4762,9 @@ impl EditorView {
             outline_scroll: gpui::ScrollHandle::new(),
             history_scroll: gpui::ScrollHandle::new(),
             block_editor,
+            preview_markup: None,
+            code_ui: code_block::CodeUi::default(),
+            code_lang_search,
             tool_search,
             file_search,
             active_search: None,
@@ -4710,6 +4814,7 @@ impl EditorView {
             particle_bursts: Vec::new(),
             glass_applied: None,
             toast: None,
+            score_ui: score::ScoreUi::default(),
             toast_seq: 0,
             scroll_velocity: 0.,
             scroll_inertia_running: false,
@@ -4762,6 +4867,7 @@ impl EditorView {
             library_keyboard: false,
             _input_subscriptions: vec![
                 block_changes,
+                code_lang_events,
                 tool_search_events,
                 file_search_events,
                 name_events,
@@ -5000,6 +5106,7 @@ impl EditorView {
                             .is_some_and(|active| active.editor.entity_id() == editor_id)
                         {
                             this.update_wiki_completion(cx);
+                            this.update_code_completion_source(cx);
                         }
                     }
                     cx.notify();
@@ -7659,6 +7766,14 @@ impl EditorView {
                 // Stopping things that are running.
                 | Command::SpeechStop
                 | Command::MusicStop
+                // Score: stopping/pausing sound, closing the
+                // secondary menu and restoring hidden surfaces
+                // must never be trapped by a flipped switch.
+                | Command::ScoreAct(
+                    _,
+                    score::ScoreAct::Stop | score::ScoreAct::ShowBoth
+                )
+                | Command::ScoreSeek(..)
                 // Unlocking/locking own data: the switch controls
                 // creating encryption, never access to it.
                 | Command::UnlockFolder(_)
@@ -8010,7 +8125,12 @@ impl EditorView {
                 self.shared.update_settings(|settings| {
                     settings.ribbon_pinned = pinned;
                 });
-                self.ribbon_peek = false;
+                if pinned {
+                    self.chrome.ribbon_closing = false;
+                    self.ribbon_peek = false;
+                } else {
+                    self.ribbon_set_open(false, cx);
+                }
                 self.shared.notify_all(cx);
                 self.report(
                     if pinned {
@@ -8165,6 +8285,12 @@ impl EditorView {
                 // popup so the ready/restart prompt shows even if
                 // the available prompt was dismissed earlier.
                 *self.shared.update_popup_dismissed.borrow_mut() = None;
+                // Interrupt a popup exit still in flight: the
+                // downloading/ready popup takes its place.
+                self.shared.update_popup_closing.set(false);
+                self.shared
+                    .update_popup_gen
+                    .set(self.shared.update_popup_gen.get() + 1);
                 self.shared.update_notes_open.set(false);
                 self.shared
                     .online
@@ -8172,19 +8298,13 @@ impl EditorView {
                 cx.notify();
             }
             Command::CycleAnimationMode => self.cycle_animation_mode(cx),
-            Command::DismissUpdatePopup => {
-                *self.shared.update_popup_dismissed.borrow_mut() =
-                    Some(match self.shared.online.read(cx).phase() {
-                        UpdatePhase::Available { version, .. } => version,
-                        _ => "ready".to_owned(),
-                    });
-                self.shared.update_notes_open.set(false);
-                self.shared.notify_all(cx);
-                cx.notify();
-            }
+            Command::DismissUpdatePopup => self.dismiss_update_popup(cx),
             Command::ToggleUpdateNotes => {
                 let open = !self.shared.update_notes_open.get();
                 self.shared.update_notes_open.set(open);
+                self.shared
+                    .update_notes_gen
+                    .set(self.shared.update_notes_gen.get() + 1);
                 self.shared.notify_all(cx);
                 cx.notify();
             }
@@ -8248,9 +8368,13 @@ impl EditorView {
                 cx.notify();
             }
             Command::Announcements => {
+                // Forward the effective animation mode so the
+                // panel's paired entrance/exit obeys the same
+                // 完整/减弱/关闭 switch as every other surface.
+                let mode = self.motion_mode(cx);
                 self.shared
                     .online
-                    .update(cx, |online, cx| online.toggle_announcements(cx));
+                    .update(cx, |online, cx| online.toggle_announcements(mode, cx));
             }
             Command::EditPreviewBlock(index, cursor) => {
                 self.start_block_edit(index, cursor, window, cx)
@@ -9379,6 +9503,34 @@ impl EditorView {
             }
             Command::TableOp(index, op) => self.table_op(index, op, window, cx),
             Command::ToggleTask(index, line) => self.toggle_task(index, line, window, cx),
+            Command::CodeLangToggle(index) => self.code_lang_toggle(index, window, cx),
+            Command::CodeLangPick(index, language_id) => {
+                self.code_lang_pick(index, language_id, window, cx)
+            }
+            Command::CodeLangClose => self.code_lang_close(cx),
+            Command::CodeCopy(index) => self.code_copy(index, cx),
+            Command::CodeCopyPng(index) => self.code_copy_png(index, cx),
+            Command::CodeSavePngCurrent => {
+                let index = self
+                    .tab()
+                    .preview_editing
+                    .filter(|index| {
+                        self.tab().session.blocks().get(*index).is_some_and(|b| {
+                            eirvan_document::code::parse_fence(b.text.trim_end()).is_some()
+                        })
+                    })
+                    .or_else(|| {
+                        self.tab().session.blocks().iter().position(|b| {
+                            eirvan_document::code::parse_fence(b.text.trim_end()).is_some()
+                        })
+                    });
+                match index {
+                    Some(index) => self.code_save_png(index, window, cx),
+                    None => self.report(t("当前文档里还没有代码块"), cx),
+                }
+            }
+            Command::CodeCompletePick(index) => self.code_completion_pick(index, window, cx),
+            Command::CodeCompleteClose => self.code_completion_close(cx),
             Command::OpenThemeStore => {
                 if !self.guide_floating {
                     self.guide_open = false;
@@ -9422,6 +9574,19 @@ impl EditorView {
                         self.music_play_at(playlist_id, index, window, cx);
                     }
                 }
+            }
+            Command::ScoreInsert(kind) => self.score_insert(kind, window, cx),
+            Command::ScoreAct(key, act) => self.score_action(key, act, window, cx),
+            Command::ScoreSeek(key, fraction, phase) => self.score_seek(key, fraction, phase, cx),
+            Command::ScoreImport => self.score_import(window, cx),
+            Command::ScoreSpectrumToggle => {
+                self.score_spectrum_setting(&Command::ScoreSpectrumToggle, cx)
+            }
+            Command::ScoreSpectrumStyle(index) => {
+                self.score_spectrum_setting(&Command::ScoreSpectrumStyle(index), cx)
+            }
+            Command::ScoreSpectrumColor(index) => {
+                self.score_spectrum_setting(&Command::ScoreSpectrumColor(index), cx)
             }
             Command::MusicTogglePlay => self.music_toggle_play(window, cx),
             Command::MusicNext => self.music_step(true, window, cx),
@@ -9659,7 +9824,7 @@ impl EditorView {
                 self.presentation = None;
                 cx.notify();
             }
-            Command::ToggleFocusMode => self.toggle_focus_mode(cx),
+            Command::ToggleFocusMode => self.toggle_focus_mode(window, cx),
             Command::OpenWordGoal => self.open_word_goal(window, cx),
             Command::ConfirmWordGoal => self.confirm_word_goal(cx),
             Command::CancelWordGoal => {
@@ -10555,13 +10720,17 @@ impl EditorView {
         .detach();
     }
 
-    /// Puts the preview caret into one paragraph, Typora-style:
-    /// that paragraph's Markdown source replaces its rendered form
-    /// in place (no frame, no finish button), markers expanded;
-    /// every other paragraph stays rendered. `index` past the last
-    /// block is the append slot for writing at the document end.
-    /// `cursor` is the caret offset inside the paragraph (`None`
-    /// = paragraph end).
+    /// Puts the preview caret into one paragraph, pure
+    /// WYSIWYG: the paragraph stays in place and the caret lands
+    /// in its display text — no Markdown syntax characters are
+    /// shown (`#`, `**`, `[]()`, `>`, `-` all fold away; lists
+    /// show `•`, tasks `☐`, quotes `│`, tables split by tabs).
+    /// Formatting comes from shortcuts and the ribbon, which
+    /// transform the hidden source through the markup model.
+    /// `index` past the last block is the append slot for
+    /// writing at the document end. `cursor` is a source offset
+    /// inside the paragraph (`None` = paragraph end), mapped to
+    /// display coordinates here.
     fn start_block_edit(
         &mut self,
         index: usize,
@@ -10575,11 +10744,13 @@ impl EditorView {
             .get(index)
             .map(|block| block.text.trim_end().to_owned())
             .unwrap_or_default();
-        let cursor = cursor.unwrap_or(text.len()).min(text.len());
-        let cursor = (0..=cursor)
-            .rev()
-            .find(|at| text.is_char_boundary(*at))
-            .unwrap_or(0);
+        let markup = wysiwyg::HiddenMarkup::parse(&text);
+        let display = markup.display().to_owned();
+        let caret = match cursor {
+            Some(at) => markup.source_to_display(at.min(text.len())),
+            None => display.len(),
+        };
+        self.preview_markup = Some(markup);
         self.tab_mut().preview_editing = Some(index);
         self.tab_mut().preview_edit_insert = insert;
         if index < self.tab().preview_items.get() {
@@ -10587,8 +10758,8 @@ impl EditorView {
         }
         let editor = self.block_editor.clone();
         editor.update(cx, |editor, cx| {
-            editor.set_value(text, window, cx);
-            editor.set_selected_range(cursor..cursor, cx);
+            editor.set_value(display, window, cx);
+            editor.set_selected_range(caret..caret, cx);
             editor.focus(window, cx);
         });
         cx.notify();
@@ -10601,20 +10772,82 @@ impl EditorView {
     fn finish_preview_edit(&mut self, cx: &mut Context<Self>) {
         self.tab_mut().preview_editing = None;
         self.tab_mut().preview_edit_insert = false;
+        self.preview_markup = None;
         cx.notify();
     }
 
-    /// Writes a focus-paragraph edit back into the session and
-    /// syncs the source editor, so both sides show the same text
-    /// live. A blank line typed inside the paragraph splits it:
-    /// the caret follows into the segment it now sits in and the
-    /// other segment renders (Enter makes a new paragraph, like
-    /// Typora). Deleting a paragraph to empty leaves an insert
-    /// slot, so the next keystroke cannot overwrite the following
-    /// paragraph; an edit that merges with what follows (an
-    /// unclosed code fence swallowing the next paragraph) adopts
-    /// the merged text into the focus paragraph instead of
-    /// deleting the swallowed part on the next keystroke.
+    /// Backspace at the very start of a preview paragraph
+    /// merges it into the previous block (the WYSIWYG gesture;
+    /// there is no blank-line syntax to delete). Structural
+    /// previous blocks (code fence, math, table) refuse the
+    /// merge so their framing cannot be corrupted — the caret
+    /// simply stays. Returns true when the merge happened.
+    fn merge_preview_block_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.tab().preview_editing else {
+            return false;
+        };
+        if index == 0 || self.tab().preview_edit_insert || self.editor_locked(cx) {
+            return false;
+        }
+        let selection = self.block_editor.read(cx).selected_range();
+        if selection.start != 0 || selection.end != 0 {
+            return false;
+        }
+        let blocks = self.tab().session.blocks();
+        let (Some(prev), Some(_)) = (blocks.get(index - 1), blocks.get(index)) else {
+            return false;
+        };
+        let prev_source = prev.text.trim_end().to_owned();
+        if !matches!(
+            markdown_preview::classify(prev_source.trim()),
+            markdown_preview::BlockKind::Plain | markdown_preview::BlockKind::TaskList
+        ) {
+            return false;
+        }
+        let Some(markup) = self.preview_markup.as_ref() else {
+            return false;
+        };
+        let merged = format!("{prev_source}{}", markup.source());
+        let junction = prev_source.len();
+        // Rebuild the document text with the two blocks joined;
+        // every other block keeps its exact bytes.
+        let mut text = String::new();
+        for (at, block) in blocks.iter().enumerate() {
+            if at == index - 1 {
+                text.push_str(&merged);
+                text.push_str("\n\n");
+            } else if at == index {
+                continue;
+            } else {
+                text.push_str(&block.text);
+            }
+        }
+        self.tab_mut().session.set_text(&text);
+        let editor = self.tab().editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_value(text, window, cx);
+        });
+        self.tab_mut().preview_editing = Some(index - 1);
+        self.tab_mut().preview_edit_insert = false;
+        let markup = wysiwyg::HiddenMarkup::parse(&merged);
+        let display = markup.display().to_owned();
+        let caret = markup.source_to_display(junction);
+        self.preview_markup = Some(markup);
+        let editor = self.block_editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_value(display, window, cx);
+            editor.set_selected_range(caret..caret, cx);
+            editor.focus(window, cx);
+        });
+        cx.notify();
+        true
+    }
+
+    /// Entry point for block-editor changes: `value` is display
+    /// text (no syntax characters). The markup model rebuilds
+    /// the Markdown source; typed/pasted Markdown folds, so the
+    /// editor value is refreshed to the folded display when it
+    /// differs, caret anchored through the source.
     fn apply_block_edit(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor_locked(cx) {
             return;
@@ -10622,8 +10855,63 @@ impl EditorView {
         let Some(index) = self.tab().preview_editing else {
             return;
         };
+        let caret = self.block_editor.read(cx).selected_range().end;
+        let mut markup = self.preview_markup.take().unwrap_or_else(|| {
+            let text = self
+                .tab()
+                .session
+                .blocks()
+                .get(index)
+                .map(|block| block.text.trim_end().to_owned())
+                .unwrap_or_default();
+            wysiwyg::HiddenMarkup::parse(&text)
+        });
+        if value == markup.display() {
+            self.preview_markup = Some(markup);
+            return;
+        }
+        let outcome = markup.apply_display_edit(value, caret);
+        self.preview_markup = Some(markup);
+        if outcome.display != value {
+            let editor = self.block_editor.clone();
+            let display = outcome.display.clone();
+            let caret = outcome.display_caret;
+            editor.update(cx, |editor, cx| {
+                editor.set_value(display, window, cx);
+                editor.set_selected_range(caret..caret, cx);
+                editor.focus(window, cx);
+            });
+        }
+        self.apply_block_source(&outcome.source, outcome.source_caret, window, cx);
+    }
+
+    /// Writes a focus-paragraph source edit back into the
+    /// session and syncs the source editor, so both sides show
+    /// the same text live. A blank line typed inside the
+    /// paragraph splits it: the caret follows into the segment
+    /// it now sits in and the other segment renders (Enter makes
+    /// a new paragraph). Deleting a paragraph to empty leaves an
+    /// insert slot, so the next keystroke cannot overwrite the
+    /// following paragraph; an edit that merges with what
+    /// follows (an unclosed code fence swallowing the next
+    /// paragraph) adopts the merged text into the focus
+    /// paragraph instead of deleting the swallowed part on the
+    /// next keystroke. `cursor` is the caret in source
+    /// coordinates of `value`.
+    fn apply_block_source(
+        &mut self,
+        value: &str,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editor_locked(cx) {
+            return;
+        }
+        let Some(index) = self.tab().preview_editing else {
+            return;
+        };
         let insert = self.tab().preview_edit_insert;
-        let cursor = self.block_editor.read(cx).selected_range().end;
         let edited = if value.trim().is_empty() {
             String::new()
         } else {
@@ -10671,6 +10959,7 @@ impl EditorView {
             // at this position, ready to type a fresh paragraph.
             self.tab_mut().preview_editing = Some(index.min(self.tab().session.blocks().len()));
             self.tab_mut().preview_edit_insert = true;
+            self.preview_markup = Some(wysiwyg::HiddenMarkup::parse(""));
         } else if represented > 1 {
             // Split into several paragraphs: focus follows the
             // caret's segment, the rest render.
@@ -10687,13 +10976,16 @@ impl EditorView {
             let focus = index + segment;
             if let Some(block) = self.tab().session.blocks().get(focus) {
                 let segment_text = block.text.trim_end().to_owned();
-                let local = local.min(segment_text.len());
+                let markup = wysiwyg::HiddenMarkup::parse(&segment_text);
+                let display = markup.display().to_owned();
+                let caret = markup.source_to_display(local.min(segment_text.len()));
+                self.preview_markup = Some(markup);
                 self.tab_mut().preview_editing = Some(focus);
                 self.tab_mut().preview_edit_insert = false;
                 let editor = self.block_editor.clone();
                 editor.update(cx, |editor, cx| {
-                    editor.set_value(segment_text, window, cx);
-                    editor.set_selected_range(local..local, cx);
+                    editor.set_value(display, window, cx);
+                    editor.set_selected_range(caret..caret, cx);
                     editor.focus(window, cx);
                 });
             }
@@ -10702,22 +10994,27 @@ impl EditorView {
             // source so nothing swallowed is lost.
             if let Some(block) = self.tab().session.blocks().get(index) {
                 let merged = block.text.trim_end().to_owned();
-                let cursor = cursor.min(merged.len());
+                let markup = wysiwyg::HiddenMarkup::parse(&merged);
+                let display = markup.display().to_owned();
+                let caret = markup.source_to_display(cursor.min(merged.len()));
+                self.preview_markup = Some(markup);
                 self.tab_mut().preview_editing = Some(index);
                 self.tab_mut().preview_edit_insert = false;
                 let editor = self.block_editor.clone();
                 editor.update(cx, |editor, cx| {
-                    editor.set_value(merged, window, cx);
-                    editor.set_selected_range(cursor..cursor, cx);
+                    editor.set_value(display, window, cx);
+                    editor.set_selected_range(caret..caret, cx);
                     editor.focus(window, cx);
                 });
             } else {
                 self.tab_mut().preview_editing = None;
                 self.tab_mut().preview_edit_insert = false;
+                self.preview_markup = None;
             }
         } else {
             // Ordinary one-paragraph edit (or the append slot
-            // becoming a real paragraph).
+            // becoming a real paragraph). The markup model
+            // already reflects the new source.
             self.tab_mut().preview_editing = Some(index);
             self.tab_mut().preview_edit_insert = false;
         }
@@ -11688,6 +11985,7 @@ impl EditorView {
         let left = self.panel_on_left(kind, cx);
         self.minimized.retain(|(held, _)| *held != kind);
         self.minimized.push((kind, left));
+        self.sidebar_motion_begin(left, false, cx);
         self.set_panel_visible(kind, false, cx);
         self.sync_dock_state(cx);
         self.schedule_layout_save(cx);
@@ -11765,11 +12063,13 @@ impl EditorView {
     /// user manually shrank.
     fn expand_workspace(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
         self.minimized.retain(|(held, _)| *held != kind);
-        if self.panel_on_left(kind, cx) {
+        let left = self.panel_on_left(kind, cx);
+        if left {
             self.left_desired = true;
         } else {
             self.right_desired = true;
         }
+        self.sidebar_motion_begin(left, true, cx);
         self.apply_drawer_visibility(window, cx);
         self.open_panel(kind, window, cx);
         self.schedule_layout_save(cx);
@@ -11802,6 +12102,7 @@ impl EditorView {
             } else {
                 self.right_desired = false;
             }
+            self.sidebar_motion_begin(left, false, cx);
             self.apply_drawer_visibility(window, cx);
             self.sync_dock_state(cx);
             self.schedule_layout_save(cx);
@@ -12188,6 +12489,12 @@ impl EditorView {
         } else {
             self.right_desired = !self.right_desired;
         }
+        let open = if left {
+            self.left_desired
+        } else {
+            self.right_desired
+        };
+        self.sidebar_motion_begin(left, open, cx);
         if self.dock_enabled(cx) {
             self.apply_drawer_visibility(window, cx);
             self.sync_dock_state(cx);
@@ -12379,7 +12686,7 @@ impl EditorView {
             v_flex()
                 .size_full()
                 .min_w_0()
-                .child(self.tab_strip(cx))
+                .children((!self.focus_mode).then(|| self.tab_strip(cx)))
                 .child(
                     if self.folder_active && self.folder_tab.is_some() && !library_panel {
                         self.folder_view(cx)
@@ -13324,6 +13631,31 @@ impl EditorView {
             SearchKind::Tool => {
                 let tools: Vec<(&str, &str, Command)> = vec![
                     (t("新建文件"), "new 新建", Command::New),
+                    (
+                        t("插入 ABC 乐谱"),
+                        "abc score 乐谱 五线谱 记谱 musescore",
+                        Command::ScoreInsert(eirvan_score::ScoreKind::Abc),
+                    ),
+                    (
+                        t("插入吉他六线谱"),
+                        "tab guitar 吉他 六线谱 乐谱",
+                        Command::ScoreInsert(eirvan_score::ScoreKind::Tab),
+                    ),
+                    (
+                        t("插入工尺谱"),
+                        "gongche 工尺谱 乐谱 简谱",
+                        Command::ScoreInsert(eirvan_score::ScoreKind::Gongche),
+                    ),
+                    (
+                        t("导入 MusicXML 转 ABC"),
+                        "musicxml musescore 导入 乐谱 midi",
+                        Command::ScoreImport,
+                    ),
+                    (
+                        t("氛围频谱开关"),
+                        "spectrum 频谱 氛围 状态栏",
+                        Command::ScoreSpectrumToggle,
+                    ),
                     (t("打开文件"), "open 打开", Command::Open),
                     (t("保存"), "save 保存", Command::Save),
                     (t("另存为"), "save as 另存", Command::SaveAs),
@@ -13463,6 +13795,32 @@ impl EditorView {
                         t("时序图"),
                         "mermaid 时序图 图表",
                         Command::InsertTemplate(eirvan_document::BlockTemplate::MermaidSequence),
+                    ),
+                    (
+                        t("插入代码块（可选 160 种语言）"),
+                        "code block 代码块 语言 高亮 sql python rust 补全",
+                        Command::InsertTemplate(eirvan_document::BlockTemplate::CodeBlock {
+                            language: String::new(),
+                        }),
+                    ),
+                    (
+                        t("插入思维导图代码块"),
+                        "mindmap 思维导图 脑图 代码块",
+                        Command::InsertTemplate(eirvan_document::BlockTemplate::CodeBlock {
+                            language: "mindmap".into(),
+                        }),
+                    ),
+                    (
+                        t("插入 Graphviz 流程图代码块"),
+                        "graphviz dot 流程图 代码块",
+                        Command::InsertTemplate(eirvan_document::BlockTemplate::CodeBlock {
+                            language: "graphviz".into(),
+                        }),
+                    ),
+                    (
+                        t("保存代码块为透明 PNG"),
+                        "code png save 保存 代码块 透明 图片 复制",
+                        Command::CodeSavePngCurrent,
                     ),
                     (
                         t("块级公式"),
@@ -14692,6 +15050,16 @@ impl EditorView {
         div()
             .relative()
             .flex_none()
+            .rounded(px(design::radius::CONTROL))
+            // Unread waiting: the bell sits on the announcement
+            // centre's info tint (design::announcement), matching
+            // the panel header chip it opens into.
+            .when(unread > 0, |this| {
+                this.bg(cx
+                    .theme()
+                    .info
+                    .opacity(design::announcement::BELL_UNREAD_ALPHA))
+            })
             .child(
                 Button::new("announcements")
                     .ghost()
@@ -14737,16 +15105,18 @@ impl EditorView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 // Word-style: pinned tabs just switch; unpinned,
                 // clicking the current tab folds/unfolds the body
-                // and clicking another tab peeks it open.
+                // and clicking another tab peeks it open. Switch,
+                // pop and fold all animate paired and
+                // interruptible (motion::ChromeMotion).
                 if this.shared.settings().ribbon_pinned {
-                    this.ribbon = value;
+                    this.ribbon_switch_tab(value, cx);
                 } else if this.ribbon == value {
-                    this.ribbon_peek = !this.ribbon_peek;
+                    let open = !this.ribbon_peek;
+                    this.ribbon_set_open(open, cx);
                 } else {
-                    this.ribbon = value;
-                    this.ribbon_peek = true;
+                    this.ribbon_switch_tab(value, cx);
+                    this.ribbon_set_open(true, cx);
                 }
-                cx.notify();
             }))
     }
 
@@ -14772,7 +15142,7 @@ impl EditorView {
 
     fn ribbon(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let pinned = self.shared.settings().ribbon_pinned;
-        let expanded = pinned || self.ribbon_peek;
+        let expanded = pinned || self.ribbon_peek || self.chrome.ribbon_closing;
         let history = self.feature("history", cx);
         let insert = self.feature("insert_file", cx);
         let body: Vec<_> = match self.ribbon {
@@ -15119,28 +15489,28 @@ impl EditorView {
                     t("链接与图片"),
                     compact,
                     vec![vec![
-                        self.small_icon_button(
+                        self.row_icon_button(
                             "ins-link",
                             t("链接"),
                             gpui_kit_assets::IconName::Link,
                             Command::InsertTemplate(eirvan_document::BlockTemplate::Link),
                             cx,
                         ),
-                        self.small_icon_button(
+                        self.row_icon_button(
                             "ins-image",
                             t("图片"),
                             gpui_kit_assets::IconName::Image,
                             Command::InsertTemplate(eirvan_document::BlockTemplate::Image),
                             cx,
                         ),
-                        self.small_icon_button(
+                        self.row_icon_button(
                             "ins-footnote",
                             t("脚注"),
                             gpui_kit_assets::IconName::BookOpen,
                             Command::InsertTemplate(eirvan_document::BlockTemplate::Footnote),
                             cx,
                         ),
-                        self.small_icon_button(
+                        self.row_icon_button(
                             "ins-toc",
                             t("目录"),
                             gpui_kit_assets::IconName::ListTree,
@@ -15153,7 +15523,7 @@ impl EditorView {
                 self.ribbon_group_rows(
                     t("表格"),
                     compact,
-                    vec![vec![self.small_icon_button(
+                    vec![vec![self.row_icon_button(
                         "ins-table",
                         t("插入表格"),
                         gpui_kit_assets::IconName::Table,
@@ -15245,6 +15615,28 @@ impl EditorView {
                                 ),
                                 cx,
                             ),
+                            self.small_icon_button(
+                                "ins-mindmap",
+                                t("思维导图"),
+                                gpui_kit_assets::IconName::Workflow,
+                                Command::InsertTemplate(
+                                    eirvan_document::BlockTemplate::CodeBlock {
+                                        language: "mindmap".into(),
+                                    },
+                                ),
+                                cx,
+                            ),
+                            self.small_icon_button(
+                                "ins-graphviz",
+                                "Graphviz",
+                                gpui_kit_assets::IconName::Workflow,
+                                Command::InsertTemplate(
+                                    eirvan_document::BlockTemplate::CodeBlock {
+                                        language: "graphviz".into(),
+                                    },
+                                ),
+                                cx,
+                            ),
                         ],
                         vec![
                             self.small_icon_button(
@@ -15259,6 +15651,45 @@ impl EditorView {
                                 t("块级公式"),
                                 gpui_kit_assets::IconName::SquareFunction,
                                 Command::InsertTemplate(eirvan_document::BlockTemplate::MathBlock),
+                                cx,
+                            ),
+                        ],
+                    ],
+                    cx,
+                ),
+                self.ribbon_group_rows(
+                    t("乐谱"),
+                    compact,
+                    vec![
+                        vec![
+                            self.small_icon_button(
+                                "ins-score-abc",
+                                t("ABC 乐谱"),
+                                gpui_kit_assets::IconName::Music,
+                                Command::ScoreInsert(eirvan_score::ScoreKind::Abc),
+                                cx,
+                            ),
+                            self.small_icon_button(
+                                "ins-score-tab",
+                                t("吉他谱"),
+                                gpui_kit_assets::IconName::AudioLines,
+                                Command::ScoreInsert(eirvan_score::ScoreKind::Tab),
+                                cx,
+                            ),
+                        ],
+                        vec![
+                            self.small_icon_button(
+                                "ins-score-gongche",
+                                t("工尺谱"),
+                                gpui_kit_assets::IconName::BookOpen,
+                                Command::ScoreInsert(eirvan_score::ScoreKind::Gongche),
+                                cx,
+                            ),
+                            self.small_icon_button(
+                                "ins-score-import",
+                                t("导入 MusicXML"),
+                                gpui_kit_assets::IconName::Import,
+                                Command::ScoreImport,
                                 cx,
                             ),
                         ],
@@ -15367,7 +15798,7 @@ impl EditorView {
                 self.ribbon_group(
                     t("模式"),
                     compact,
-                    vec![self.icon_button(
+                    vec![self.row_icon_button(
                         "ribbon-mode",
                         t("源码/预览"),
                         gpui_kit_assets::IconName::Eye,
@@ -15961,7 +16392,6 @@ impl EditorView {
                         .flex_none()
                         .w(px(1.))
                         .h(px(design::spacing::RIBBON_DIVIDER_H))
-                        .mt_2()
                         .bg(cx.theme().border.opacity(design::hairline::DIVIDER))
                         .into_any_element()
                 };
@@ -15980,15 +16410,52 @@ impl EditorView {
                     }
                     separated.push(group);
                 }
-                h_flex()
+                // Pop/fold: height + fade + drop from the tab
+                // row, retraced upward on fold; tab switch slides
+                // the groups in from the new tab's side. Both
+                // keyed on motion sequences so reversing mid-way
+                // restarts from the paired path, never jumps.
+                let closing = self.chrome.ribbon_closing && !pinned;
+                let mode = self.motion_mode(cx);
+                let ribbon_from = self.chrome.ribbon_from;
+                let ribbon_anim = self.chrome.ribbon_anim;
+                let tab_dir = self.chrome.ribbon_tab_dir;
+                let groups = h_flex()
                     .id("ribbon-body")
-                    .h(px(96.))
+                    .h(px(design::spacing::RIBBON_BODY_H))
                     .items_start()
                     .gap(px(design::spacing::RIBBON_GROUP_GAP))
                     .px_2()
                     .py_1()
                     .overflow_x_scroll()
                     .children(separated)
+                    .with_animation(
+                        ("ribbon-tab-slide", self.chrome.ribbon_tab_seq as usize),
+                        gpui::Animation::new(self.motion_duration(design::duration::MENU, cx)),
+                        move |element, t| {
+                            let (dx, opacity) = motion::ribbon_tab_pose(t, mode, tab_dir);
+                            element.ml(px(dx)).opacity(opacity)
+                        },
+                    );
+                div()
+                    .overflow_hidden()
+                    .child(groups)
+                    .with_animation(
+                        (
+                            "ribbon-body-pop",
+                            self.chrome.ribbon_seq as usize * 2 + closing as usize,
+                        ),
+                        gpui::Animation::new(ribbon_anim),
+                        move |element, t| {
+                            let (factor, opacity, dy) =
+                                motion::ribbon_body_pose_from(t, mode, ribbon_from, closing);
+                            element
+                                .h(px(design::spacing::RIBBON_BODY_H * factor))
+                                .mt(px(dy))
+                                .opacity(opacity)
+                        },
+                    )
+                    .into_any_element()
             }))
     }
 
@@ -16000,7 +16467,7 @@ impl EditorView {
         let show_label = self.shared.settings().ribbon_labels;
         motion::press_feedback(Button::new("ribbon-word-chart"), self.motion_mode(cx))
             .ghost()
-            .h(px(36.))
+            .h(px(design::spacing::RIBBON_ROW_H))
             .min_w(px(48.))
             .px_1()
             .tooltip(label)
@@ -16018,8 +16485,7 @@ impl EditorView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Command::OpenWordChart, window, cx);
                 if !this.shared.settings().ribbon_pinned && this.ribbon_peek {
-                    this.ribbon_peek = false;
-                    cx.notify();
+                    this.ribbon_set_open(false, cx);
                 }
             }))
     }
@@ -16034,7 +16500,7 @@ impl EditorView {
     ) -> Button {
         motion::press_feedback(Button::new(id), self.motion_mode(cx))
             .ghost()
-            .h(px(36.))
+            .h(px(design::spacing::RIBBON_ROW_H))
             .min_w(px(48.))
             .px_1()
             .tooltip(label)
@@ -16046,8 +16512,7 @@ impl EditorView {
                 // it back to the tab row, Word-style. Previously the
                 // peek stayed open after a click.
                 if !this.shared.settings().ribbon_pinned && this.ribbon_peek {
-                    this.ribbon_peek = false;
-                    cx.notify();
+                    this.ribbon_set_open(false, cx);
                 }
             }))
     }
@@ -16068,7 +16533,7 @@ impl EditorView {
         // The label follows the ribbon_labels setting.
         motion::press_feedback(Button::new(id), self.motion_mode(cx))
             .ghost()
-            .h(px(36.))
+            .h(px(design::spacing::RIBBON_ROW_H))
             .min_w(px(44.))
             .px_0p5()
             .tooltip(label)
@@ -16092,8 +16557,48 @@ impl EditorView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(command.clone(), window, cx);
                 if !this.shared.settings().ribbon_pinned && this.ribbon_peek {
-                    this.ribbon_peek = false;
-                    cx.notify();
+                    this.ribbon_set_open(false, cx);
+                }
+            }))
+    }
+
+    /// Single-row group item （链接与图片/表格等）: icon and
+    /// label side by side in one tight row, resting just above
+    /// the group caption at the ribbon's bottom line — the
+    /// stacked icon-over-label cell is for two-row groups.
+    fn row_icon_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        icon: gpui_kit_assets::IconName,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        motion::press_feedback(Button::new(id), self.motion_mode(cx))
+            .ghost()
+            .h(px(28.))
+            .px_2()
+            .tooltip(label)
+            .accessibility_label(label)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Icon::new(icon)
+                            .with_size(px(14.))
+                            .when_some(self.colorful_tint(label), |this, color| {
+                                this.text_color(color)
+                            }),
+                    )
+                    .when(self.shared.settings().ribbon_labels, |this| {
+                        this.child(div().text_xs().whitespace_nowrap().child(label))
+                    }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(command.clone(), window, cx);
+                if !this.shared.settings().ribbon_pinned && this.ribbon_peek {
+                    this.ribbon_set_open(false, cx);
                 }
             }))
     }
@@ -16109,7 +16614,7 @@ impl EditorView {
     fn more_headings_button(&self, cx: &mut Context<Self>) -> Button {
         motion::press_feedback(Button::new("fmt-more-headings"), self.motion_mode(cx))
             .ghost()
-            .h(px(36.))
+            .h(px(design::spacing::RIBBON_ROW_H))
             .min_w(px(44.))
             .px_0p5()
             .tooltip(t("更多标题（四级/五级/六级）"))
@@ -16167,19 +16672,32 @@ impl EditorView {
         rows: Vec<Vec<Button>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        // Fixed group height with the caption as the last line:
+        // the 子类标题 always sits just above the ribbon's
+        // bottom border, aligned across every group and tab.
+        // Rows are bottom-packed (justify_end), so a single-row
+        // group （链接与图片/表格） rests tight above its caption
+        // instead of floating at the top with the caption
+        // stranded mid-height.
         v_flex()
             .flex_none()
             .items_start()
+            .justify_end()
             .gap_0p5()
+            .h(px(design::spacing::RIBBON_BODY_H - 8.))
             .px(px(design::spacing::RIBBON_GROUP_PAD))
-            .children(
-                rows.into_iter()
-                    .filter(|row| !row.is_empty())
-                    .map(|row| h_flex().justify_start().gap_0p5().children(row)),
+            .child(
+                v_flex().gap_0p5().children(
+                    rows.into_iter()
+                        .filter(|row| !row.is_empty())
+                        .map(|row| h_flex().justify_start().gap_0p5().children(row)),
+                ),
             )
             .children((!compact).then(|| {
                 div()
                     .w_full()
+                    .h(px(design::spacing::RIBBON_CAPTION_H))
+                    .line_height(px(design::spacing::RIBBON_CAPTION_H))
                     .text_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
@@ -20964,7 +21482,15 @@ impl EditorView {
         let settings = self.shared.settings();
         let body_size = 14. * settings.clamped_editor_font_scale();
         let body_line = body_size * settings.clamped_editor_line_height();
-        let focus = markdown_preview::focus_style(&self.block_editor.read(cx).value());
+        // The caret paragraph shows display text; its typography
+        // (heading scale, code mono) comes from the hidden
+        // source in the markup model.
+        let focus = markdown_preview::focus_style(
+            self.preview_markup
+                .as_ref()
+                .map(|markup| markup.source())
+                .unwrap_or_default(),
+        );
         let focus_size = body_size * focus.size_scale;
         let focus_line = focus
             .line_factor
@@ -20972,11 +21498,54 @@ impl EditorView {
 
         let resolver = self.cached_image_resolver();
         let weak = cx.weak_entity();
+        let score_ui = self.score_ui.clone();
+        let score_player = self.shared.score_player.clone();
+        let score_settings = settings.clone();
+        let score_mode = self.motion_mode(cx);
+        let score_feature = self.feature("score_notation", cx);
         let block_editor = self.block_editor.clone();
         let located_block = self.located_block;
         let bounds_map = tab.preview_block_bounds.clone();
         let theme = cx.theme().clone();
-        let list = gpui::list(tab.preview_list.clone(), move |index, _window, _cx| {
+        // Code-block pill bar state for list items (picker
+        // snapshot + search box + motion settings).
+        let code_picker = self.code_ui.picker.clone();
+        let code_search = self.code_lang_search.clone();
+        let code_query = self.code_lang_search.read(cx).value().to_string();
+        let code_motion = self.code_motion_ctx(cx);
+        let code_blocks_on = self.feature("code_blocks", cx);
+        // Diagnostics for the focus paragraph while it is a
+        // code block (shown under the textarea, live).
+        let focus_diagnostics: Vec<String> = {
+            let value = self.block_editor.read(cx).value().to_string();
+            match eirvan_document::code::parse_fence(value.trim_end()) {
+                Some(parsed) if code_blocks_on => {
+                    let lang = eirvan_document::code::language(&parsed.info);
+                    let mut problems = eirvan_document::code::diagnostics(lang, &parsed.body);
+                    if !parsed.closed {
+                        problems.push(eirvan_document::code::CodeDiagnostic {
+                            line: parsed.body.lines().count().max(1),
+                            problem: eirvan_document::code::CodeProblem::UnclosedFence,
+                        });
+                    }
+                    problems
+                        .iter()
+                        .take(3)
+                        .map(|d| {
+                            tf(
+                                "第 {line} 行：{problem}",
+                                &[
+                                    ("line", d.line.to_string()),
+                                    ("problem", code_block::problem_text_pub(d.problem)),
+                                ],
+                            )
+                        })
+                        .collect()
+                }
+                _ => Vec::new(),
+            }
+        };
+        let list = gpui::list(tab.preview_list.clone(), move |index, _window, list_cx| {
             if editing == Some(index) {
                 // The caret paragraph: source in place, frameless.
                 // Wrapper padding plus the textarea's own xsmall
@@ -21023,6 +21592,14 @@ impl EditorView {
                                 this.font_family(theme.mono_font_family.clone())
                             }),
                     )
+                    .children(focus_diagnostics.iter().map(|line| {
+                        div()
+                            .px_1()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(theme.danger)
+                            .child(line.clone())
+                    }))
                     .into_any_element();
             }
             let Some(text) = blocks.get(index) else {
@@ -21055,14 +21632,53 @@ impl EditorView {
             let resolver = resolver.clone();
             let kind = markdown_preview::classify(trimmed);
             let is_table = matches!(kind, markdown_preview::BlockKind::Table);
-            let content = markdown_preview::block_content(
-                &kind,
-                trimmed,
-                index,
-                weak.clone(),
-                &theme,
-                resolver,
-            );
+            let fenced = if code_blocks_on {
+                eirvan_document::code::parse_fence(trimmed)
+            } else {
+                None
+            };
+            let content = match &kind {
+                markdown_preview::BlockKind::Score(score_kind, body) if score_feature => {
+                    let width = bounds_map
+                        .borrow()
+                        .get(&index)
+                        .map_or(720., |&(_, _, w, _)| (w - 16.).max(320.));
+                    score::score_block_element(
+                        score::score_key(block_id),
+                        *score_kind,
+                        body,
+                        trimmed,
+                        width,
+                        &theme,
+                        &score_ui,
+                        &score_player,
+                        &score_settings,
+                        score_mode,
+                        &weak,
+                        list_cx,
+                    )
+                }
+                _ => match &fenced {
+                    Some(parsed) => code_block::code_block_element(
+                        code_motion,
+                        parsed,
+                        index,
+                        code_picker.as_ref(),
+                        &code_query,
+                        code_search.clone(),
+                        weak.clone(),
+                        &theme,
+                    ),
+                    None => markdown_preview::block_content(
+                        &kind,
+                        trimmed,
+                        index,
+                        weak.clone(),
+                        &theme,
+                        resolver,
+                    ),
+                },
+            };
             let toolbar =
                 is_table.then(|| markdown_preview::table_toolbar(index, weak.clone(), &theme));
             // Record painted bounds so a click maps to a caret
@@ -21112,15 +21728,20 @@ impl EditorView {
                         // paragraph click must not bubble into that.
                         cx.stop_propagation();
                         let offset = bounds_map.borrow().get(&index).map(|&(x, y, w, h)| {
-                            markdown_preview::click_offset(
-                                &source,
+                            // Map the click onto display text
+                            // (what the reader sees), then into
+                            // source coordinates for the caret.
+                            let markup = wysiwyg::HiddenMarkup::parse(&source);
+                            let display_at = markdown_preview::click_offset(
+                                markup.display(),
                                 event.position().x.as_f32() - x - 8.,
                                 event.position().y.as_f32() - y - 4.,
                                 (w - 16.).max(1.),
                                 (h - 8.).max(1.),
                                 body_line,
                                 body_size,
-                            )
+                            );
+                            markup.display_to_source_insertion(display_at)
                         });
                         if let Some(view) = weak.upgrade() {
                             view.update(cx, |this, cx| {
@@ -21160,6 +21781,9 @@ impl EditorView {
             .size_full()
             .gap_1()
             .p_4()
+            // Focus mode: the preview page centres at a reading
+            // measure; ordinary preview fills its pane.
+            .when(self.focus_mode, |this| this.items_center())
             // Click anywhere blank on the page and just start
             // writing at the document end — no button step, also
             // while another paragraph holds the caret (it renders
@@ -21188,7 +21812,16 @@ impl EditorView {
                     );
                 }),
             )
-            .child(div().flex_1().min_h_0().child(list))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .when(self.focus_mode, |this| {
+                        this.max_w(px(design::spacing::FOCUS_COLUMN_W))
+                    })
+                    .child(list),
+            )
     }
 
     /// Image resolver cached by session revision: rebuilding it scans
@@ -21208,11 +21841,18 @@ impl EditorView {
 
     fn document_area(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let preview_feature = self.feature("preview", cx);
-        // With the preview feature switched off remotely, preview mode and
-        // the split sub-state degrade cleanly to source only.
-        let show_editor = self.tab().mode == Mode::Source || !preview_feature;
+        // Focus mode always renders the preview page (headings,
+        // code/mermaid/math blocks, highlight — the full preview
+        // path, never plain source text), whatever mode the tab
+        // was in; leaving focus restores that mode untouched.
+        // With the preview feature switched off remotely, preview
+        // mode, the split sub-state and focus degrade cleanly to
+        // source only.
+        let focus_preview = self.focus_mode && preview_feature;
+        let show_editor = !focus_preview && (self.tab().mode == Mode::Source || !preview_feature);
         let show_preview = preview_feature
-            && (self.tab().mode == Mode::Preview
+            && (focus_preview
+                || self.tab().mode == Mode::Preview
                 || (self.tab().mode == Mode::Source && self.tab().source_split));
         // Source+preview: the divider between the panes drags
         // left/right and the ratio is remembered in settings.
@@ -21365,9 +22005,10 @@ impl EditorView {
                         )
                     }),
             )
-            .when(self.tab().mode == Mode::Source && preview_feature, |this| {
-                this.child(self.source_slider(cx))
-            });
+            .when(
+                self.tab().mode == Mode::Source && preview_feature && !self.focus_mode,
+                |this| this.child(self.source_slider(cx)),
+            );
         self.gesture_scroll(area, cx)
     }
 
@@ -22592,6 +23233,13 @@ impl EditorView {
                         |this| {
                             this.child(section(t("主题"), cx))
                                 .child(self.theme_settings_row(cx))
+                        },
+                    )
+                    .when(
+                        self.settings_section_visible(1, "频谱 氛围频谱 样式 颜色 柱状 波形 圆环 圆点 镜像 spectrum bars wave ring dots mirror color", &query),
+                        |this| {
+                            this.child(section(t("频谱"), cx))
+                                .child(self.spectrum_settings(cx))
                         },
                     )
                     .when(
@@ -27352,6 +28000,7 @@ impl Render for EditorView {
             bounds.size.width.as_f32(),
             bounds.size.height.as_f32(),
         );
+        self.score_frame_hook(window, cx);
         let name = self.document_name();
         let dirty = self.tab().session.is_dirty();
         window.set_window_title(&format!("{name}{} - EIRVAN", if dirty { " •" } else { "" }));
@@ -27814,7 +28463,7 @@ impl Render for EditorView {
                     this.dispatch(Command::CancelWordGoal, window, cx);
                 } else if this.reading_mode {
                     this.dispatch(Command::ToggleReadingMode, window, cx);
-                } else if this.focus_mode {
+                } else if this.focus_mode && this.tab().preview_editing.is_none() {
                     this.dispatch(Command::ToggleFocusMode, window, cx);
                 } else if this.speech.is_some() {
                     this.dispatch(Command::CloseSpeech, window, cx);
@@ -27872,10 +28521,29 @@ impl Render for EditorView {
                     this.dispatch(Command::CancelNaming(true), window, cx);
                 } else if this.context_menu.is_some() {
                     this.dispatch(Command::CloseContextMenu, window, cx);
+                } else if this
+                    .code_ui
+                    .picker
+                    .as_ref()
+                    .is_some_and(|picker| !picker.closing)
+                {
+                    this.dispatch(Command::CodeLangClose, window, cx);
+                } else if this
+                    .code_ui
+                    .completion
+                    .as_ref()
+                    .is_some_and(|completion| !completion.closing)
+                {
+                    this.dispatch(Command::CodeCompleteClose, window, cx);
                 } else if this.tab().preview_editing.is_some() {
                     // Esc leaves the preview paragraph; it renders
-                    // again (edits already applied live).
+                    // again (edits already applied live). In focus
+                    // mode this comes before exiting focus, and
+                    // arrow-key scrolling takes over.
                     this.dispatch(Command::FinishPreviewBlock, window, cx);
+                    if this.focus_mode {
+                        this.focus_mode_focus.focus(window, cx);
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &FmtBold, window, cx| {
@@ -27947,6 +28615,41 @@ impl Render for EditorView {
                     window,
                     cx,
                 )
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                // WYSIWYG paragraph merge: backspace at a preview
+                // paragraph's start joins it to the previous one.
+                if event.keystroke.key.as_str() == "backspace"
+                    && !event.keystroke.modifiers.control
+                    && !event.keystroke.modifiers.alt
+                    && !event.keystroke.modifiers.platform
+                    && this.merge_preview_block_back(window, cx)
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
+                // Focus mode: arrows/page keys scroll the preview
+                // page while no paragraph holds the caret.
+                if this.focus_mode
+                    && !event.keystroke.modifiers.control
+                    && !event.keystroke.modifiers.alt
+                    && !event.keystroke.modifiers.platform
+                    && this.focus_scroll_key(event.keystroke.key.as_str(), cx)
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                // Code-block dropdowns (language picker /
+                // completion) take navigation keys before
+                // the focused editor or search box sees
+                // them; typing keys pass through untouched.
+                if this.code_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
             }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 // Ctrl+C / Ctrl+X in the editor is handled by the
@@ -28026,15 +28729,39 @@ impl Render for EditorView {
             )
             .children(self.background_layer(cx))
             .children((!self.focus_mode).then(|| {
-                self.title_bar(name.clone(), dirty, width, window.is_maximized(), cx)
-                    .into_any_element()
+                self.chrome_enter_wrap(
+                    ("chrome-title-in", self.chrome.focus_seq as usize),
+                    self.title_bar(name.clone(), dirty, width, window.is_maximized(), cx),
+                    false,
+                    cx,
+                )
             }))
-            .children((!self.focus_mode).then(|| self.menu_bar(cx).into_any_element()))
-            .children((!self.focus_mode).then(|| self.ribbon(compact, cx).into_any_element()))
+            .children((!self.focus_mode).then(|| {
+                self.chrome_enter_wrap(
+                    ("chrome-menu-in", self.chrome.focus_seq as usize),
+                    self.menu_bar(cx),
+                    false,
+                    cx,
+                )
+            }))
+            .children((!self.focus_mode).then(|| {
+                self.chrome_enter_wrap(
+                    ("chrome-ribbon-in", self.chrome.focus_seq as usize),
+                    self.ribbon(compact, cx),
+                    false,
+                    cx,
+                )
+            }))
             .children(self.focus_mode.then(|| {
+                // Focus surface: preview page only (document_area
+                // forces preview rendering), continuous scroll —
+                // wheel on the list, arrows via the root key
+                // handler while this surface holds focus.
                 div()
+                    .id("focus-mode-surface")
                     .flex_1()
                     .min_h_0()
+                    .track_focus(&self.focus_mode_focus)
                     .child(self.document_content(cx))
                     .into_any_element()
             }))
@@ -28091,13 +28818,36 @@ impl Render for EditorView {
                             .h_full()
                             .items_start()
                             .gap_2()
-                            .when(show_left, |this| {
+                            .when(show_left || self.chrome.left_closing, |this| {
+                                let mode = self.motion_mode(cx);
+                                let (from, closing, seq, anim) = (
+                                    self.chrome.left_from,
+                                    self.chrome.left_closing,
+                                    self.chrome.left_seq,
+                                    self.chrome.left_anim,
+                                );
                                 this.child(
                                     div()
-                                        .w(px(LEFT_WIDTH))
                                         .flex_none()
                                         .h_full()
-                                        .child(self.library_content(cx)),
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .w(px(LEFT_WIDTH))
+                                                .h_full()
+                                                .child(self.library_content(cx)),
+                                        )
+                                        .with_animation(
+                                            ("sidebar-left", seq as usize * 2 + closing as usize),
+                                            gpui::Animation::new(anim),
+                                            move |element, t| {
+                                                let (factor, opacity, _) =
+                                                    motion::sidebar_pose_from(
+                                                        t, mode, from, closing,
+                                                    );
+                                                element.w(px(LEFT_WIDTH * factor)).opacity(opacity)
+                                            },
+                                        ),
                                 )
                             })
                             .child(
@@ -28107,13 +28857,36 @@ impl Render for EditorView {
                                     .h_full()
                                     .child(self.document_content(cx)),
                             )
-                            .when(show_right, |this| {
+                            .when(show_right || self.chrome.right_closing, |this| {
+                                let mode = self.motion_mode(cx);
+                                let (from, closing, seq, anim) = (
+                                    self.chrome.right_from,
+                                    self.chrome.right_closing,
+                                    self.chrome.right_seq,
+                                    self.chrome.right_anim,
+                                );
                                 this.child(
                                     div()
-                                        .w(px(RIGHT_WIDTH))
                                         .flex_none()
                                         .h_full()
-                                        .child(self.right_workspace(cx)),
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .w(px(RIGHT_WIDTH))
+                                                .h_full()
+                                                .child(self.right_workspace(cx)),
+                                        )
+                                        .with_animation(
+                                            ("sidebar-right", seq as usize * 2 + closing as usize),
+                                            gpui::Animation::new(anim),
+                                            move |element, t| {
+                                                let (factor, opacity, _) =
+                                                    motion::sidebar_pose_from(
+                                                        t, mode, from, closing,
+                                                    );
+                                                element.w(px(RIGHT_WIDTH * factor)).opacity(opacity)
+                                            },
+                                        ),
                                 )
                             })
                             .into_any_element()
@@ -28146,7 +28919,81 @@ impl Render for EditorView {
                     .into_any_element()
             }))
             .children(self.restriction_banner(cx))
-            .children((!self.focus_mode).then(|| self.status_bar(name, cx).into_any_element()))
+            .children(
+                (!self.focus_mode)
+                    .then(|| self.spectrum_strip(cx))
+                    .flatten(),
+            )
+            .children((!self.focus_mode).then(|| {
+                self.chrome_enter_wrap(
+                    ("chrome-status-in", self.chrome.focus_seq as usize),
+                    self.status_bar(name.clone(), cx),
+                    true,
+                    cx,
+                )
+            }))
+            // Sidebar edge veils (dock mode cue, paired paths).
+            .children(
+                (dock_on && !self.focus_mode)
+                    .then(|| self.sidebar_veil(true, cx))
+                    .flatten(),
+            )
+            .children(
+                (dock_on && !self.focus_mode)
+                    .then(|| self.sidebar_veil(false, cx))
+                    .flatten(),
+            )
+            // Focus entry: chrome slides out over the document
+            // (kept mounted until the exit lands, then removed;
+            // toggling back mid-exit reverses from this pose).
+            .children((self.focus_mode && self.chrome.chrome_exiting).then(|| {
+                let mode = self.motion_mode(cx);
+                let from = self.chrome.focus_from;
+                let seq = self.chrome.focus_seq as usize;
+                let anim = self.chrome.focus_anim;
+                v_flex()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .occlude()
+                    .bg(cx.theme().background)
+                    .child(self.title_bar(name.clone(), dirty, width, window.is_maximized(), cx))
+                    .child(self.menu_bar(cx))
+                    .child(self.ribbon(compact, cx))
+                    .with_animation(
+                        ("chrome-out", seq),
+                        gpui::Animation::new(anim),
+                        move |element, t| {
+                            let (dy, opacity) = motion::chrome_pose_from(t, mode, from, true);
+                            element.mt(px(dy)).opacity(opacity)
+                        },
+                    )
+                    .into_any_element()
+            }))
+            .children((self.focus_mode && self.chrome.chrome_exiting).then(|| {
+                let mode = self.motion_mode(cx);
+                let from = self.chrome.focus_from;
+                let seq = self.chrome.focus_seq as usize;
+                let anim = self.chrome.focus_anim;
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .occlude()
+                    .bg(cx.theme().background)
+                    .child(self.status_bar(name, cx))
+                    .with_animation(
+                        ("chrome-status-out", seq),
+                        gpui::Animation::new(anim),
+                        move |element, t| {
+                            let (dy, opacity) = motion::chrome_pose_from(t, mode, from, true);
+                            element.mb(px(dy)).opacity(opacity)
+                        },
+                    )
+                    .into_any_element()
+            }))
             // Settings drawer: absolute over the left edge,
             // painted after the workspace/status bar (so it is
             // never covered by dock panels) and before the
@@ -28189,6 +29036,7 @@ impl Render for EditorView {
             .children(self.tool_dialog_wrap("find-replace", self.find_replace_overlay(cx), cx))
             .children(self.reading_overlay(cx))
             .children(self.wiki_complete_overlay(cx))
+            .children(self.code_completion_overlay(cx))
             .children(self.tab_drop_banner(cx))
             .children(self.tab_drag_ghost(cx))
             .children(self.hover_name_tag(cx))
@@ -28206,16 +29054,20 @@ impl Render for EditorView {
             // to sit before the menu bar in child order, so the ribbon
             // painted over it and the texts garbled together), and its
             // top clears the whole ribbon: title bar + menu row + tab
-            // row, plus the 96px ribbon body while expanded.
+            // row, plus the ribbon body while expanded.
             .children(
                 self.shared
                     .online
                     .read(cx)
                     .announcement_panel(cx)
                     .map(|panel| {
+                        // No host entrance wrapper: update-ui owns
+                        // the paired entrance/exit (out of the bell,
+                        // back into it, interruptible), so wrapping
+                        // it again would double-animate.
                         let ribbon_expanded =
                             self.shared.settings().ribbon_pinned || self.ribbon_peek;
-                        let top = if ribbon_expanded { 192. } else { 96. };
+                        let top = if ribbon_expanded { 196. } else { 96. };
                         self.panel_motion(
                             "announcement-panel",
                             div()

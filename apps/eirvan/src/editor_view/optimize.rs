@@ -58,6 +58,10 @@ pub(super) const SETTINGS_SECTIONS: &[(u8, &str)] = &[
         "无障碍 减少动效 大字 高对比度 动画效果 accessibility reduce motion large text contrast animation",
     ),
     (1, "主题商店 theme store"),
+    (
+        1,
+        "频谱 氛围频谱 样式 颜色 柱状 波形 圆环 圆点 镜像 spectrum bars wave ring dots mirror color",
+    ),
     (4, "插件 plugin"),
     (4, "插件商店 plugin store"),
     (0, "声音 氛围音 ambient sound"),

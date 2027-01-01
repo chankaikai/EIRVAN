@@ -1,0 +1,10 @@
+[package]
+name = "eirvan-score"
+description = "EIRVAN score notation: ABC / guitar tab / gongche parsing, MusicXML + MIDI interchange, synthesis, spectrum bands and transparent PNG rendering (pure, no GPUI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

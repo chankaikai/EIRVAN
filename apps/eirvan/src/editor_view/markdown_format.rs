@@ -7,9 +7,11 @@
 //!
 //! Target surface: while a preview paragraph holds the caret the
 //! format lands in that focus paragraph (preview mode and
-//! source+preview both write live); otherwise the source editor's
-//! selection is used and the preview re-renders from the synced
-//! session text.
+//! source+preview both write live) — the paragraph shows display
+//! text only, so the transform runs on the hidden source through
+//! the wysiwyg markup model and folds back; otherwise the source
+//! editor's selection is used and the preview re-renders from
+//! the synced session text.
 
 use std::ops::Range;
 
@@ -40,6 +42,9 @@ pub(super) enum FormatOp {
     Quote,
     Align(TextAlign),
     Template(BlockTemplate),
+    /// Raw block body inserted verbatim (score templates,
+    /// MusicXML import, gongche/tab conversion).
+    RawBlock(String),
     Toc,
     Table(usize, usize),
 }
@@ -52,6 +57,7 @@ fn transform(text: &str, range: Range<usize>, op: &FormatOp) -> (String, Range<u
         FormatOp::Quote => toggle_quote(text, range),
         FormatOp::Align(align) => set_align(text, range, *align),
         FormatOp::Template(template) => insert_block_template(text, range, template),
+        FormatOp::RawBlock(body) => insert_block(text, range, body),
         FormatOp::Toc => {
             let directory = toc(text);
             let body = if directory.is_empty() {
@@ -122,17 +128,36 @@ impl EditorView {
             return;
         }
         if self.tab().preview_editing.is_some() {
-            let text = self.block_editor.read(cx).value().to_string();
-            let range = self.block_editor.read(cx).selected_range();
+            // WYSIWYG: the block editor holds display text with
+            // no syntax characters. The format transform runs on
+            // the hidden source (display selection mapped inside
+            // its markers, so toggles see them), then the result
+            // folds back to display text — the user only ever
+            // sees the rendered form change.
+            let Some(markup) = self.preview_markup.as_ref() else {
+                cx.notify();
+                return;
+            };
+            let text = markup.source().to_owned();
+            let display_range = self.block_editor.read(cx).selected_range();
+            let range = markup.display_range_to_source(display_range);
             let (new_text, selection) = transform(&text, range, &op);
             if new_text != text {
+                let markup = super::wysiwyg::HiddenMarkup::parse(&new_text);
+                let display = markup.display().to_owned();
+                let display_selection = markup.source_to_display(selection.start)
+                    ..markup.source_to_display(selection.end);
+                self.preview_markup = Some(markup);
                 let editor = self.block_editor.clone();
                 editor.update(cx, |editor, cx| {
-                    editor.set_value(new_text.clone(), window, cx);
-                    editor.set_selected_range(selection, cx);
+                    editor.set_value(display, window, cx);
+                    editor.set_selected_range(display_selection, cx);
                     editor.focus(window, cx);
                 });
-                self.apply_block_edit(&new_text, window, cx);
+                self.apply_block_source(&new_text, selection.end, window, cx);
+            } else {
+                let editor = self.block_editor.clone();
+                editor.update(cx, |editor, cx| editor.focus(window, cx));
             }
             cx.notify();
             return;
@@ -160,7 +185,7 @@ impl EditorView {
     /// task checkbox toggles) and syncs the source editor, exactly
     /// like a focus-paragraph edit, so source and preview never
     /// drift.
-    fn replace_block(
+    pub(super) fn replace_block(
         &mut self,
         index: usize,
         new_block: &str,

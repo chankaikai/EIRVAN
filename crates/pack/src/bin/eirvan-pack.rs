@@ -1,13 +1,24 @@
-//! Usage: eirvan-pack <version> <built-dir> <previous-dir> <output-dir>
+//! Usage: eirvan-pack <version> <built-dir> <previous-dir> <output-dir> [installer-exe]
+//!
+//! The optional installer is the Inno Setup output
+//! (`EIRVAN-Setup-<version>.exe`); the release workflow always
+//! passes it, so a public release always carries the installer
+//! alongside the in-app update payload and its delta patches.
 
 use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [version, built, previous, output] = args.as_slice() else {
-        eprintln!("用法：eirvan-pack <版本> <构建目录> <旧版本目录> <输出目录>");
-        return ExitCode::FAILURE;
+    let (version, built, previous, output, installer) = match args.as_slice() {
+        [version, built, previous, output] => (version, built, previous, output, None),
+        [version, built, previous, output, installer] => {
+            (version, built, previous, output, Some(installer.as_str()))
+        }
+        _ => {
+            eprintln!("用法：eirvan-pack <版本> <构建目录> <旧版本目录> <输出目录> [安装包exe]");
+            return ExitCode::FAILURE;
+        }
     };
     // The release workflow runs this from the repository root; refuse
     // to pack a release whose embedded main or recovery public key is
@@ -28,6 +39,7 @@ fn main() -> ExitCode {
                 Path::new(built),
                 Path::new(previous),
                 Path::new(output),
+                installer.map(Path::new),
             )
             .map_err(|e| e.to_string())
         });

@@ -525,6 +525,81 @@ impl MergeOutput {
     }
 }
 
+/// Ambient spectrum strip style （状态栏上方透明频谱，设置
+/// 「主题」→「频谱」单独设置项）: bars, wave line, ring, dots
+/// or mirrored bars. Colour is a separate setting; `theme`
+/// follows the current theme primary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpectrumStyle {
+    #[default]
+    Bars,
+    Wave,
+    Ring,
+    Dots,
+    Mirror,
+}
+
+impl SpectrumStyle {
+    pub const ALL: [SpectrumStyle; 5] = [
+        SpectrumStyle::Bars,
+        SpectrumStyle::Wave,
+        SpectrumStyle::Ring,
+        SpectrumStyle::Dots,
+        SpectrumStyle::Mirror,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            SpectrumStyle::Bars => "bars",
+            SpectrumStyle::Wave => "wave",
+            SpectrumStyle::Ring => "ring",
+            SpectrumStyle::Dots => "dots",
+            SpectrumStyle::Mirror => "mirror",
+        }
+    }
+
+    pub fn from_id(id: &str) -> SpectrumStyle {
+        SpectrumStyle::ALL
+            .into_iter()
+            .find(|style| style.id() == id)
+            .unwrap_or_default()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SpectrumStyle::Bars => t("柱状"),
+            SpectrumStyle::Wave => t("波形"),
+            SpectrumStyle::Ring => t("圆环"),
+            SpectrumStyle::Dots => t("圆点"),
+            SpectrumStyle::Mirror => t("镜像柱"),
+        }
+    }
+
+    pub fn next(self) -> SpectrumStyle {
+        let index = SpectrumStyle::ALL
+            .iter()
+            .position(|s| *s == self)
+            .unwrap_or(0);
+        SpectrumStyle::ALL[(index + 1) % SpectrumStyle::ALL.len()]
+    }
+}
+
+/// Spectrum colour choices: theme primary or a fixed colour id
+/// resolved by the UI (`mint`/`sky`/`violet`/`amber`/`rose`).
+pub const SPECTRUM_COLORS: &[(&str, &str)] = &[
+    ("theme", "跟随主题"),
+    ("mint", "薄荷"),
+    ("sky", "天蓝"),
+    ("violet", "紫罗兰"),
+    ("amber", "琥珀"),
+    ("rose", "玫瑰"),
+];
+
+fn default_spectrum_color() -> String {
+    "theme".to_owned()
+}
+
 /// All persisted user settings. Unknown or missing fields fall back to
 /// defaults so older/newer files keep loading.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -901,6 +976,15 @@ pub struct Settings {
     pub integration_auto_start: bool,
     #[serde(default)]
     pub integration_shortcuts: bool,
+    /// Ambient spectrum strip above the status bar: on/off
+    /// (default on, shows only while something plays), style
+    /// and colour. Settings「主题」→「频谱」.
+    #[serde(default = "default_true")]
+    pub spectrum_enabled: bool,
+    #[serde(default)]
+    pub spectrum_style: SpectrumStyle,
+    #[serde(default = "default_spectrum_color")]
+    pub spectrum_color: String,
 }
 
 fn default_presentation_bg_color() -> String {
@@ -1112,6 +1196,9 @@ impl Default for Settings {
             integration_context_menu: false,
             integration_auto_start: false,
             integration_shortcuts: false,
+            spectrum_enabled: true,
+            spectrum_style: SpectrumStyle::default(),
+            spectrum_color: default_spectrum_color(),
         }
     }
 }

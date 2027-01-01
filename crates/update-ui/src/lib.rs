@@ -3,6 +3,7 @@
 mod startup;
 
 use eirvan_i18n::{t, tf};
+use eirvan_settings::AnimationMode;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,11 +21,15 @@ use eirvan_update::{
     valid_link_url, verify_activation_code, verify_blacklist_export, verify_integrity,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, EventEmitter, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{ActiveTheme as _, button::Button, h_flex, text::TextView, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Icon, Sizable as _, button::Button, h_flex, text::TextView, v_flex,
+};
+use gpui_kit_assets::IconName;
 
 pub use startup::handle_startup;
 
@@ -72,6 +77,32 @@ pub struct UpdateCenter {
     phase: Phase,
     status: SharedString,
     open: bool,
+    /// Announcement panel motion state. Entrance and exit are a
+    /// pair on the same path (from / back to the bell, top-right):
+    /// opening slides down out of the bell, closing slides back up
+    /// into it, faster. `panel_closing` keeps the panel rendered
+    /// during the exit; the cleanup `set_open(false)` used to do
+    /// instantly (just-read list, detail selection) is deferred to
+    /// the exit's end so content never jumps mid-animation.
+    /// `panel_from`/`panel_to` are visibility fractions (0 hidden,
+    /// 1 settled) so interrupting mid-flight — bell clicked during
+    /// the exit, × during the entrance — retargets from the
+    /// current pose instead of restarting or queueing.
+    panel_closing: bool,
+    panel_gen: u64,
+    panel_from: f32,
+    panel_to: f32,
+    panel_started: Option<std::time::Instant>,
+    panel_duration_ms: u64,
+    /// Detail slide: generation + direction (+1 into a detail,
+    /// content arrives from the right; -1 back to the list, from
+    /// the left), so forward/back are mirror images.
+    detail_gen: u64,
+    detail_dir: f32,
+    /// Host's effective animation mode (settings + accessibility +
+    /// remote `animations` switch), forwarded on toggle; auto-open
+    /// (push/important) uses the last forwarded value.
+    animation_mode: AnimationMode,
     /// Loaded once: these are asked for on every frame.
     install_id: String,
     read: Vec<u64>,
@@ -252,13 +283,117 @@ fn code_hash(code: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-fn section_header(label: &'static str, cx: &App) -> impl IntoElement {
+// ---- Announcement motion + colour tokens ----
+//
+// Durations mirror the app's design tokens (apps/eirvan
+// editor_view/design.rs): panel 220ms in, exit 160ms (exits are
+// faster), detail slide 180ms. Strong ease-out, no overshoot,
+// only opacity + offset. Reduced = shorter + fade-mostly; off =
+// end state immediately.
+const PANEL_ENTER_MS: u64 = 220;
+const PANEL_EXIT_MS: u64 = 160;
+const DETAIL_SLIDE_MS: u64 = 180;
+
+fn ease_out_strong(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    1. - (1. - t).powf(3.2)
+}
+
+fn scaled_ms(designed_ms: u64, mode: AnimationMode) -> u64 {
+    ((designed_ms as f32 * mode.duration_scale()) as u64).max(1)
+}
+
+/// Visibility fraction along an entrance/exit at raw progress `t`.
+fn panel_visibility(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * ease_out_strong(t)
+}
+
+/// Pose for a visibility fraction: (vertical offset px, opacity).
+/// Hidden = 10px up, toward the bell the panel hangs from, so the
+/// entrance comes out of the bell and the exit returns into it —
+/// same path, opposite directions.
+fn panel_pose(visibility: f32, mode: AnimationMode) -> (f32, f32) {
+    let v = visibility.clamp(0., 1.);
+    let travel = match mode {
+        AnimationMode::Full => 10.,
+        AnimationMode::Reduced => 3.,
+        AnimationMode::Off => 0.,
+    };
+    (
+        -(1. - v) * travel,
+        if mode == AnimationMode::Off { 1. } else { v },
+    )
+}
+
+/// Where an in-flight entrance/exit currently sits, for
+/// interrupt-and-retarget: the new leg starts from this fraction.
+fn current_visibility(
+    from: f32,
+    to: f32,
+    started: Option<std::time::Instant>,
+    duration_ms: u64,
+) -> f32 {
+    let Some(started) = started else {
+        return to;
+    };
+    if duration_ms <= 1 {
+        return to;
+    }
+    let t = started.elapsed().as_millis() as f32 / duration_ms as f32;
+    panel_visibility(from, to, t.min(1.))
+}
+
+/// One announcement category's colour language: a solid icon chip
+/// (tinted tile + coloured glyph), a category pill and a tinted
+/// card — mainstream-app colourful, zero gradients, every colour a
+/// theme token so all themes restyle it. Alphas mirror design.rs
+/// announcement tokens.
+struct CategoryStyle {
+    color: Hsla,
+    icon: IconName,
+}
+
+fn category_chip(style: &CategoryStyle) -> impl IntoElement {
     div()
+        .flex_none()
+        .size(px(30.))
+        .rounded(px(9.))
+        .bg(style.color.opacity(0.16))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(Icon::new(style.icon).small().text_color(style.color))
+}
+
+fn category_pill(label: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
+    div()
+        .flex_none()
+        .px_1p5()
+        .py_0p5()
+        .rounded_full()
+        .bg(color.opacity(0.14))
+        .text_xs()
+        .text_color(color)
+        .child(label.into())
+}
+
+/// Section header: coloured dot + label + count pill in the
+/// category colour, so the five sections read as five colours at
+/// a glance.
+fn section_header(label: &'static str, count: usize, color: Hsla, cx: &App) -> impl IntoElement {
+    h_flex()
         .px_1()
-        .pt_1()
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        .child(label)
+        .pt_1p5()
+        .items_center()
+        .gap_1p5()
+        .child(div().flex_none().size(px(7.)).rounded_full().bg(color))
+        .child(
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .child(category_pill(count.to_string(), color))
 }
 
 fn now_ms() -> u64 {
@@ -393,6 +528,15 @@ impl UpdateCenter {
             phase: Phase::Idle,
             status: status.into(),
             open: false,
+            panel_closing: false,
+            panel_gen: 0,
+            panel_from: 0.,
+            panel_to: 0.,
+            panel_started: None,
+            panel_duration_ms: 1,
+            detail_gen: 0,
+            detail_dir: 1.,
+            animation_mode: AnimationMode::Full,
         };
         this.offer();
         if this.status.is_empty() {
@@ -789,14 +933,71 @@ impl UpdateCenter {
 
     /// Opens or closes the announcement list (menu-bar bell entry point).
     /// Always toggles, even with no announcements: the panel then
-    /// shows 暂无公告 instead of the click doing nothing.
-    pub fn toggle_announcements(&mut self, cx: &mut Context<Self>) {
-        if self.open {
-            // Closing = seen: server announcements/replies stop
-            // popping/badging from here on.
-            self.mark_server_notices_read(cx);
+    /// shows 暂无公告 instead of the click doing nothing. The host
+    /// forwards its effective animation mode so the panel obeys the
+    /// same 完整/减弱/关闭 switch (and remote gate) as every other
+    /// surface. Toggling mid-animation interrupts and retargets
+    /// from the current pose — exits never queue behind entrances.
+    pub fn toggle_announcements(&mut self, mode: AnimationMode, cx: &mut Context<Self>) {
+        self.animation_mode = mode;
+        if self.open && !self.panel_closing {
+            self.close_panel(cx);
+        } else {
+            // Closed, or closing and clicked again: (re)open from
+            // wherever the exit had got to.
+            self.set_open(true);
         }
-        self.set_open(!self.open);
+        cx.notify();
+    }
+
+    /// Starts the exit leg (bell toggle / × button): the panel
+    /// slides back up into the bell and fades, then unmounts.
+    /// Closing = seen, so server notices are marked read now, but
+    /// the list/detail cleanup waits for the exit to finish.
+    fn close_panel(&mut self, cx: &mut Context<Self>) {
+        if !self.open || self.panel_closing {
+            return;
+        }
+        self.mark_server_notices_read(cx);
+        let from = current_visibility(
+            self.panel_from,
+            self.panel_to,
+            self.panel_started,
+            self.panel_duration_ms,
+        );
+        self.panel_closing = true;
+        self.panel_gen += 1;
+        let generation = self.panel_gen;
+        self.panel_from = from;
+        self.panel_to = 0.;
+        self.panel_started = Some(std::time::Instant::now());
+        // Exit duration scales with the distance left to travel,
+        // so interrupting an entrance still exits briskly.
+        let full = scaled_ms(PANEL_EXIT_MS, self.animation_mode);
+        self.panel_duration_ms = ((full as f32 * from.max(0.15)) as u64).max(1);
+        let duration = self.panel_duration_ms;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(duration))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // A reopen bumped the generation: this exit is stale.
+                if this.panel_gen == generation && this.panel_closing {
+                    this.panel_closing = false;
+                    this.open = false;
+                    this.panel_from = 0.;
+                    this.panel_to = 0.;
+                    this.panel_started = None;
+                    // Deferred cleanup: next open, this viewing's
+                    // unread are history, and the list (not a
+                    // stale detail) is what greets the user.
+                    this.just_read.clear();
+                    this.selected = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -826,11 +1027,32 @@ impl UpdateCenter {
         }
     }
 
-    /// Announcement list element when open; `None` when closed, so the
-    /// host's main UI carries no resident update/announcement row.
+    /// Announcement list element while open or exiting; `None` when
+    /// fully closed, so the host's main UI carries no resident
+    /// update/announcement row. The entrance/exit wrapper lives
+    /// here (not in the host) so both desktop programs get the
+    /// paired motion: in from the bell above, back out the same
+    /// way, keyed by generation so an interrupt restarts the leg
+    /// from the current pose.
     pub fn announcement_panel(&self, cx: &App) -> Option<AnyElement> {
-        self.open
-            .then(|| self.announcement_list(cx).into_any_element())
+        if !self.open {
+            return None;
+        }
+        let mode = self.animation_mode;
+        let (from, to) = (self.panel_from, self.panel_to);
+        Some(
+            div()
+                .with_animation(
+                    ("announcement-panel-motion", self.panel_gen as usize),
+                    Animation::new(Duration::from_millis(self.panel_duration_ms.max(1))),
+                    move |element, t| {
+                        let (dy, opacity) = panel_pose(panel_visibility(from, to, t), mode);
+                        element.mt(px(dy)).opacity(opacity)
+                    },
+                )
+                .child(self.announcement_list(cx))
+                .into_any_element(),
+        )
     }
 
     /// One feature's verdict at the dispatch layer: the signed
@@ -2211,7 +2433,35 @@ impl UpdateCenter {
     }
 
     fn set_open(&mut self, open: bool) {
-        self.open = open;
+        if open {
+            // Entrance leg, retargeting from the current pose when
+            // interrupting an exit (panel_from/to still describe
+            // it); a cold open starts hidden.
+            let from = if self.open {
+                current_visibility(
+                    self.panel_from,
+                    self.panel_to,
+                    self.panel_started,
+                    self.panel_duration_ms,
+                )
+            } else {
+                0.
+            };
+            self.open = true;
+            self.panel_closing = false;
+            self.panel_gen += 1;
+            self.panel_from = from;
+            self.panel_to = 1.;
+            self.panel_started = Some(std::time::Instant::now());
+            let full = scaled_ms(PANEL_ENTER_MS, self.animation_mode);
+            self.panel_duration_ms = ((full as f32 * (1. - from).max(0.15)) as u64).max(1);
+        } else {
+            self.open = false;
+            self.panel_closing = false;
+            self.panel_from = 0.;
+            self.panel_to = 0.;
+            self.panel_started = None;
+        }
         if open {
             // Opening the list is "having seen them": everything
             // currently visible becomes read (badge clears), while
@@ -2240,6 +2490,8 @@ impl UpdateCenter {
     /// stays in the unread section until the panel is closed.
     fn open_detail(&mut self, id: u64, cx: &mut Context<Self>) {
         self.selected = Some(id);
+        self.detail_gen += 1;
+        self.detail_dir = 1.;
         if !self.read.contains(&id) {
             self.read.push(id);
             if !self.just_read.contains(&id) {
@@ -2398,7 +2650,15 @@ impl UpdateCenter {
                 h_flex()
                     .items_center()
                     .gap_2()
+                    .child(category_chip(&CategoryStyle {
+                        color: theme.info,
+                        icon: IconName::BellRing,
+                    }))
                     .child(div().text_base().child(t("公告")))
+                    .children(
+                        (self.unread_count() > 0)
+                            .then(|| category_pill(self.unread_count().to_string(), theme.danger)),
+                    )
                     .child(div().flex_1())
                     .child(
                         div()
@@ -2408,11 +2668,10 @@ impl UpdateCenter {
                             .rounded(px(8.))
                             .cursor_pointer()
                             .text_color(theme.muted_foreground)
-                            .hover(|style| style.bg(theme.accent.opacity(0.55)))
+                            .hover(|style| style.bg(theme.danger.opacity(0.14)))
                             .on_click(move |_, _, cx| {
                                 let _ = weak.update(cx, |this, cx| {
-                                    this.set_open(false);
-                                    cx.notify();
+                                    this.close_panel(cx);
                                 });
                             })
                             .child("×"),
@@ -2424,13 +2683,50 @@ impl UpdateCenter {
                     .max_h(px(320.))
                     .overflow_y_scroll()
                     .gap_2()
-                    .child(content),
+                    .child(self.detail_slide(content)),
             )
     }
 
+    /// List ↔ detail slide: forward into a detail arrives from the
+    /// right, back to the list from the left — mirror images on
+    /// the same path, strong ease-out, fade riding along. Keyed by
+    /// generation so rapid open/back interrupts cleanly instead of
+    /// queueing. Reduced = fade with a whisper of travel; off =
+    /// end state.
+    fn detail_slide(&self, content: AnyElement) -> AnyElement {
+        let mode = self.animation_mode;
+        let dir = self.detail_dir;
+        div()
+            .with_animation(
+                ("announcement-detail-slide", self.detail_gen as usize),
+                Animation::new(Duration::from_millis(scaled_ms(DETAIL_SLIDE_MS, mode))),
+                move |element, t| {
+                    let eased = ease_out_strong(t);
+                    let travel = match mode {
+                        AnimationMode::Full => 16.,
+                        AnimationMode::Reduced => 4.,
+                        AnimationMode::Off => 0.,
+                    };
+                    element.ml(px(dir * (1. - eased) * travel)).opacity(
+                        if mode == AnimationMode::Off {
+                            1.
+                        } else {
+                            0.25 + 0.75 * eased
+                        },
+                    )
+                },
+            )
+            .child(content)
+            .into_any_element()
+    }
+
     /// Unread (including this viewing's just-seen) on top, history
-    /// below; either section is omitted when empty.
+    /// below; either section is omitted when empty. Every section
+    /// carries its own category colour (chip + pill + tinted card)
+    /// — the mainstream colourful announcement centre, all solid
+    /// theme colours, no gradients.
     fn announcement_sections(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme().clone();
         let visible = self.visible();
         let (unread, history): (Vec<_>, Vec<_>) = visible
             .into_iter()
@@ -2441,107 +2737,194 @@ impl UpdateCenter {
             && self.feedback_replies.is_empty()
             && self.tickets.is_empty()
         {
-            return div()
+            return v_flex()
+                .items_center()
+                .gap_2()
                 .px_2()
-                .py_3()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(t("暂无公告"))
+                .py_4()
+                .child(category_chip(&CategoryStyle {
+                    color: theme.chart_5,
+                    icon: IconName::Inbox,
+                }))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(t("暂无公告")),
+                )
                 .into_any_element();
         }
+        // One card shape for every category; only the colour and
+        // chip glyph change. Solid tint + coloured hairline, no
+        // gradient anywhere.
+        let card = |color: Hsla| {
+            h_flex()
+                .items_start()
+                .gap_2p5()
+                .px_3()
+                .py_2p5()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(color.opacity(0.32))
+                .bg(color.opacity(0.06))
+        };
         let mut sections = v_flex().gap_2();
         // Backend announcements + publisher feedback replies.
         if !self.server_announcements.is_empty() {
+            let color = theme.info;
             sections = sections
-                .child(section_header(t("服务器公告"), cx))
+                .child(section_header(
+                    t("服务器公告"),
+                    self.server_announcements.len(),
+                    color,
+                    cx,
+                ))
                 .children(self.server_announcements.iter().map(|a| {
                     let unread = !self.read_server_announcements.contains(&a.id);
-                    v_flex()
-                        .gap_0p5()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(cx.theme().foreground.opacity(0.08))
-                        .child(div().text_base().child(format!(
-                            "{}{}",
-                            if unread { "● " } else { "" },
-                            a.title
-                        )))
-                        .when(!a.body.is_empty(), |this| {
-                            this.child(div().text_sm().child(a.body.clone()))
-                        })
+                    card(color)
+                        .child(category_chip(&CategoryStyle {
+                            color,
+                            icon: IconName::BellRing,
+                        }))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_base()
+                                                .child(a.title.clone()),
+                                        )
+                                        .children(unread.then(|| {
+                                            div()
+                                                .flex_none()
+                                                .size(px(8.))
+                                                .rounded_full()
+                                                .bg(theme.danger)
+                                        })),
+                                )
+                                .when(!a.body.is_empty(), |this| {
+                                    this.child(div().text_sm().child(a.body.clone()))
+                                }),
+                        )
                         .into_any_element()
                 }));
         }
         if !self.feedback_replies.is_empty() {
-            sections = sections.child(section_header(t("反馈回复"), cx)).children(
-                self.feedback_replies.iter().map(|reply| {
-                    v_flex()
-                        .gap_0p5()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(cx.theme().foreground.opacity(0.08))
-                        .when(!reply.body.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("{}：{}", t("你的反馈"), reply.body)),
-                            )
-                        })
-                        .child(div().text_sm().child(reply.reply.clone()))
+            let color = theme.chart_2;
+            sections = sections
+                .child(section_header(
+                    t("反馈回复"),
+                    self.feedback_replies.len(),
+                    color,
+                    cx,
+                ))
+                .children(self.feedback_replies.iter().map(|reply| {
+                    card(color)
+                        .child(category_chip(&CategoryStyle {
+                            color,
+                            icon: IconName::MessageSquare,
+                        }))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .when(!reply.body.is_empty(), |this| {
+                                    this.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(format!("{}：{}", t("你的反馈"), reply.body)),
+                                    )
+                                })
+                                .child(div().text_sm().child(reply.reply.clone())),
+                        )
                         .into_any_element()
-                }),
-            );
+                }));
         }
         // Own feedback tickets: publisher status + reply, so an
         // admin status change is visible without a reply text.
+        // Status pill colour follows the state.
         if !self.tickets.is_empty() {
+            let color = theme.chart_4;
             sections = sections
-                .child(section_header(t("我的反馈工单"), cx))
+                .child(section_header(
+                    t("我的反馈工单"),
+                    self.tickets.len(),
+                    color,
+                    cx,
+                ))
                 .children(self.tickets.iter().map(|ticket| {
-                    let status = match ticket.status.as_str() {
-                        "doing" => t("处理中"),
-                        "resolved" => t("已解决"),
-                        "closed" => t("已关闭"),
-                        _ => t("待处理"),
+                    let (status, status_color) = match ticket.status.as_str() {
+                        "doing" => (t("处理中"), theme.warning),
+                        "resolved" => (t("已解决"), theme.success),
+                        "closed" => (t("已关闭"), theme.muted_foreground),
+                        _ => (t("待处理"), theme.info),
                     };
-                    v_flex()
-                        .gap_0p5()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(cx.theme().foreground.opacity(0.08))
-                        .child(div().text_sm().child(tf(
-                            "工单 #{id} · {status}",
-                            &[("id", ticket.id.to_string()), ("status", status.to_owned())],
-                        )))
-                        .when(!ticket.body.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("{}：{}", t("你的反馈"), ticket.body)),
-                            )
-                        })
-                        .when(!ticket.reply.is_empty(), |this| {
-                            this.child(div().text_sm().child(ticket.reply.clone()))
-                        })
+                    card(color)
+                        .child(category_chip(&CategoryStyle {
+                            color,
+                            icon: IconName::ClipboardList,
+                        }))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_sm()
+                                                .child(format!("#{}", ticket.id)),
+                                        )
+                                        .child(category_pill(status, status_color)),
+                                )
+                                .when(!ticket.body.is_empty(), |this| {
+                                    this.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(format!("{}：{}", t("你的反馈"), ticket.body)),
+                                    )
+                                })
+                                .when(!ticket.reply.is_empty(), |this| {
+                                    this.child(div().text_sm().child(ticket.reply.clone()))
+                                }),
+                        )
                         .into_any_element()
                 }));
         }
         if !unread.is_empty() {
             sections = sections
-                .child(section_header(t("未读公告"), cx))
+                .child(section_header(
+                    t("未读公告"),
+                    unread.len(),
+                    theme.chart_1,
+                    cx,
+                ))
                 .children(unread.iter().map(|a| self.announcement_row(a, false, cx)));
         }
         if !history.is_empty() {
             sections = sections
-                .child(section_header(t("历史公告"), cx))
+                .child(section_header(
+                    t("历史公告"),
+                    history.len(),
+                    theme.chart_5,
+                    cx,
+                ))
                 .children(history.iter().map(|a| self.announcement_row(a, true, cx)));
         }
         sections.into_any_element()
@@ -2549,10 +2932,16 @@ impl UpdateCenter {
 
     fn announcement_row(&self, a: &Announcement, history: bool, cx: &App) -> AnyElement {
         let theme = cx.theme().clone();
-        let mark = if a.level == Level::Important {
-            t("【重要】")
+        let important = a.level == Level::Important;
+        // Category colour: important is always danger-red, unread
+        // chart_1, history chart_5 — same mapping as the section
+        // headers, so a row's colour says where it lives.
+        let (color, icon) = if important {
+            (theme.danger, IconName::Zap)
+        } else if history {
+            (theme.chart_5, IconName::ArchiveRestore)
         } else {
-            ""
+            (theme.chart_1, IconName::Sparkles)
         };
         let weak = self.weak.clone();
         let id = a.id;
@@ -2560,23 +2949,31 @@ impl UpdateCenter {
             .id(("announcement", id))
             .w_full()
             .items_start()
-            .gap_2()
+            .gap_2p5()
             .px_3()
-            .py_2()
+            .py_2p5()
             .rounded(px(12.))
             .border_1()
-            .border_color(theme.border.opacity(0.55))
+            .border_color(color.opacity(0.32))
+            .bg(color.opacity(0.06))
             .cursor_pointer()
-            .hover(|style| style.bg(theme.accent.opacity(0.45)))
+            .hover(|style| style.bg(color.opacity(0.12)))
             .on_click(move |_, _, cx| {
                 let _ = weak.update(cx, |this, cx| this.open_detail(id, cx));
             })
+            .child(category_chip(&CategoryStyle { color, icon }))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(div().text_base().child(format!("{mark}{}", a.title)))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(div().flex_1().min_w_0().text_base().child(a.title.clone()))
+                            .children(important.then(|| category_pill(t("重要"), theme.danger))),
+                    )
                     .children(a.link().map(|(name, _)| {
                         div()
                             .text_sm()
@@ -2596,7 +2993,7 @@ impl UpdateCenter {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .text_color(theme.muted_foreground)
-                    .hover(|style| style.bg(theme.accent.opacity(0.55)))
+                    .hover(|style| style.bg(theme.danger.opacity(0.14)))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let _ = weak.update(cx, |this, cx| this.delete_history(id, cx));
@@ -2604,20 +3001,29 @@ impl UpdateCenter {
                     .child("×"),
             );
         } else {
-            row = row.child(div().mt_1p5().w_2().h_2().rounded_full().bg(theme.danger));
+            row = row.child(
+                div()
+                    .mt_1p5()
+                    .flex_none()
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(theme.danger),
+            );
         }
         row.into_any_element()
     }
 
-    /// One announcement: title, Markdown body (its links open in the
-    /// system browser), and the call-to-action link name, which
-    /// opens its URL the same way. Only http/https ever opens.
+    /// One announcement: coloured chip + title, Markdown body (its
+    /// links open in the system browser), and the call-to-action
+    /// link name, which opens its URL the same way. Only
+    /// http/https ever opens. Arrives/leaves via `detail_slide`.
     fn announcement_detail(&self, a: &Announcement, cx: &App) -> AnyElement {
         let theme = cx.theme().clone();
-        let mark = if a.level == Level::Important {
-            t("【重要】")
+        let important = a.level == Level::Important;
+        let (color, icon) = if important {
+            (theme.danger, IconName::Zap)
         } else {
-            ""
+            (theme.chart_1, IconName::Sparkles)
         };
         let weak = self.weak.clone();
         v_flex()
@@ -2632,16 +3038,25 @@ impl UpdateCenter {
                     .cursor_pointer()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .hover(|style| style.bg(theme.accent.opacity(0.55)))
+                    .hover(|style| style.bg(color.opacity(0.12)))
                     .on_click(move |_, _, cx| {
                         let _ = weak.update(cx, |this, cx| {
                             this.selected = None;
+                            this.detail_gen += 1;
+                            this.detail_dir = -1.;
                             cx.notify();
                         });
                     })
                     .child(format!("‹ {}", t("返回"))),
             )
-            .child(div().text_lg().child(format!("{mark}{}", a.title)))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2p5()
+                    .child(category_chip(&CategoryStyle { color, icon }))
+                    .child(div().flex_1().min_w_0().text_lg().child(a.title.clone()))
+                    .children(important.then(|| category_pill(t("重要"), theme.danger))),
+            )
             .child(
                 TextView::markdown(("notice", a.id), a.body.clone()).on_link_click(
                     |url, _, _, cx| {
@@ -2729,6 +3144,54 @@ impl Render for UpdateCenter {
         };
         v_flex()
             .child(bar.child(self.status.clone()))
-            .children(self.open.then(|| self.announcement_list(cx)))
+            .children(self.announcement_panel(cx))
+    }
+}
+
+#[cfg(test)]
+mod announcement_motion_tests {
+    use super::*;
+
+    #[test]
+    fn entrance_and_exit_are_mirror_legs_on_one_path() {
+        // Entrance 0 -> 1 and exit 1 -> 0 pass through the same
+        // poses in reverse: at progress t the exit sits where the
+        // entrance sat at 1 - t in visibility terms of the eased
+        // curve, and the offset always points up toward the bell.
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            let entering = panel_visibility(0., 1., t);
+            let exiting = panel_visibility(1., 0., t);
+            assert!((entering + exiting - 1.).abs() < 1e-6);
+            let (dy, opacity) = panel_pose(entering, AnimationMode::Full);
+            assert!(dy <= 0., "hidden pose is up toward the bell");
+            assert!((0. ..=1.).contains(&opacity));
+        }
+        assert_eq!(panel_pose(1., AnimationMode::Full), (0., 1.));
+        assert_eq!(panel_pose(0., AnimationMode::Off), (0., 1.));
+    }
+
+    #[test]
+    fn interrupting_retargets_from_the_current_pose() {
+        // Half-way through an entrance, closing starts from the
+        // current visibility, not from fully open.
+        let started = std::time::Instant::now() - Duration::from_millis(110);
+        let current = current_visibility(0., 1., Some(started), 220);
+        assert!(current > 0.5 && current < 1.);
+        // The exit leg then starts exactly there (no jump).
+        assert_eq!(panel_visibility(current, 0., 0.), current);
+        // Settled / never started legs report their target.
+        assert_eq!(current_visibility(0., 1., None, 220), 1.);
+        assert_eq!(
+            current_visibility(1., 0., Some(std::time::Instant::now()), 1),
+            0.
+        );
+    }
+
+    #[test]
+    fn durations_scale_with_mode_and_exits_are_faster() {
+        const { assert!(PANEL_EXIT_MS < PANEL_ENTER_MS) };
+        assert_eq!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Full), 220);
+        assert!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Reduced) < 220);
+        assert_eq!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Off), 1);
     }
 }

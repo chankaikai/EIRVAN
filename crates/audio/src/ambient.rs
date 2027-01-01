@@ -260,6 +260,9 @@ pub struct AmbientPlayer {
 struct AmbientControl {
     kind: Option<AmbientKind>,
     volume: f32,
+    /// Loop samples + start stamp, for spectrum bands computed
+    /// from the exact samples being looped.
+    loop_samples: Option<(std::sync::Arc<Vec<f32>>, std::time::Instant)>,
     /// Generation counter: a playback thread exits when its
     /// generation is no longer current (stop / kind switch).
     generation: u64,
@@ -288,6 +291,13 @@ impl AmbientPlayer {
             return;
         }
         let samples = synth_loop(kind);
+        {
+            let mut control = self.control.lock().unwrap_or_else(|e| e.into_inner());
+            control.loop_samples = Some((
+                std::sync::Arc::new(samples.clone()),
+                std::time::Instant::now(),
+            ));
+        }
         let control = self.control.clone();
         std::thread::spawn(move || {
             let Ok(stream) = rodio::OutputStreamBuilder::open_default_stream() else {
@@ -324,6 +334,31 @@ impl AmbientPlayer {
         let mut control = self.control.lock().unwrap_or_else(|e| e.into_inner());
         control.generation += 1;
         control.kind = None;
+        control.loop_samples = None;
+    }
+
+    /// Spectrum bands of the looping ambient sound at the
+    /// current loop position (inactive when nothing loops).
+    pub fn spectrum(&self) -> super::spectrum::SpectrumSnapshot {
+        let control = self.control.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((samples, started)) = &control.loop_samples else {
+            return super::spectrum::SpectrumSnapshot::default();
+        };
+        if samples.is_empty() {
+            return super::spectrum::SpectrumSnapshot::default();
+        }
+        let at = (started.elapsed().as_secs_f32() * SAMPLE_RATE as f32) as usize % samples.len();
+        let window: Vec<f32> = (0..2048)
+            .map(|i| samples[(at + i) % samples.len()] * control.volume)
+            .collect();
+        super::spectrum::SpectrumSnapshot {
+            bands: eirvan_score::spectrum_bands(
+                &window,
+                super::spectrum::SPECTRUM_BANDS,
+                SAMPLE_RATE,
+            ),
+            active: true,
+        }
     }
 }
 

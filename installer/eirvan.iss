@@ -1,7 +1,18 @@
 ; EIRVAN Inno Setup configuration — the packaged-setup twin of
-; Install-EIRVAN.ps1. The release workflow does not build this
-; yet; when it does, compile with:
+; Install-EIRVAN.ps1, and the ONLY user-facing download: the
+; release workflow (.github/workflows/release.yml) compiles this
+; into EIRVAN-Setup-<version>.exe on every v* tag and attaches it
+; to the GitHub/Gitee release; the site's download buttons resolve
+; to that asset. The bare eirvan-windows-x64.exe in the same
+; release is just the in-app delta/full update payload.
+; Manual compile:
 ;   iscc /DAppVersion=<version> /DSourceExe=<path to eirvan.exe> eirvan.iss
+;
+; Code signing: no certificate lives in CI. Until the publisher
+; signs the setup (and eirvan.exe) with their own certificate —
+; e.g. iscc /Ssigntool="signtool sign /fd sha256 /a /tr <tsa> /td sha256 $f"
+; plus SignTool=signtool below — Windows SmartScreen warns on
+; first run. That step is the publisher's, not CI's.
 ;
 ; Registry layout MUST stay in sync with
 ; crates/settings/src/install.rs (ProgIds EIRVAN.Markdown /
@@ -21,6 +32,21 @@ AppId={{EIRVAN-EDITOR}}
 AppName=EIRVAN
 AppVersion={#AppVersion}
 AppPublisher=EIRVAN
+AppPublisherURL=https://eirvan.pages.dev
+AppSupportURL=https://github.com/chankaikai/EIRVAN/issues
+AppUpdatesURL=https://github.com/chankaikai/EIRVAN/releases
+UninstallDisplayName=EIRVAN
+VersionInfoProductName=EIRVAN
+VersionInfoDescription=EIRVAN Markdown 编辑器安装程序
+; The editor binary is x64-only; refuse 32-bit Windows up front
+; instead of installing something that cannot start.
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Upgrading over a running EIRVAN: ask it to close (Restart
+; Manager) rather than failing on the locked exe; the in-app
+; updater is the normal upgrade path, this is the manual one.
+CloseApplications=yes
+RestartApplications=no
 DefaultDirName={localappdata}\Programs\EIRVAN
 DefaultGroupName=EIRVAN
 DisableProgramGroupPage=yes

@@ -108,7 +108,12 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
-  /* ---------- 最新版本号（GitHub API，失败就保持静态文案） ---------- */
+  /* ---------- 最新版本号 + 安装包直链（GitHub API，失败就保持静态文案） ----------
+     下载只推安装版：从最新 release 的资产里找
+     EIRVAN-Setup-<版本>.exe，把 GitHub 下载按钮指到它的直链；
+     裸 exe / .bsdiff 是软件内更新载荷，永不作为下载入口。
+     找不到安装包（旧 release 还没有）时保持静态 href
+     （releases/latest 页面），不给访客一个 404 直链。 */
   if (window.fetch) {
     fetch("https://api.github.com/repos/chankaikai/EIRVAN/releases/latest", {
       headers: { "Accept": "application/vnd.github+json" }
@@ -118,6 +123,27 @@ document.addEventListener("DOMContentLoaded", function () {
         var tag = data.tag_name.slice(0, 32);
         document.querySelectorAll("[data-version]").forEach(function (el) {
           el.textContent = tag;
+        });
+        var assets = Array.isArray(data.assets) ? data.assets : [];
+        var setup = null;
+        for (var i = 0; i < assets.length; i++) {
+          var asset = assets[i];
+          if (asset && typeof asset.name === "string" &&
+              /^EIRVAN-Setup-[0-9][0-9A-Za-z.+-]*\.exe$/.test(asset.name) &&
+              typeof asset.browser_download_url === "string") {
+            setup = asset.browser_download_url;
+            break;
+          }
+        }
+        if (!setup) return;
+        var parsed = null;
+        try { parsed = new URL(setup); } catch (e) { parsed = null; }
+        if (!parsed || parsed.protocol !== "https:" ||
+            parsed.hostname !== "github.com") return;
+        document.querySelectorAll("[data-download]").forEach(function (el) {
+          if ((el.getAttribute("href") || "").indexOf("github.com") !== -1) {
+            el.setAttribute("href", setup);
+          }
         });
       }).catch(function () { /* 离线或限流：不打扰 */ });
   }

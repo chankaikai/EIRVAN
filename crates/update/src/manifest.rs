@@ -81,6 +81,10 @@ pub const FEATURES: &[(&str, &str)] = &[
         "markdown_format",
         "Markdown 格式（标题/加粗/列表/对齐/链接/表格/Mermaid/公式/脚注/目录）",
     ),
+    (
+        "code_blocks",
+        "代码块（160 种语言注册表/语法高亮/补全/报错/思维导图与流程图渲染/复制代码与透明 PNG）",
+    ),
     ("word_count", "字数统计（选区/全文实时）"),
     ("device_code", "设备码（设置关于页显示/复制）"),
     (
@@ -300,6 +304,14 @@ pub const FEATURES: &[(&str, &str)] = &[
         "客服联系方式（设置「关于」/指南菜单，服务器下发）",
     ),
     ("invite_friends", "邀请好友（设置「关于」复制邀请文案）"),
+    (
+        "score_notation",
+        "乐谱（ABC 记谱/吉他六线谱/工尺谱渲染、播放、隐藏代码或谱图、复制透明 PNG、MuseScore 的 MusicXML/MIDI 导出与 MusicXML 导入）",
+    ),
+    (
+        "audio_spectrum",
+        "频谱（状态栏上方透明频谱、样式与颜色在设置「主题」→「频谱」、乐谱播放频谱动画）",
+    ),
 ];
 
 /// Features usable without an activation code: the core writing
@@ -349,6 +361,7 @@ pub const BASIC_FEATURES: &[&str] = &[
     "ribbon_pin",
     "window_controls",
     "markdown_format",
+    "code_blocks",
     "word_count",
     "device_code",
     "device_report",

@@ -27,6 +27,7 @@ eirvan-i18n = { path = "crates/i18n" }
 eirvan-plugin = { path = "crates/plugin" }
 eirvan-sync = { path = "crates/sync" }
 eirvan-ocr = { path = "crates/ocr" }
+eirvan-score = { path = "crates/score" }
 
 blake3 = "1.8"
 argon2 = "0.6"

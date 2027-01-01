@@ -247,6 +247,218 @@ pub(super) fn progress_fraction(downloaded: u64, total: u64) -> f32 {
     }
 }
 
+/// Ribbon tab-switch content pose: slides in from the side the
+/// new tab sits on (`dir` = sign of tab-order movement) with a
+/// fade; switching back retraces it.
+pub(super) fn ribbon_tab_pose(t: f32, mode: AnimationMode, dir: f32) -> (f32, f32) {
+    match mode {
+        AnimationMode::Full => (
+            dir * (1. - design::ease_out_strong(t)) * 14.,
+            design::ease_out_strong((t * 1.8).min(1.)),
+        ),
+        AnimationMode::Reduced => (0., design::ease_out_strong(t)),
+        AnimationMode::Off => (0., 1.),
+    }
+}
+
+/// Current shown-factor of an interruptible surface: where a
+/// reversal picks up from, so toggling mid-animation retraces
+/// from the present pose instead of jumping to an endpoint.
+pub(super) fn current_factor(
+    started: Option<Instant>,
+    from: f32,
+    closing: bool,
+    duration: Duration,
+) -> f32 {
+    let Some(started) = started else {
+        return if closing { 0. } else { 1. };
+    };
+    let t = (started.elapsed().as_secs_f32() / duration.as_secs_f32().max(0.001)).min(1.);
+    let eased = design::ease_out_strong(t);
+    if closing {
+        from * (1. - eased)
+    } else {
+        from + (1. - from) * eased
+    }
+}
+
+/// Duration for the remaining travel when reversing mid-flight:
+/// proportional to the distance left, floored so it never
+/// feels instant, capped at the designed duration.
+pub(super) fn remaining_duration(designed: Duration, from: f32, closing: bool) -> Duration {
+    let distance = if closing { from } else { 1. - from }.clamp(0., 1.);
+    designed.mul_f32(distance.max(0.35)).min(designed)
+}
+
+/// Ribbon body pose from a possibly mid-flight start factor
+/// (interruptible reversal): height/opacity/dy all derive from
+/// the shown factor so the path is the same either direction.
+pub(super) fn ribbon_body_pose_from(
+    t: f32,
+    mode: AnimationMode,
+    from: f32,
+    closing: bool,
+) -> (f32, f32, f32) {
+    let factor = match mode {
+        AnimationMode::Off => {
+            if closing {
+                0.
+            } else {
+                1.
+            }
+        }
+        _ => {
+            let eased = design::ease_out_strong(t);
+            if closing {
+                from * (1. - eased)
+            } else {
+                from + (1. - from) * eased
+            }
+        }
+    };
+    let dy = match mode {
+        AnimationMode::Full => -(1. - factor) * 6.,
+        _ => 0.,
+    };
+    (factor, factor.clamp(0., 1.), dy)
+}
+
+/// Sidebar pose from a mid-flight start factor (same contract
+/// as `ribbon_body_pose_from`).
+pub(super) fn sidebar_pose_from(
+    t: f32,
+    mode: AnimationMode,
+    from: f32,
+    closing: bool,
+) -> (f32, f32, f32) {
+    let factor = match mode {
+        AnimationMode::Off => {
+            if closing {
+                0.
+            } else {
+                1.
+            }
+        }
+        _ => {
+            let eased = design::ease_drawer(t);
+            if closing {
+                from * (1. - eased)
+            } else {
+                from + (1. - from) * eased
+            }
+        }
+    };
+    let offset = match mode {
+        AnimationMode::Full => (1. - factor) * 18.,
+        _ => 0.,
+    };
+    (factor, factor.clamp(0., 1.), offset)
+}
+
+/// Chrome shown-factor pose: dy/opacity from the factor, so
+/// enter and exit (and mid-flight reversals) share one path —
+/// chrome lives at the top edge, slides up to leave.
+pub(super) fn chrome_pose_from(
+    t: f32,
+    mode: AnimationMode,
+    from: f32,
+    closing: bool,
+) -> (f32, f32) {
+    let factor = match mode {
+        AnimationMode::Off => {
+            if closing {
+                0.
+            } else {
+                1.
+            }
+        }
+        _ => {
+            let eased = design::ease_out_strong(t);
+            if closing {
+                from * (1. - eased)
+            } else {
+                from + (1. - from) * eased
+            }
+        }
+    };
+    let dy = match mode {
+        AnimationMode::Full => -(1. - factor) * 12.,
+        _ => 0.,
+    };
+    (dy, factor.clamp(0., 1.))
+}
+
+/// Paired enter/exit state for the shell chrome surfaces:
+/// ribbon body, focus-mode chrome, both sidebars. Every toggle
+/// bumps the surface's sequence; an exit keeps the surface
+/// mounted (closing flag) until its timer fires, and reopening
+/// mid-exit bumps the sequence again so the pending removal is
+/// cancelled — motions are interruptible and never queue.
+pub(super) struct ChromeMotion {
+    pub focus_seq: u64,
+    /// Focus mode is on but the chrome is still sliding out
+    /// (kept mounted as an overlay until the exit lands).
+    pub chrome_exiting: bool,
+    /// Shown-factor the current chrome motion started from,
+    /// when it started, and its (possibly shortened) duration —
+    /// reversing mid-flight picks up from the present pose.
+    pub focus_from: f32,
+    pub focus_started: Option<Instant>,
+    pub focus_anim: Duration,
+    pub ribbon_seq: u64,
+    /// Ribbon body folding shut (kept mounted while it folds).
+    pub ribbon_closing: bool,
+    pub ribbon_from: f32,
+    pub ribbon_started: Option<Instant>,
+    pub ribbon_anim: Duration,
+    pub ribbon_tab_seq: u64,
+    /// Direction of the last tab switch (+1 right, -1 left).
+    pub ribbon_tab_dir: f32,
+    pub left_seq: u64,
+    pub left_closing: bool,
+    pub left_veiling: bool,
+    pub left_from: f32,
+    pub left_started: Option<Instant>,
+    pub left_anim: Duration,
+    pub right_seq: u64,
+    pub right_closing: bool,
+    pub right_veiling: bool,
+    pub right_from: f32,
+    pub right_started: Option<Instant>,
+    pub right_anim: Duration,
+}
+
+impl Default for ChromeMotion {
+    fn default() -> Self {
+        Self {
+            focus_seq: 0,
+            chrome_exiting: false,
+            focus_from: 1.,
+            focus_started: None,
+            focus_anim: Duration::from_millis(design::duration::PANEL),
+            ribbon_seq: 0,
+            ribbon_closing: false,
+            ribbon_from: 1.,
+            ribbon_started: None,
+            ribbon_anim: Duration::from_millis(design::duration::PANEL),
+            ribbon_tab_seq: 0,
+            ribbon_tab_dir: 0.,
+            left_seq: 0,
+            left_closing: false,
+            left_veiling: false,
+            left_from: 1.,
+            left_started: None,
+            left_anim: Duration::from_millis(design::duration::PANEL),
+            right_seq: 0,
+            right_closing: false,
+            right_veiling: false,
+            right_from: 1.,
+            right_started: None,
+            right_anim: Duration::from_millis(design::duration::PANEL),
+        }
+    }
+}
+
 impl EditorView {
     /// Effective animation mode: settings choice capped by the
     /// accessibility switch, forced off when the remote
@@ -349,6 +561,300 @@ impl EditorView {
                 let (dx, opacity) = drawer_pose(t, mode, distance);
                 element.ml(px(dx)).opacity(opacity)
             },
+        )
+    }
+
+    /// Ribbon body open/fold with paired motion. Reversing
+    /// mid-flight picks up from the present height factor (no
+    /// jump, no queue); folding keeps the body mounted until
+    /// the exit lands, and the removal timer checks the
+    /// sequence so a reopen always wins.
+    pub(super) fn ribbon_set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        let was_open = self.ribbon_peek || self.chrome.ribbon_closing;
+        if open == self.ribbon_peek && !self.chrome.ribbon_closing {
+            return;
+        }
+        let current = if was_open {
+            current_factor(
+                self.chrome.ribbon_started,
+                self.chrome.ribbon_from,
+                self.chrome.ribbon_closing,
+                self.chrome.ribbon_anim,
+            )
+        } else {
+            0.
+        };
+        let designed = self.motion_duration(
+            if open {
+                design::duration::PANEL
+            } else {
+                design::duration::EXIT
+            },
+            cx,
+        );
+        self.chrome.ribbon_seq += 1;
+        self.chrome.ribbon_from = current;
+        self.chrome.ribbon_started = Some(Instant::now());
+        self.chrome.ribbon_anim = remaining_duration(designed, current, !open);
+        self.chrome.ribbon_closing = !open;
+        self.ribbon_peek = open;
+        if !open {
+            let seq = self.chrome.ribbon_seq;
+            let wait = self.chrome.ribbon_anim;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.chrome.ribbon_seq == seq && this.chrome.ribbon_closing {
+                        this.chrome.ribbon_closing = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Ribbon tab switch: content slides from the new tab's
+    /// side; switching back retraces the path.
+    pub(super) fn ribbon_switch_tab(&mut self, value: RibbonTab, cx: &mut Context<Self>) {
+        let order = |tab: RibbonTab| -> i32 {
+            match tab {
+                RibbonTab::Home => 0,
+                RibbonTab::Insert => 1,
+                RibbonTab::View => 2,
+                RibbonTab::Writing => 3,
+                RibbonTab::Knowledge => 4,
+                RibbonTab::Export => 5,
+                RibbonTab::Apps => 6,
+            }
+        };
+        let dir = (order(value) - order(self.ribbon)).signum() as f32;
+        if dir != 0. {
+            self.chrome.ribbon_tab_dir = dir;
+            self.chrome.ribbon_tab_seq += 1;
+        }
+        self.ribbon = value;
+        cx.notify();
+    }
+
+    /// Focus-mode chrome pairing: entering focus keeps the
+    /// chrome mounted sliding out over the document; leaving
+    /// focus brings it back down the same path. Toggling
+    /// mid-flight reverses from the present pose.
+    pub(super) fn focus_chrome_begin(&mut self, entering: bool, cx: &mut Context<Self>) {
+        let current = current_factor(
+            self.chrome.focus_started,
+            self.chrome.focus_from,
+            self.chrome.chrome_exiting,
+            self.chrome.focus_anim,
+        );
+        // At rest with no motion in flight, entering starts
+        // fully shown and leaving starts fully hidden.
+        let current = if self.chrome.focus_started.is_none() {
+            if entering { 1. } else { 0. }
+        } else {
+            current
+        };
+        let designed = self.motion_duration(
+            if entering {
+                design::duration::EXIT
+            } else {
+                design::duration::PANEL
+            },
+            cx,
+        );
+        self.chrome.focus_seq += 1;
+        self.chrome.focus_from = current;
+        self.chrome.focus_started = Some(Instant::now());
+        self.chrome.focus_anim = remaining_duration(designed, current, entering);
+        self.chrome.chrome_exiting = entering;
+        if entering {
+            let seq = self.chrome.focus_seq;
+            let wait = self.chrome.focus_anim;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.chrome.focus_seq == seq && this.chrome.chrome_exiting {
+                        this.chrome.chrome_exiting = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Sidebar open/fold pairing. The non-dock containers
+    /// animate width/opacity from this state; in dock mode an
+    /// edge veil slides the same path as the cue (dock panel
+    /// visibility itself is gpui-component's instant toggle).
+    /// Reversing mid-flight picks up from the present factor.
+    pub(super) fn sidebar_motion_begin(&mut self, left: bool, open: bool, cx: &mut Context<Self>) {
+        let (started, from, closing, anim) = if left {
+            (
+                self.chrome.left_started,
+                self.chrome.left_from,
+                self.chrome.left_closing,
+                self.chrome.left_anim,
+            )
+        } else {
+            (
+                self.chrome.right_started,
+                self.chrome.right_from,
+                self.chrome.right_closing,
+                self.chrome.right_anim,
+            )
+        };
+        let current = if started.is_none() {
+            if open { 0. } else { 1. }
+        } else {
+            current_factor(started, from, closing, anim)
+        };
+        let designed = self.motion_duration(
+            if open {
+                design::duration::PANEL
+            } else {
+                design::duration::EXIT
+            },
+            cx,
+        );
+        let duration = remaining_duration(designed, current, !open);
+        let seq = if left {
+            self.chrome.left_seq += 1;
+            self.chrome.left_closing = !open;
+            self.chrome.left_veiling = true;
+            self.chrome.left_from = current;
+            self.chrome.left_started = Some(Instant::now());
+            self.chrome.left_anim = duration;
+            self.chrome.left_seq
+        } else {
+            self.chrome.right_seq += 1;
+            self.chrome.right_closing = !open;
+            self.chrome.right_veiling = true;
+            self.chrome.right_from = current;
+            self.chrome.right_started = Some(Instant::now());
+            self.chrome.right_anim = duration;
+            self.chrome.right_seq
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(duration).await;
+            let _ = this.update(cx, |this, cx| {
+                let current_seq = if left {
+                    this.chrome.left_seq
+                } else {
+                    this.chrome.right_seq
+                };
+                if current_seq == seq {
+                    if left {
+                        this.chrome.left_closing = false;
+                        this.chrome.left_veiling = false;
+                    } else {
+                        this.chrome.right_closing = false;
+                        this.chrome.right_veiling = false;
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Chrome entrance wrapper (title/menu/ribbon/status
+    /// returning from focus mode): slides down from the top
+    /// edge, from whatever factor a mid-exit reversal left.
+    pub(super) fn chrome_enter_wrap<E>(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        element: E,
+        from_bottom: bool,
+        cx: &App,
+    ) -> gpui::AnyElement
+    where
+        E: IntoElement + 'static,
+    {
+        let mode = self.motion_mode(cx);
+        let from = self.chrome.focus_from;
+        div()
+            .flex_none()
+            .w_full()
+            .child(element)
+            .with_animation(
+                id,
+                gpui::Animation::new(self.chrome.focus_anim),
+                move |element, t| {
+                    let (dy, opacity) = chrome_pose_from(t, mode, from, false);
+                    // Bottom chrome (status bar) rises from its
+                    // own edge instead of dropping from the top.
+                    let dy = if from_bottom { -dy } else { dy };
+                    element.mt(px(dy)).opacity(opacity)
+                },
+            )
+            .into_any_element()
+    }
+
+    /// Dock-mode sidebar cue: a soft edge strip sliding the
+    /// same path the sidebar travels (from its own edge on
+    /// open, back to it on fold), paired with the non-dock
+    /// containers' width animation. The dock tree's own panel
+    /// visibility is gpui-component's instant toggle; this veil
+    /// is the honest motion layer the app owns there.
+    pub(super) fn sidebar_veil(&self, left: bool, cx: &App) -> Option<gpui::AnyElement> {
+        let (veiling, closing, from, seq, anim) = if left {
+            (
+                self.chrome.left_veiling,
+                self.chrome.left_closing,
+                self.chrome.left_from,
+                self.chrome.left_seq,
+                self.chrome.left_anim,
+            )
+        } else {
+            (
+                self.chrome.right_veiling,
+                self.chrome.right_closing,
+                self.chrome.right_from,
+                self.chrome.right_seq,
+                self.chrome.right_anim,
+            )
+        };
+        if !veiling {
+            return None;
+        }
+        let mode = self.motion_mode(cx);
+        let strip = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(14.))
+            .bg(cx.theme().primary.opacity(0.16));
+        let strip = if left {
+            strip.left_0()
+        } else {
+            strip.right_0()
+        };
+        Some(
+            strip
+                .with_animation(
+                    (
+                        if left {
+                            "sidebar-veil-left"
+                        } else {
+                            "sidebar-veil-right"
+                        },
+                        seq as usize * 2 + closing as usize,
+                    ),
+                    gpui::Animation::new(anim),
+                    move |element, t| {
+                        let (factor, opacity, offset) = sidebar_pose_from(t, mode, from, closing);
+                        let _ = factor;
+                        if left {
+                            element.ml(px(-offset)).opacity(opacity)
+                        } else {
+                            element.mr(px(-offset)).opacity(opacity)
+                        }
+                    },
+                )
+                .into_any_element(),
         )
     }
 
@@ -521,6 +1027,41 @@ impl EditorView {
         }
     }
 
+    /// Dismisses the update popup with its exit leg: slide back
+    /// out to the right (the entrance path reversed, faster),
+    /// then record the dismissal. Installing mid-exit cancels it
+    /// via the generation bump in the DownloadUpdate dispatch.
+    pub(super) fn dismiss_update_popup(&mut self, cx: &mut Context<Self>) {
+        if self.shared.update_popup_closing.get() {
+            return;
+        }
+        self.shared.update_popup_closing.set(true);
+        let generation = self.shared.update_popup_gen.get() + 1;
+        self.shared.update_popup_gen.set(generation);
+        let dismissed = match self.shared.online.read(cx).phase() {
+            UpdatePhase::Available { version, .. } => version,
+            _ => "ready".to_owned(),
+        };
+        let duration = self.motion_duration(design::duration::EXIT, cx);
+        self.shared.notify_all(cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(duration).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.shared.update_popup_gen.get() == generation
+                    && this.shared.update_popup_closing.get()
+                {
+                    this.shared.update_popup_closing.set(false);
+                    *this.shared.update_popup_dismissed.borrow_mut() = Some(dismissed);
+                    this.shared.update_notes_open.set(false);
+                    this.shared.notify_all(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Update popup （更新右下角弹窗）: appears on its own when a
     /// new version is found — 静默安装 (download + install in the
     /// background, restart whenever) / 等会更新 (dismiss for this
@@ -542,7 +1083,8 @@ impl EditorView {
                     {
                         return None;
                     }
-                    let notes_body = if self.shared.update_notes_open.get() {
+                    let notes_open = self.shared.update_notes_open.get();
+                    let notes_body = if notes_open {
                         div()
                             .id("update-popup-notes")
                             .max_h(px(180.))
@@ -561,6 +1103,29 @@ impl EditorView {
                         .text_color(cx.theme().muted_foreground)
                         .child(t("新版本已经准备好，可以在后台静默安装，装好后重启生效，不打断你写东西。"))
                         .into_any_element()
+                    };
+                    // Expand/collapse are a pair: notes rise in
+                    // when opened, the summary settles back when
+                    // closed — same fade+rise, keyed by generation
+                    // so rapid toggling interrupts cleanly.
+                    let notes_body = {
+                        let mode = self.motion_mode(cx);
+                        div()
+                            .with_animation(
+                                (
+                                    "update-popup-notes-motion",
+                                    self.shared.update_notes_gen.get() as usize,
+                                ),
+                                gpui::Animation::new(
+                                    self.motion_duration(design::duration::MENU, cx),
+                                ),
+                                move |element, t| {
+                                    let (dy, opacity) = menu_pose(t, mode);
+                                    element.mt(px(dy)).opacity(opacity)
+                                },
+                            )
+                            .child(notes_body)
+                            .into_any_element()
                     };
                     (
                         format!("available-{version}"),
@@ -693,10 +1258,31 @@ impl EditorView {
             .when(!actions.is_empty(), |this| {
                 this.child(h_flex().gap_2().flex_wrap().children(actions))
             });
-        Some(
-            self.slide_motion(format!("update-popup-{key}"), card, cx)
+        if self.shared.update_popup_closing.get() {
+            // Exit: the entrance path reversed (back out to the
+            // right), faster — dismiss_update_popup unmounts it
+            // when the leg lands.
+            let mode = self.motion_mode(cx);
+            Some(
+                card.with_animation(
+                    (
+                        "update-popup-exit",
+                        self.shared.update_popup_gen.get() as usize,
+                    ),
+                    gpui::Animation::new(self.motion_duration(design::duration::EXIT, cx)),
+                    move |element, t| {
+                        let (dx, opacity) = slide_pose(1. - t, mode, 40.);
+                        element.ml(px(dx)).opacity(opacity)
+                    },
+                )
                 .into_any_element(),
-        )
+            )
+        } else {
+            Some(
+                self.slide_motion(format!("update-popup-{key}"), card, cx)
+                    .into_any_element(),
+            )
+        }
     }
 
     /// Download progress bar with a smoothly widening fill.
@@ -1034,6 +1620,72 @@ mod tests {
             assert_eq!(drawer_pose(1., mode, -320.), (0., 1.));
         }
         assert_eq!(menu_pose(0.5, AnimationMode::Off), (0., 1.));
+    }
+
+    #[test]
+    fn chrome_poses_are_paired_and_land_at_rest() {
+        for mode in [AnimationMode::Full, AnimationMode::Reduced] {
+            // Entrance lands at rest; exit ends gone, same path.
+            assert_eq!(chrome_pose_from(1., mode, 0., false), (0., 1.));
+            let (dy, opacity) = chrome_pose_from(1., mode, 1., true);
+            assert_eq!(opacity, 0.);
+            assert!(dy <= 0., "exit slides up, dy {dy}");
+            // Ribbon open/fold are mirror paths.
+            assert_eq!(ribbon_body_pose_from(1., mode, 0., false).0, 1.);
+            assert_eq!(ribbon_body_pose_from(1., mode, 1., true).0, 0.);
+            assert_eq!(ribbon_body_pose_from(0., mode, 1., true).0, 1.);
+            // Sidebar open/fold mirror; tab slide direction flips.
+            assert_eq!(sidebar_pose_from(1., mode, 0., false).0, 1.);
+            assert_eq!(sidebar_pose_from(1., mode, 1., true).0, 0.);
+            let (right, _) = ribbon_tab_pose(0., mode, 1.);
+            let (left, _) = ribbon_tab_pose(0., mode, -1.);
+            assert_eq!(right, -left);
+            assert_eq!(ribbon_tab_pose(1., mode, 1.), (0., 1.));
+            // No overshoot: factors stay in [0, 1] throughout.
+            for step in 0..=10 {
+                let t = step as f32 / 10.;
+                for closing in [false, true] {
+                    let (h, opacity, _) = ribbon_body_pose_from(t, mode, 0.5, closing);
+                    assert!((0. ..=1.).contains(&h) && (0. ..=1.).contains(&opacity));
+                    let (w, opacity, _) = sidebar_pose_from(t, mode, 0.5, closing);
+                    assert!((0. ..=1.).contains(&w) && (0. ..=1.).contains(&opacity));
+                }
+            }
+        }
+        assert_eq!(
+            ribbon_body_pose_from(0.5, AnimationMode::Off, 0., false),
+            (1., 1., 0.)
+        );
+        assert_eq!(
+            ribbon_body_pose_from(0.5, AnimationMode::Off, 1., true),
+            (0., 0., 0.)
+        );
+        assert_eq!(
+            chrome_pose_from(0.5, AnimationMode::Off, 0., false),
+            (0., 1.)
+        );
+    }
+
+    #[test]
+    fn interruptible_poses_pick_up_mid_flight() {
+        // Reversal start factor is the pose at t=0, rest at t=1.
+        for mode in [AnimationMode::Full, AnimationMode::Reduced] {
+            assert_eq!(ribbon_body_pose_from(0., mode, 0.4, false).0, 0.4);
+            assert_eq!(ribbon_body_pose_from(0., mode, 0.4, true).0, 0.4);
+            assert_eq!(ribbon_body_pose_from(1., mode, 0.4, false).0, 1.);
+            assert_eq!(ribbon_body_pose_from(1., mode, 0.4, true).0, 0.);
+            assert_eq!(sidebar_pose_from(0., mode, 0.7, true).0, 0.7);
+            assert_eq!(chrome_pose_from(1., mode, 0.3, false), (0., 1.));
+            assert_eq!(chrome_pose_from(1., mode, 0.3, true).1, 0.);
+        }
+        // Remaining duration shrinks with distance left.
+        let designed = Duration::from_millis(220);
+        assert!(remaining_duration(designed, 0.9, false) < designed);
+        assert_eq!(remaining_duration(designed, 0., false), designed);
+        assert!(remaining_duration(designed, 1., false) >= Duration::from_millis(70));
+        // No motion started: factor is the rest state.
+        assert_eq!(current_factor(None, 0.5, false, designed), 1.);
+        assert_eq!(current_factor(None, 0.5, true, designed), 0.);
     }
 
     #[test]
