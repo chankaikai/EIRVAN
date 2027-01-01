@@ -2611,7 +2611,7 @@ mod tests {
         assert!(clean.account_avatar_hash.is_none());
         assert!(clean.entry_visibility.is_none());
         assert!(clean.account_username.is_empty());
-        assert_eq!(EntryVisibility::default().is_default(), true);
+        assert!(EntryVisibility::default().is_default());
         let partial: EntryVisibility =
             serde_json::from_value(serde_json::json!({"show_login": false})).unwrap();
         assert!(!partial.show_login && partial.show_register && partial.show_activation);
