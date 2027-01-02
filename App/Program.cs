@@ -5,7 +5,7 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 
-namespace MdStudio;
+namespace Droping;
 
 public class App : Application
 {
@@ -13,10 +13,11 @@ public class App : Application
     {
         RequestedThemeVariant = ThemeVariant.Light;
         Styles.Add(new FluentTheme());
-        Styles.Add(new StyleInclude(new Uri("avares://MdStudio/"))
+        Styles.Add(new StyleInclude(new Uri("avares://Droping/"))
         {
             Source = new Uri("avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml")
         });
+        Styles.Add(Theme.Styles());
     }
 
     public override void OnFrameworkInitializationCompleted()

@@ -3,9 +3,9 @@ using Avalonia.Media;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
-using MdStudio.Core;
+using Droping.Core;
 
-namespace MdStudio;
+namespace Droping;
 
 public class CompletionItem(Suggestion s, int rank) : ICompletionData
 {

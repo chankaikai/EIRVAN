@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace MdStudio.Core;
+namespace Droping.Core;
 
 public enum SymbolKind { Local, Class, Function, Builtin, Keyword }
 public record Suggestion(string Text, SymbolKind Kind);

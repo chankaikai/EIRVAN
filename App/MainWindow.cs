@@ -1,195 +1,169 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
-using AvaloniaEdit;
-using AvaloniaEdit.CodeCompletion;
-using AvaloniaEdit.TextMate;
-using MdStudio.Core;
-using TextMateSharp.Grammars;
+using Droping.Core;
 
-namespace MdStudio;
+namespace Droping;
 
 public class MainWindow : Window
 {
-    record Heading(int Line, string Title) { public override string ToString() => Title; }
+    record Heading(BlockView View, string Title) { public override string ToString() => Title; }
 
-    readonly TextEditor _editor = new();
-    readonly ListBox _outline = new();
-    readonly DocumentModel _model = new();
-    readonly CompletionEngine _completion =
-        CompletionEngine.LoadFile(Path.Combine(AppContext.BaseDirectory, "languages.json"));
-    readonly MarkerHider _hider;
-    CompletionWindow? _popup;
+    public DocumentView Document { get; }
+    readonly ListBox _outline = new() { Background = Brushes.Transparent, FontSize = 13 };
     string? _path;
+    string _saved = "";
+    bool _closing;
 
-    const string Welcome = "# 欢迎使用 MdStudio\n\n直接输入 **Markdown**，离开这一行后标记会*自动隐藏*。\n\n- 支持 `行内代码`\n- Ctrl+O 打开，Ctrl+S 保存\n\n> 在下面的代码块里输入几个字母试试补全\n\n```python\ndef load_users():\n    return []\n\n\n```\n";
+    const string Welcome = "# 欢迎使用 Droping\n\n直接打字就行。输入 **加粗** 或 *斜体* 后，符号会立即变成样式。\n\n## 快捷输入\n\n- 行首输入 # 加空格得到标题，- 加空格得到列表\n- 输入三个反引号后回车得到代码框\n\n> Ctrl+B 加粗，Ctrl+I 斜体，Ctrl+Enter 跳出代码框\n\n```python\ndef load_users():\n    return []\n```\n";
 
     public MainWindow()
     {
-        Title = "MdStudio";
-        Width = 1100;
-        Height = 760;
-        FontFamily = Palette.Ui;
+        Width = 1120;
+        Height = 780;
+        FontFamily = Theme.Ui;
         Background = Brushes.White;
-
-        _editor.FontFamily = Palette.Ui;
-        _editor.FontSize = 16;
-        _editor.Foreground = Palette.Text;
-        _editor.Background = Brushes.White;
-        _editor.WordWrap = true;
-        _editor.ShowLineNumbers = false;
-        _editor.Padding = new Thickness(48, 32);
-        _editor.Options.ConvertTabsToSpaces = true;
-        _editor.Options.IndentationSize = 4;
-
-        // TextMate 的 Markdown 语法自带代码块内嵌语言高亮
-        var registry = new RegistryOptions(ThemeName.LightPlus);
-        var textMate = _editor.InstallTextMate(registry);
-        textMate.SetGrammar(registry.GetScopeByLanguageId(registry.GetLanguageByExtension(".md").Id));
-
-        _hider = new MarkerHider(_model);
-        var view = _editor.TextArea.TextView;
-        view.LineTransformers.Add(new MarkdownColorizer(_model));
-        view.ElementGenerators.Add(_hider);
-        view.BackgroundRenderers.Add(new BlockBackground(_model));
-
-        _editor.TextChanged += (_, _) => Refresh();
-        _editor.TextArea.Caret.PositionChanged += (_, _) =>
+        Document = new DocumentView(CompletionEngine.LoadFile(Path.Combine(AppContext.BaseDirectory, "languages.json")))
         {
-            if (_hider.CaretLine == _editor.TextArea.Caret.Line) return;
-            _hider.CaretLine = _editor.TextArea.Caret.Line;
-            view.Redraw();
+            MaxWidth = 760, Margin = new Thickness(48, 24, 48, 160)
         };
-        _editor.TextArea.TextEntered += OnTextEntered;
 
-        _outline.Background = Brushes.Transparent;
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
+        void Tool(string label, Action action) => toolbar.Children.Add(Theme.PlainButton(label, action));
+        Tool("正文", () => Document.SetKind(BlockKind.Paragraph));
+        Tool("标题 1", () => Document.SetKind(BlockKind.Heading, 1));
+        Tool("标题 2", () => Document.SetKind(BlockKind.Heading, 2));
+        Tool("列表", () => Document.SetKind(BlockKind.Bullet));
+        Tool("编号", () => Document.SetKind(BlockKind.Ordered));
+        Tool("待办", () => Document.SetKind(BlockKind.Todo));
+        Tool("引用", () => Document.SetKind(BlockKind.Quote));
+        Tool("代码框", () => Document.SetKind(BlockKind.Code));
+        Tool("打开", () => Run(Open));
+        Tool("保存", () => Run(Save));
+
+        var bar = new Border
+        {
+            Child = toolbar, Padding = new Thickness(8), BorderBrush = Theme.Separator, BorderThickness = new Thickness(0, 0, 0, 1)
+        };
+        var main = new DockPanel();
+        DockPanel.SetDock(bar, Avalonia.Controls.Dock.Top);
+        main.Children.Add(bar);
+        main.Children.Add(new ScrollViewer { Content = Document });
+
+        var title = new TextBlock { Text = "大纲", FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Theme.Secondary, Margin = new Thickness(12, 16, 0, 8) };
+        var side = new DockPanel { Margin = new Thickness(8, 0) };
+        DockPanel.SetDock(title, Avalonia.Controls.Dock.Top);
+        side.Children.Add(title);
+        side.Children.Add(_outline);
         _outline.SelectionChanged += (_, _) =>
         {
-            if (_outline.SelectedItem is not Heading h) return;
-            _editor.TextArea.Caret.Line = h.Line;
-            _editor.TextArea.Caret.Column = 1;
-            _editor.ScrollToLine(h.Line);
-            _editor.TextArea.Focus();
+            if (_outline.SelectedItem is Heading h) h.View.Focus(0);
         };
 
-        var sidebar = new DockPanel { Margin = new Thickness(8) };
-        var label = new TextBlock
-        {
-            Text = "大纲", FontSize = 12, FontWeight = FontWeight.SemiBold,
-            Foreground = Palette.Secondary, Margin = new Thickness(12, 12, 0, 8)
-        };
-        DockPanel.SetDock(label, Avalonia.Controls.Dock.Top);
-        sidebar.Children.Add(label);
-        sidebar.Children.Add(_outline);
-
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("230,1,*") };
-        var side = new Border { Background = Palette.Sidebar, Child = sidebar };
-        var splitter = new GridSplitter { Background = Palette.InlineBack, ResizeDirection = GridResizeDirection.Columns };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("232,1,*") };
+        grid.Children.Add(new Border { Background = Theme.Sidebar, Child = side });
+        var splitter = new GridSplitter { Background = Theme.Separator, ResizeDirection = GridResizeDirection.Columns };
         Grid.SetColumn(splitter, 1);
-        Grid.SetColumn(_editor, 2);
-        grid.Children.Add(side);
+        Grid.SetColumn(main, 2);
         grid.Children.Add(splitter);
-        grid.Children.Add(_editor);
+        grid.Children.Add(main);
         Content = grid;
 
-        _editor.Text = Welcome;
+        Document.Changed += Refresh;
+        Document.Load(Welcome);
+        _saved = Document.Markdown;
         Refresh();
     }
 
+    bool Dirty => Document.Markdown != _saved;
+
     void Refresh()
     {
-        _model.Update(_editor.Document);
-        var headings = new List<Heading>();
-        for (int i = 0; i < _model.Lines.Count; i++)
-        {
-            var info = _model.Lines[i];
-            if (info.Kind != LineKind.Heading) continue;
-            var text = _editor.Document.GetText(_editor.Document.GetLineByNumber(i + 1));
-            headings.Add(new Heading(i + 1, new string(' ', (info.Level - 1) * 3) + text.Substring(info.Prefix)));
-        }
+        Title = $"{(_path == null ? "未命名" : Path.GetFileName(_path))}{(Dirty ? " — 已编辑" : "")}";
+        var headings = Document.Views.Where(v => v.Block.Kind == BlockKind.Heading)
+            .Select(v => new Heading(v, new string(' ', (v.Block.Level - 1) * 3) + v.Block.Text)).ToList();
         _outline.ItemsSource = headings;
-        _editor.TextArea.TextView.Redraw();
     }
 
-    void OnTextEntered(object? sender, TextInputEventArgs e)
+    async void Run(Func<System.Threading.Tasks.Task> action)
     {
-        if (string.IsNullOrEmpty(e.Text) || !(char.IsLetterOrDigit(e.Text[0]) || e.Text[0] == '_'))
+        try { await action(); }
+        catch (Exception ex) { Title = $"文件操作失败：{ex.Message}"; }
+    }
+
+    static FilePickerFileType[] Types => new[] { new FilePickerFileType("Markdown") { Patterns = new[] { "*.md", "*.markdown" } } };
+
+    async System.Threading.Tasks.Task Open()
+    {
+        if (Dirty && !await Confirm("当前文档有未保存的修改", "打开其他文件会丢掉这些修改。", "丢弃并打开")) return;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { FileTypeFilter = Types });
+        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+        var text = await File.ReadAllTextAsync(path);
+        _path = path;
+        Document.BaseDirectory = Path.GetDirectoryName(path) ?? "";
+        Document.Load(text);
+        _saved = Document.Markdown;
+        Refresh();
+    }
+
+    async System.Threading.Tasks.Task Save()
+    {
+        var path = _path;
+        if (path == null)
         {
-            _popup?.Close();
-            return;
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { DefaultExtension = "md", FileTypeChoices = Types });
+            path = file?.TryGetLocalPath();
+            if (path == null) return;
         }
-        if (_popup != null) return;
-        // 等文档和解析结果更新后再取候选
-        Dispatcher.UIThread.Post(ShowCompletion);
+        var text = Document.Markdown;
+        await File.WriteAllTextAsync(path, text);
+        _path = path;
+        _saved = text;
+        Refresh();
     }
 
-    void ShowCompletion()
+    async System.Threading.Tasks.Task<bool> Confirm(string heading, string detail, string action)
     {
-        if (_popup != null) return;
-        var doc = _editor.Document;
-        int caret = _editor.CaretOffset;
-        var line = doc.GetLineByOffset(caret);
-        var info = _model.At(line.LineNumber);
-        if (info.Kind != LineKind.Code) return;
-
-        // 只把当前代码块的内容交给补全
-        int first = info.FenceLine + 2, last = line.LineNumber;
-        while (last < _model.Lines.Count && _model.At(last + 1).Kind == LineKind.Code) last++;
-        int start = doc.GetLineByNumber(first).Offset;
-        var code = doc.GetText(start, doc.GetLineByNumber(last).EndOffset - start);
-
-        var suggestions = _completion.Suggest(info.Language, code, caret - start);
-        if (suggestions.Count == 0) return;
-
-        _popup = new CompletionWindow(_editor.TextArea)
+        var dialog = new Window
         {
-            StartOffset = caret - CompletionEngine.PrefixAt(code, caret - start).Length
+            Width = 340, SizeToContent = SizeToContent.Height, CanResize = false, Title = "",
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Brushes.White, FontFamily = Theme.Ui
         };
-        for (int i = 0; i < suggestions.Count; i++)
-            _popup.CompletionList.CompletionData.Add(new CompletionItem(suggestions[i], i));
-        _popup.Closed += (_, _) => _popup = null;
-        _popup.Show();
-        _popup.CompletionList.SelectItem(CompletionEngine.PrefixAt(code, caret - start));
+        var panel = new StackPanel { Margin = new Thickness(24), Spacing = 8 };
+        panel.Children.Add(new TextBlock { Text = heading, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = detail, Foreground = Theme.Secondary, FontSize = 13, TextWrapping = TextWrapping.Wrap });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Margin = new Thickness(0, 12, 0, 0) };
+        buttons.Children.Add(Theme.PlainButton("取消", () => dialog.Close(false)));
+        var confirm = Theme.PlainButton(action, () => dialog.Close(true));
+        confirm.Foreground = Brush.Parse("#FF3B30");
+        buttons.Children.Add(confirm);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        return await dialog.ShowDialog<bool>(this);
     }
 
-    protected override async void OnKeyDown(KeyEventArgs e)
+    protected override async void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (_closing || !Dirty) return;
+        e.Cancel = true;
+        if (!await Confirm("要关闭而不保存吗？", "未保存的修改会丢失。", "不保存")) return;
+        _closing = true;
+        Close();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.Key is not (Key.O or Key.S)) return;
+        if (e.KeyModifiers != KeyModifiers.Control || e.Key is not (Key.O or Key.S)) return;
         e.Handled = true;
-        try
-        {
-            var types = new[] { new FilePickerFileType("Markdown") { Patterns = new[] { "*.md", "*.markdown" } } };
-            if (e.Key == Key.O)
-            {
-                var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { FileTypeFilter = types });
-                if (files.Count == 0 || files[0].TryGetLocalPath() is not { } opened) return;
-                _editor.Text = await File.ReadAllTextAsync(opened);
-                _path = opened;
-            }
-            else
-            {
-                if (_path == null)
-                {
-                    var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-                        { DefaultExtension = "md", FileTypeChoices = types });
-                    _path = file?.TryGetLocalPath();
-                    if (_path == null) return;
-                }
-                await File.WriteAllTextAsync(_path, _editor.Text);
-            }
-            Title = $"{Path.GetFileName(_path)} — MdStudio";
-        }
-        catch (Exception ex)
-        {
-            Title = $"文件操作失败：{ex.Message}";
-        }
+        Run(e.Key == Key.O ? Open : Save);
     }
 }
