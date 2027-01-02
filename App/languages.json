@@ -1,0 +1,156 @@
+{
+ "python": {
+  "aliases": [
+   "py"
+  ],
+  "keywords": "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case",
+  "functions": "abs all any bin bool bytes callable chr dict dir divmod enumerate filter float format frozenset getattr hasattr hash hex id input int isinstance issubclass iter len list map max min next object oct open ord pow print property range repr reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip append extend insert remove items keys values split join strip replace startswith endswith",
+  "classes": "Exception ValueError TypeError KeyError IndexError RuntimeError Path Counter defaultdict deque datetime dataclass",
+  "ignoreCase": false
+ },
+ "javascript": {
+  "aliases": [
+   "js",
+   "jsx",
+   "node"
+  ],
+  "keywords": "await async break case catch class const continue debugger default delete do else export extends false finally for function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while with yield",
+  "functions": "console log error parseInt parseFloat setTimeout setInterval clearTimeout fetch require map filter reduce forEach find findIndex includes push pop shift splice slice concat join split replace stringify parse then",
+  "classes": "Array Object String Number Boolean Math JSON Promise Map Set Date RegExp Error Symbol document window",
+  "ignoreCase": false
+ },
+ "typescript": {
+  "aliases": [
+   "ts",
+   "tsx"
+  ],
+  "keywords": "abstract any as async await boolean break case catch class const continue declare default do else enum export extends false finally for function if implements import in infer instanceof interface is keyof let namespace never new null number of private protected public readonly return satisfies static string super switch this throw true try type typeof undefined unknown var void while yield",
+  "functions": "console log map filter reduce forEach find includes push splice slice join split stringify parse then",
+  "classes": "Array Promise Map Set Record Partial Required Readonly Pick Omit ReturnType Date Error",
+  "ignoreCase": false
+ },
+ "java": {
+  "aliases": [],
+  "keywords": "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new null package private protected public record return short static super switch synchronized this throw throws transient true false try var void volatile while yield",
+  "functions": "println printf format length size add get put remove contains equals hashCode toString valueOf parseInt stream map filter collect sorted",
+  "classes": "System String Integer Long Double Boolean Math List ArrayList LinkedList Map HashMap TreeMap Set HashSet Optional Stream Collectors Arrays Collections StringBuilder Scanner Thread Exception RuntimeException",
+  "ignoreCase": false
+ },
+ "c": {
+  "aliases": [
+   "h"
+  ],
+  "keywords": "auto break case char const continue default do double else enum extern float for goto if inline int long register return short signed sizeof static struct switch typedef union unsigned void volatile while include define ifdef ifndef endif",
+  "functions": "printf scanf fprintf sprintf snprintf puts getchar fopen fclose fread fwrite fgets malloc calloc realloc free memcpy memset strlen strcpy strncpy strcmp strcat atoi exit qsort",
+  "classes": "FILE size_t NULL EOF",
+  "ignoreCase": false
+ },
+ "cpp": {
+  "aliases": [
+   "c++",
+   "cc",
+   "cxx",
+   "hpp"
+  ],
+  "keywords": "alignas auto bool break case catch char class concept const consteval constexpr continue decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept nullptr operator private protected public requires return short signed sizeof static static_cast struct switch template this throw true try typedef typename union unsigned using virtual void volatile while include",
+  "functions": "cout cin cerr endl move forward make_unique make_shared sort find begin end push_back emplace_back size empty insert erase",
+  "classes": "std string string_view vector array map unordered_map set unordered_set pair tuple optional variant unique_ptr shared_ptr thread mutex exception",
+  "ignoreCase": false
+ },
+ "csharp": {
+  "aliases": [
+   "cs",
+   "c#"
+  ],
+  "keywords": "abstract as async await base bool break byte case catch char class const continue decimal default delegate do double else enum event explicit false finally fixed float for foreach if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly record ref return sbyte sealed short sizeof static string struct switch this throw true try typeof uint ulong unsafe ushort using var virtual void volatile while yield",
+  "functions": "WriteLine ReadLine ToString Parse TryParse Add Remove Contains Where Select OrderBy GroupBy ToList ToArray FirstOrDefault",
+  "classes": "Console Math String List Dictionary HashSet Queue Stack Task Enumerable StringBuilder DateTime Guid File Path Exception",
+  "ignoreCase": false
+ },
+ "go": {
+  "aliases": [
+   "golang"
+  ],
+  "keywords": "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var true false nil iota",
+  "functions": "append cap clear close complex copy delete imag len make max min new panic print println real recover Println Printf Sprintf Errorf",
+  "classes": "fmt os io strings strconv time sync context errors http json string int int64 float64 bool byte rune error any",
+  "ignoreCase": false
+ },
+ "rust": {
+  "aliases": [
+   "rs"
+  ],
+  "keywords": "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while",
+  "functions": "println format eprintln vec panic assert assert_eq unwrap expect iter map filter collect push pop len insert get clone to_string into from",
+  "classes": "String Vec Option Some None Result Ok Err Box Rc Arc HashMap HashSet BTreeMap RefCell Mutex",
+  "ignoreCase": false
+ },
+ "sql": {
+  "aliases": [
+   "mysql",
+   "postgresql",
+   "postgres",
+   "sqlite",
+   "tsql"
+  ],
+  "keywords": "SELECT FROM WHERE INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE ALTER DROP INDEX VIEW JOIN INNER LEFT RIGHT FULL OUTER CROSS ON GROUP BY ORDER HAVING LIMIT OFFSET UNION ALL DISTINCT AS AND OR NOT NULL IS IN EXISTS BETWEEN LIKE CASE WHEN THEN ELSE END PRIMARY KEY FOREIGN REFERENCES UNIQUE DEFAULT CHECK CONSTRAINT BEGIN COMMIT ROLLBACK WITH ASC DESC",
+  "functions": "COUNT SUM AVG MIN MAX COALESCE NULLIF CAST CONCAT SUBSTRING TRIM UPPER LOWER LENGTH ROUND NOW ROW_NUMBER RANK DENSE_RANK",
+  "classes": "INT INTEGER BIGINT DECIMAL NUMERIC VARCHAR CHAR TEXT DATE TIME TIMESTAMP BOOLEAN",
+  "ignoreCase": true
+ },
+ "kotlin": {
+  "aliases": [
+   "kt",
+   "kts"
+  ],
+  "keywords": "as break class continue do else false for fun if in interface is null object package return super this throw true try typealias val var when while data sealed override private public suspend companion",
+  "functions": "println print listOf mutableListOf mapOf setOf map filter forEach let apply also run",
+  "classes": "String Int Long Double Boolean List Map Set Pair Unit Any",
+  "ignoreCase": false
+ },
+ "swift": {
+  "aliases": [],
+  "keywords": "actor as async await break case catch class continue default defer do else enum extension false for func guard if import in init let nil private protocol public repeat return self static struct switch throw throws true try var where while",
+  "functions": "print map filter reduce forEach append count contains",
+  "classes": "String Int Double Bool Array Dictionary Set Optional Result Task",
+  "ignoreCase": false
+ },
+ "php": {
+  "aliases": [],
+  "keywords": "abstract and array as break case catch class clone const continue declare default do echo else elseif enum extends final finally fn for foreach function global if implements interface isset match namespace new or private protected public readonly require return static switch throw trait try use var while yield",
+  "functions": "count strlen str_replace explode implode in_array array_map array_filter array_merge json_encode json_decode var_dump",
+  "classes": "Exception DateTime PDO Closure",
+  "ignoreCase": false
+ },
+ "ruby": {
+  "aliases": [
+   "rb"
+  ],
+  "keywords": "alias and begin break case class def defined do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield",
+  "functions": "puts print require require_relative attr_accessor attr_reader each map select reduce include",
+  "classes": "String Integer Float Array Hash Symbol Range Proc StandardError",
+  "ignoreCase": false
+ },
+ "shellscript": {
+  "aliases": [
+   "bash",
+   "sh",
+   "shell",
+   "zsh"
+  ],
+  "keywords": "if then else elif fi for while until do done case esac in function select local export readonly return break continue",
+  "functions": "echo printf read cd pwd test source exit shift eval exec trap grep sed awk find",
+  "classes": "",
+  "ignoreCase": false
+ },
+ "powershell": {
+  "aliases": [
+   "ps1",
+   "pwsh"
+  ],
+  "keywords": "begin break catch class continue do else elseif end enum exit filter finally for foreach function if in param process return switch throw trap try until using while",
+  "functions": "Write-Host Write-Output Get-ChildItem Get-Content Set-Content Where-Object ForEach-Object Select-Object",
+  "classes": "",
+  "ignoreCase": false
+ }
+}
