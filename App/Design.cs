@@ -7,7 +7,7 @@ using Avalonia.Styling;
 namespace Droping;
 
 /// <summary>按苹果人机界面指南取值：系统色、文字层级、8 点栅格。</summary>
-public static class Theme
+public static class Design
 {
     public static readonly IBrush Label = Brush.Parse("#1D1D1F");
     public static readonly IBrush Secondary = Brush.Parse("#6E6E73");

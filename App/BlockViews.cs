@@ -38,14 +38,14 @@ public abstract class BlockView : Border
         if (Editor == null) return;
         Editor.TextArea.Focus();
         Editor.CaretOffset = Math.Clamp(caret < 0 ? Editor.Document.TextLength : caret, 0, Editor.Document.TextLength);
-        BringIntoView();
+        this.BringIntoView();
     }
 
     protected TextEditor CreateEditor(string text, FontFamily font, double size, bool wrap)
     {
         var editor = new TextEditor
         {
-            FontFamily = font, FontSize = size, Foreground = Theme.Label, Background = Brushes.Transparent,
+            FontFamily = font, FontSize = size, Foreground = Design.Label, Background = Brushes.Transparent,
             WordWrap = wrap, ShowLineNumbers = false,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollBarVisibility = wrap ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto,
@@ -83,9 +83,9 @@ public class TextBlockView : BlockView
     {
         bool heading = block.Kind == BlockKind.Heading;
         double size = heading ? Sizes[block.Level - 1] : 16;
-        Editor = CreateEditor(block.Text, Theme.Ui, size, wrap: true);
+        Editor = CreateEditor(block.Text, Design.Ui, size, wrap: true);
         if (heading) Editor.FontWeight = FontWeight.SemiBold;
-        if (block.Kind == BlockKind.Quote) Editor.Foreground = Theme.Secondary;
+        if (block.Kind == BlockKind.Quote) Editor.Foreground = Design.Secondary;
         Editor.TextArea.TextView.LineTransformers.Add(new SpanColorizer(block));
 
         Editor.Document.Changed += OnChanged;
@@ -108,7 +108,7 @@ public class TextBlockView : BlockView
         Margin = new Thickness(block.Indent * 24, heading ? 16 : block.IsList ? 2 : 6, 0, heading ? 4 : block.IsList ? 2 : 6);
         if (block.Kind == BlockKind.Quote)
         {
-            BorderBrush = Theme.Separator;
+            BorderBrush = Design.Separator;
             BorderThickness = new Thickness(3, 0, 0, 0);
             Padding = new Thickness(16, 0, 0, 0);
         }
@@ -116,7 +116,7 @@ public class TextBlockView : BlockView
 
     static Control Marker(string text) => new TextBlock
     {
-        Text = text, Foreground = Theme.Secondary, FontSize = 16, MinWidth = 24,
+        Text = text, Foreground = Design.Secondary, FontSize = 16, MinWidth = 24,
         VerticalAlignment = VerticalAlignment.Top
     };
 
@@ -217,12 +217,12 @@ public class TextBlockView : BlockView
                 ChangeLinePart(from, to, e =>
                 {
                     var face = e.TextRunProperties.Typeface;
-                    var family = span.Style.HasFlag(Style.Code) ? Theme.Mono : face.FontFamily;
+                    var family = span.Style.HasFlag(Style.Code) ? Design.Mono : face.FontFamily;
                     e.TextRunProperties.SetTypeface(new Typeface(family,
                         span.Style.HasFlag(Style.Italic) ? FontStyle.Italic : face.Style,
                         span.Style.HasFlag(Style.Bold) ? FontWeight.Bold : face.Weight));
-                    if (span.Style.HasFlag(Style.Code)) e.TextRunProperties.SetBackgroundBrush(Theme.Hover);
-                    if (span.Url != null) e.TextRunProperties.SetForegroundBrush(Theme.Accent);
+                    if (span.Style.HasFlag(Style.Code)) e.TextRunProperties.SetBackgroundBrush(Design.Hover);
+                    if (span.Url != null) e.TextRunProperties.SetForegroundBrush(Design.Accent);
                     if (span.Style.HasFlag(Style.Strike)) e.TextRunProperties.SetTextDecorations(TextDecorations.Strikethrough);
                     else if (span.Url != null) e.TextRunProperties.SetTextDecorations(TextDecorations.Underline);
                 });
@@ -240,9 +240,9 @@ public class CodeBlockView : BlockView
 
     public CodeBlockView(DocumentView owner, Block block) : base(owner, block)
     {
-        Editor = CreateEditor(block.Text, Theme.Mono, 14, wrap: false);
+        Editor = CreateEditor(block.Text, Design.Mono, 14, wrap: false);
         Editor.ShowLineNumbers = true;
-        Editor.LineNumbersForeground = Theme.Tertiary;
+        Editor.LineNumbersForeground = Design.Tertiary;
         Editor.Document.Changed += (_, _) =>
         {
             Block.Text = Editor.Document.Text;
@@ -272,7 +272,7 @@ public class CodeBlockView : BlockView
         panel.Children.Add(header);
         panel.Children.Add(new Border { Child = Editor, Padding = new Thickness(12, 0, 12, 12) });
         Child = panel;
-        Background = Theme.Fill;
+        Background = Design.Fill;
         CornerRadius = new CornerRadius(10);
         Margin = new Thickness(0, 10);
     }
@@ -343,13 +343,13 @@ public class StaticBlockView : BlockView
         Margin = new Thickness(0, 10);
         Child = block.Kind switch
         {
-            BlockKind.Divider => new Border { Height = 1, Background = Theme.Separator, Margin = new Thickness(0, 8) },
+            BlockKind.Divider => new Border { Height = 1, Background = Design.Separator, Margin = new Thickness(0, 8) },
             BlockKind.Image => Picture(),
             BlockKind.Table => Table(),
             _ => new Border
             {
-                Background = Theme.Fill, CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 10),
-                Child = new TextBlock { Text = "这部分内容暂不支持编辑，保存时原样保留", Foreground = Theme.Secondary, FontSize = 13 }
+                Background = Design.Fill, CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 10),
+                Child = new TextBlock { Text = "这部分内容暂不支持编辑，保存时原样保留", Foreground = Design.Secondary, FontSize = 13 }
             }
         };
     }
@@ -363,7 +363,7 @@ public class StaticBlockView : BlockView
                 return new Image { Source = new Bitmap(path), MaxHeight = 480, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
         }
         catch (Exception) { /* 图片损坏时显示占位文字 */ }
-        return new TextBlock { Text = $"图片无法显示：{(Block.Text.Length > 0 ? Block.Text : Path.GetFileName(Block.Url))}", Foreground = Theme.Secondary };
+        return new TextBlock { Text = $"图片无法显示：{(Block.Text.Length > 0 ? Block.Text : Path.GetFileName(Block.Url))}", Foreground = Design.Secondary };
     }
 
     Control Table()
@@ -393,12 +393,12 @@ public class StaticBlockView : BlockView
                     row[column] = Inline.Serialize(now, new());
                     Owner.NotifyChanged();
                 };
-                var border = new Border { Child = cell, BorderBrush = Theme.Separator, BorderThickness = new Thickness(0, 0, c < columns - 1 ? 1 : 0, r < Block.Rows.Count - 1 ? 1 : 0) };
+                var border = new Border { Child = cell, BorderBrush = Design.Separator, BorderThickness = new Thickness(0, 0, c < columns - 1 ? 1 : 0, r < Block.Rows.Count - 1 ? 1 : 0) };
                 Grid.SetRow(border, r);
                 Grid.SetColumn(border, c);
                 grid.Children.Add(border);
             }
         }
-        return new Border { Child = grid, BorderBrush = Theme.Separator, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) };
+        return new Border { Child = grid, BorderBrush = Design.Separator, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) };
     }
 }

@@ -17,7 +17,7 @@ public class App : Application
         {
             Source = new Uri("avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml")
         });
-        Styles.Add(Theme.Styles());
+        Styles.Add(Design.Styles());
     }
 
     public override void OnFrameworkInitializationCompleted()

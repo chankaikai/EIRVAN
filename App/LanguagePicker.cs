@@ -21,7 +21,7 @@ public class LanguagePicker : Button
     public LanguagePicker()
     {
         Background = Brushes.Transparent;
-        Foreground = Theme.Secondary;
+        Foreground = Design.Secondary;
         FontSize = 12;
         Padding = new Thickness(8, 3);
         CornerRadius = new CornerRadius(6);
