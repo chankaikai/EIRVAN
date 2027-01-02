@@ -194,6 +194,21 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_undo_walks_back_never_ping_pongs() {
+        let mut stack = DocUndo::new();
+        stack.snapshot("a", 1, None, true, 0);
+        stack.snapshot("ab", 2, None, true, 1_000);
+        stack.snapshot("abc", 3, None, true, 2_000);
+        assert_eq!(stack.undo(entry("abcd")).unwrap().text, "abc");
+        assert_eq!(stack.undo(entry("abc")).unwrap().text, "ab");
+        assert_eq!(stack.undo(entry("ab")).unwrap().text, "a");
+        assert!(stack.undo(entry("a")).is_none());
+        // Only redo brings text forward again.
+        assert_eq!(stack.redo(entry("a")).unwrap().text, "ab");
+        assert_eq!(stack.redo(entry("ab")).unwrap().text, "abc");
+    }
+
+    #[test]
     fn step_detection() {
         assert!(!change_is_step("hello", "helloo"));
         assert!(!change_is_step("hello", "hell"));

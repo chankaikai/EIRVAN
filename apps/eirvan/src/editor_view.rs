@@ -3464,6 +3464,9 @@ pub struct EditorView {
     pomodoro_float_seq: u64,
     /// Per-tab undo stacks (see eirvan_document::undo).
     doc_undo: std::collections::HashMap<u64, eirvan_document::undo::DocUndo>,
+    /// Dedupes the input Undo action + Ctrl+Z key handler
+    /// both firing for one press.
+    last_doc_undo_ms: u64,
     clip_open: bool,
     clip_running: bool,
     clip_url_input: Entity<InputState>,
@@ -4956,6 +4959,7 @@ impl EditorView {
             pomodoro_floating: false,
             pomodoro_float_seq: 0,
             doc_undo: std::collections::HashMap::new(),
+            last_doc_undo_ms: 0,
             clip_open: false,
             clip_running: false,
             clip_url_input,
@@ -11567,6 +11571,24 @@ impl EditorView {
         );
     }
 
+    fn undo_shortcut_active(&self, window: &Window, cx: &Context<Self>) -> bool {
+        !self.folder_active
+            && !self.settings_open
+            && self.active_search.is_none()
+            && self.find_replace.is_none()
+            && !self.theme_store_open
+            && self.calendar.is_none()
+            && !self.clip_open
+            && (self.tab().preview_editing.is_some()
+                || self
+                    .tab()
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+                || self.tab().mode == Mode::Preview)
+    }
+
     pub(super) fn doc_undo_redo(
         &mut self,
         undo: bool,
@@ -11577,6 +11599,11 @@ impl EditorView {
             self.report(t("先打开一个文档再撤销"), cx);
             return;
         }
+        let now = Self::undo_now_ms();
+        if now.saturating_sub(self.last_doc_undo_ms) < 80 {
+            return;
+        }
+        self.last_doc_undo_ms = now;
         let tab_id = self.tab().id;
         let current = eirvan_document::undo::UndoEntry {
             text: self.tab().session.text().to_owned(),
@@ -11746,6 +11773,25 @@ impl EditorView {
         )
     }
 
+    /// Scroll the editing block into view ONLY when it is
+    /// actually outside the viewport. Unconditional
+    /// scroll_to_reveal_item on every keystroke re-anchored the
+    /// list so the block bottom sat at the viewport bottom:
+    /// the caret visibly jumped a large chunk down while
+    /// typing and snapped back after (user screenshots).
+    fn reveal_block_if_needed(&self, index: usize, window: &Window) {
+        let list = &self.tab().preview_list;
+        let viewport_h = window.bounds().size.height.as_f32();
+        match list.bounds_for_item(index) {
+            Some(bounds)
+                if bounds.top().as_f32() >= 0. && bounds.bottom().as_f32() <= viewport_h =>
+            {
+                // Already fully visible: do not touch scroll.
+            }
+            _ => list.scroll_to_reveal_item(index),
+        }
+    }
+
     /// Puts the preview caret into one paragraph, pure
     /// WYSIWYG: the paragraph stays in place and the caret lands
     /// in its display text — no Markdown syntax characters are
@@ -11787,7 +11833,7 @@ impl EditorView {
         self.tab_mut().preview_editing = Some(index);
         self.tab_mut().preview_edit_insert = insert;
         if index < self.tab().preview_items.get() {
-            self.tab().preview_list.scroll_to_reveal_item(index);
+            self.reveal_block_if_needed(index, window);
         }
         let editor = self.block_editor.clone();
         // Live syntax highlighting inside a code block, by its
@@ -11986,6 +12032,83 @@ impl EditorView {
             editor.set_value(text, window, cx);
         });
         self.tab_mut().preview_editing = Some(index - 1);
+        self.tab_mut().preview_edit_insert = false;
+        let markup = wysiwyg::HiddenMarkup::parse(&merged);
+        let display = markup.display().to_owned();
+        let caret = markup.source_to_display(junction);
+        self.preview_markup = Some(markup);
+        let editor = self.block_editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_value(display, window, cx);
+            editor.set_selected_range(caret..caret, cx);
+            editor.focus(window, cx);
+        });
+        cx.notify();
+        true
+    }
+
+    /// Delete at the very end of a preview paragraph: enter
+    /// the next block (structural blocks keep their framing —
+    /// Delete used to flatten the callout below into a
+    /// `│ ● 注意` text segment) or merge a plain next
+    /// paragraph up. Empty paragraph / insert slot: Delete
+    /// moves into the next block's start.
+    fn merge_preview_block_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.tab().preview_editing else {
+            return false;
+        };
+        if self.editor_locked(cx) {
+            return false;
+        }
+        let selection = self.block_editor.read(cx).selected_range();
+        let value_len = self.block_editor.read(cx).value().len();
+        if selection.start != value_len || selection.end != value_len {
+            return false;
+        }
+        let blocks = self.tab().session.blocks();
+        let next_index = if self.tab().preview_edit_insert {
+            index
+        } else {
+            index + 1
+        };
+        let Some(next) = blocks.get(next_index) else {
+            return false;
+        };
+        let next_source = next.text.trim_end().to_owned();
+        let next_is_plain = matches!(
+            markdown_preview::classify(next_source.trim()),
+            markdown_preview::BlockKind::Plain | markdown_preview::BlockKind::TaskList
+        ) && !wysiwyg::is_structural_block(&next_source);
+        let current_empty = self.block_editor.read(cx).value().trim().is_empty();
+        if current_empty || !next_is_plain {
+            self.start_block_edit(next_index, Some(0), window, cx);
+            cx.notify();
+            return true;
+        }
+        // Plain next paragraph merges up into this one.
+        let Some(markup) = self.preview_markup.as_ref() else {
+            return false;
+        };
+        let merged = format!("{}{}", markup.source(), next_source);
+        let junction = markup.source().len();
+        self.doc_snapshot(true, cx);
+        let mut text = String::new();
+        for (at, block) in self.tab().session.blocks().iter().enumerate() {
+            if at == index {
+                text.push_str(&merged);
+                text.push_str("\n\n");
+            } else if at == next_index {
+                continue;
+            } else {
+                text.push_str(&block.text);
+            }
+        }
+        self.tab_mut().session.set_text(&text);
+        let editor = self.tab().editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_value(text, window, cx);
+        });
+        self.tab_mut().preview_editing = Some(index);
         self.tab_mut().preview_edit_insert = false;
         let markup = wysiwyg::HiddenMarkup::parse(&merged);
         let display = markup.display().to_owned();
@@ -12200,7 +12323,14 @@ impl EditorView {
         // edge must scroll the editing block into view
         // (it never did — text ran off the window).
         if let Some(editing) = self.tab().preview_editing {
-            self.tab().preview_list.scroll_to_reveal_item(editing);
+            // Invalidate the editing item's cached height: the
+            // textarea auto-grows per keystroke and a stale
+            // measured height left the caret floating far
+            // below the text until the next layout pass.
+            if editing < self.tab().preview_items.get() {
+                self.tab().preview_list.splice(editing..editing + 1, 1);
+            }
+            self.reveal_block_if_needed(editing, window);
         }
         cx.notify();
     }
@@ -30883,6 +31013,25 @@ impl Render for EditorView {
                     cx,
                 )
             }))
+            .capture_action(cx.listener(|this, _: &TextUndo, window, cx| {
+                // The textarea/source editor's native undo and
+                // the document undo both fired on Ctrl+Z: one
+                // press undid, the next native step re-applied
+                // the text (undo/redo ping-pong). Document undo
+                // owns the shortcut while editing the document.
+                if this.undo_shortcut_active(window, cx) {
+                    this.dispatch(Command::UndoDoc, window, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &TextRedo, window, cx| {
+                if this.undo_shortcut_active(window, cx) {
+                    this.dispatch(Command::RedoDoc, window, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
             .capture_action(cx.listener(|this, action: &InputEnter, window, cx| {
                 // Plain Enter only: Shift/Ctrl+Enter keep
                 // their newline/submit meaning.
@@ -30915,6 +31064,16 @@ impl Render for EditorView {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 // WYSIWYG paragraph merge: backspace at a preview
                 // paragraph's start joins it to the previous one.
+                if event.keystroke.key.as_str() == "delete"
+                    && !event.keystroke.modifiers.control
+                    && !event.keystroke.modifiers.alt
+                    && !event.keystroke.modifiers.platform
+                    && this.merge_preview_block_forward(window, cx)
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 if event.keystroke.key.as_str() == "backspace"
                     && !event.keystroke.modifiers.control
                     && !event.keystroke.modifiers.alt
@@ -30943,21 +31102,7 @@ impl Render for EditorView {
                 if event.keystroke.modifiers.control
                     && !event.keystroke.modifiers.alt
                     && matches!(event.keystroke.key.as_str(), "z" | "y")
-                    && !this.folder_active
-                    && !this.settings_open
-                    && this.active_search.is_none()
-                    && this.find_replace.is_none()
-                    && !this.theme_store_open
-                    && this.calendar.is_none()
-                    && !this.clip_open
-                    && (this.tab().preview_editing.is_some()
-                        || this
-                            .tab()
-                            .editor
-                            .read(cx)
-                            .focus_handle(cx)
-                            .is_focused(window)
-                        || this.tab().mode == Mode::Preview)
+                    && this.undo_shortcut_active(window, cx)
                 {
                     let command = if event.keystroke.key.as_str() == "z"
                         && !event.keystroke.modifiers.shift

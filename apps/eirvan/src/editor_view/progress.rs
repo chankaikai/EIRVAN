@@ -147,7 +147,6 @@ impl EditorView {
             .relative()
             .flex_none()
             .h(px(12.))
-            .mx_2()
             .cursor_pointer()
             .child(
                 // Track + mint fill (3px, centred in the hit area).
@@ -225,14 +224,21 @@ impl EditorView {
                     }),
             );
         }
+        // Percent sits in a fixed-width slot flush with the
+        // track's right end, inside the tab strip's padding —
+        // it used to float at the document area's far edge,
+        // reading as a stray element at 0%.
         h_flex()
             .flex_none()
             .items_center()
+            .px_2()
             .child(div().flex_1().min_w_0().child(bar))
             .child(
                 div()
                     .flex_none()
-                    .pr_2()
+                    .w(px(40.))
+                    .pl_2()
+                    .text_right()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(format!("{percent}%")),

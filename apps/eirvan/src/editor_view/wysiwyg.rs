@@ -158,6 +158,9 @@ struct Builder<'a> {
     fence_body: bool,
     fence_lead: bool,
     fence_trail: bool,
+    /// Block is a callout card: quote bars are card framing,
+    /// not text — showing `│` while editing leaked structure.
+    callout: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -174,6 +177,12 @@ impl<'a> Builder<'a> {
             fence_body: false,
             fence_lead: false,
             fence_trail: false,
+            callout: source.lines().any(|line| {
+                let line = line.trim_start();
+                line.strip_prefix('>')
+                    .map(str::trim_start)
+                    .is_some_and(|rest| rest.starts_with("[!") && rest.contains(']'))
+            }),
         }
     }
 
@@ -205,6 +214,16 @@ impl<'a> Builder<'a> {
         seg.fence_body = self.fence_body;
         seg.fence_lead = self.fence_lead;
         seg.fence_trail = self.fence_trail;
+        self.segs.push(seg);
+    }
+
+    /// Empty text segment (empty quote/callout body line):
+    /// typing at its display position must land in THIS line
+    /// with its prefix, not fuse into the previous line.
+    fn empty_text(&mut self, at: usize) {
+        let start = self.at();
+        let mut seg = Seg::plain(SegKind::Text, at..at, start..start);
+        seg.line_prefix = self.line_prefix.clone();
         self.segs.push(seg);
     }
 
@@ -474,7 +493,9 @@ impl HiddenMarkup {
                 && !seg.display.is_empty()
         });
         let next = self.segs.iter().enumerate().find(|(_, seg)| {
-            seg.kind == SegKind::Text && seg.display.start >= at && !seg.display.is_empty()
+            seg.kind == SegKind::Text
+                && seg.display.start >= at
+                && (!seg.display.is_empty() || seg.line_prefix.is_some())
         });
         // At a line start, or right after a fixed glyph (bullet /
         // checkbox / quote bar / cell tab), typing belongs to the
@@ -542,6 +563,24 @@ impl HiddenMarkup {
         let fenced = first_trimmed.starts_with("```")
             || first_trimmed.starts_with("~~~")
             || first_trimmed.starts_with("$$");
+        // Enter in an empty paragraph: keep the blank lines as
+        // the display so the caret visibly moves down (it used
+        // to hit the trim-empty branch and vanish — dead key).
+        if new_display.trim().is_empty()
+            && new_display.contains('\n')
+            && self.display.trim().is_empty()
+            && !fenced
+        {
+            let source = new_display.to_owned();
+            let caret = floor_boundary(new_display, caret.min(new_display.len()));
+            *self = Self::parse(&source);
+            return DisplayEdit {
+                display: source.clone(),
+                display_caret: caret,
+                source_caret: caret,
+                source,
+            };
+        }
         if new_display.trim().is_empty() && !(fenced && !new_display.is_empty()) {
             // A fenced block stays a (now empty) fenced block:
             // deleting all code must not delete the block itself
@@ -1350,7 +1389,7 @@ fn parse_line(builder: &mut Builder, line: Range<usize>) {
             let after = at + 1;
             let with_space = source[after..line.end].starts_with(' ');
             let end = if with_space { after + 1 } else { after };
-            builder.fixed(at..end, "│ ", false);
+            builder.fixed(at..end, if builder.callout { "" } else { "│ " }, false);
             prefix.push_str(&source[at..end]);
             at = end;
             let spaces =
@@ -1379,6 +1418,10 @@ fn parse_line_content(builder: &mut Builder, range: Range<usize>, indent: usize)
     let source = builder.source;
     let text = &source[range.clone()];
     let quote_prefix = builder.line_prefix.clone().unwrap_or_default();
+    if range.is_empty() {
+        builder.empty_text(range.start);
+        return;
+    }
 
     // Callout marker `[!note]` / `[!note] 自定义标题`: shows
     // as a card title chip, never raw syntax, while editing
@@ -2307,6 +2350,17 @@ mod tests {
         assert!(sim.source().ends_with("新段"), "{}", sim.source());
         assert!(sim.source().starts_with("第一行\n\n"), "{}", sim.source());
 
+        // Enter in an empty paragraph moves the caret down,
+        // repeatedly, and typing lands on the fresh line.
+        let mut sim = Sim::new("");
+        sim.enter();
+        assert_eq!(sim.display, "\n");
+        assert_eq!(sim.caret, 1);
+        sim.enter();
+        assert_eq!(sim.caret, 2);
+        sim.type_text("下");
+        assert!(sim.source().ends_with("下"), "{}", sim.source());
+
         // Empty document typing + Enter.
         let mut sim = Sim::new("");
         sim.type_text("你好");
@@ -2552,6 +2606,10 @@ mod tests {
             markup.display()
         );
         assert!(!markup.display().contains("[!"), "{}", markup.display());
+        assert!(!markup.display().contains('│'), "{}", markup.display());
+        assert_eq!(markup.display(), "● 总结\n正文");
+        // Plain quote keeps its bar.
+        assert_eq!(display("> 引用"), "│ 引用");
     }
 
     #[test]

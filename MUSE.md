@@ -1499,3 +1499,16 @@
   display 末尾，否则列表回车后光标落在新 bullet 前、
   打字进标记前。打字后 scroll_to_reveal_item 跟随
   光标。IME 组合中不许 apply_block_edit 改写编辑器。
+- 打字光标下跳（2027-01-02 用户截图）：每键无条件
+  scroll_to_reveal_item 会把编辑块底对齐视口底，页面
+  大幅下跳又收回；只能在块确实在视口外时 reveal
+  （reveal_block_if_needed）。编辑项高度缓存每键失效
+  （splice），否则 auto_grow 新高度与旧测量不一致、
+  光标浮在文字下方。空段回车不许被 trim-empty 吃掉，
+  空行本身就是 display。提示卡编辑态不露 │ 前缀
+  （卡框即结构），空引用/卡体行必须有空文本段承接
+  打字，否则续行文字并进上一行。Delete 在段末进
+  下一块/合并普通段，不许把结构块拍扁成带前缀文字。
+  Ctrl+Z 必须拦截输入框原生 Undo action 与文档撤销
+  二选一（原生+文档双触发=撤销重做横跳），且同一按
+  压的 action 与 key handler 去重。
