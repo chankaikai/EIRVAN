@@ -452,6 +452,32 @@ fn highlight_to_mark(text: &str) -> String {
 /// The rendered content of one preview block (without the block
 /// frame / click-to-edit handling, which stays in preview_pane).
 #[allow(clippy::too_many_arguments)]
+/// A single newline inside a plain paragraph is a line the
+/// user typed with Enter; Markdown renders it as a space,
+/// so clicking into the paragraph (editor shows the lines)
+/// changed the layout and clicking out merged them back.
+/// Render soft breaks as hard breaks so preview and editor
+/// agree line for line. Structural lines (list/quote/table/
+/// fence/heading) are left alone.
+pub(super) fn soft_breaks_to_hard(text: &str) -> String {
+    let structural = text.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with(['>', '#', '|'])
+            || line.starts_with("```")
+            || line.starts_with("~~~")
+            || ["- ", "* ", "+ "].iter().any(|m| line.starts_with(m))
+            || (line.bytes().take_while(|b| b.is_ascii_digit()).count() > 0
+                && line
+                    .trim_start_matches(|c: char| c.is_ascii_digit())
+                    .starts_with(". "))
+    });
+    if structural || !text.contains('\n') {
+        return text.to_owned();
+    }
+    text.replace('\n', "  \n")
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn block_content(
     kind: &BlockKind,
     trimmed: &str,
@@ -518,7 +544,9 @@ pub(super) fn block_content(
             let color = gpui::rgb(
                 u32::from_str_radix(color_hex.trim_start_matches('#'), 16).unwrap_or(0x57606a),
             );
-            let text = eirvan_document::knowledge::wiki_links_to_markdown(&highlight_to_mark(body));
+            let text = eirvan_document::knowledge::wiki_links_to_markdown(&highlight_to_mark(
+                &soft_breaks_to_hard(body),
+            ));
             div()
                 .rounded(px(design::radius::CARD))
                 .border_1()
@@ -637,8 +665,9 @@ pub(super) fn block_content(
             // eirvan-wiki: scheme; clicks route back through
             // dispatch (wiki_links switch), other links open in
             // the system browser as before.
-            let text =
-                eirvan_document::knowledge::wiki_links_to_markdown(&highlight_to_mark(trimmed));
+            let text = eirvan_document::knowledge::wiki_links_to_markdown(&highlight_to_mark(
+                &soft_breaks_to_hard(trimmed),
+            ));
             TextView::markdown(("preview-text", index), text)
                 .image_source(move |uri| resolver(uri))
                 .on_link_click(move |url, _, window, cx| {
@@ -1536,6 +1565,19 @@ mod tests {
             parse_image_block("[![Safaris](https://x.test/a.jpg)](https://x.test/page)"),
             Some(("Safaris".to_owned(), "https://x.test/a.jpg".to_owned(), 100))
         );
+    }
+
+    #[test]
+    fn soft_breaks_render_as_typed_lines() {
+        // User repro: multi-line paragraph must not merge
+        // when rendered, nor change when clicked into.
+        let text = "我我我 w 我我\n我w w\n我\nw我";
+        assert_eq!(
+            soft_breaks_to_hard(text),
+            "我我我 w 我我  \n我w w  \n我  \nw我"
+        );
+        assert_eq!(soft_breaks_to_hard("- 甲\n- 乙"), "- 甲\n- 乙");
+        assert_eq!(soft_breaks_to_hard("单行"), "单行");
     }
 
     #[test]

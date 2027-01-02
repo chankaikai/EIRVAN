@@ -1491,3 +1491,11 @@
   置 false，否则空 tab 组留白面板；schedule_drawer_
   hide 被 seq 取消时若该侧仍 desired 关闭必须照样
   隐藏。图标列固定 40px，番茄钟角标不撑宽。
+- 打字基本逻辑（2027-01-02 用户发火+实机证据）：
+  普通段落回车=段落分隔（空行），单换行软回车渲染
+  成空格就是「回车后回到一行」；已有软换行段落渲染
+  按硬换行（soft_breaks_to_hard）与编辑段行行一致，
+  点进点出排版不变。source_to_display 块末必须映射
+  display 末尾，否则列表回车后光标落在新 bullet 前、
+  打字进标记前。打字后 scroll_to_reveal_item 跟随
+  光标。IME 组合中不许 apply_block_edit 改写编辑器。

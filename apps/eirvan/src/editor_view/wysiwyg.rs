@@ -430,6 +430,13 @@ impl HiddenMarkup {
     /// position they fold to.
     pub(super) fn source_to_display(&self, at: usize) -> usize {
         let at = floor_boundary(&self.source, at.min(self.source.len()));
+        if at >= self.source.len() {
+            // End of block is end of display — mapping it to
+            // the last glyph segment's start put the caret
+            // before the new list bullet after Enter, so the
+            // next characters landed before the marker.
+            return self.display.len();
+        }
         for (index, seg) in self.segs.iter().enumerate() {
             if at < seg.source.start {
                 return seg.display.start;
@@ -792,6 +799,24 @@ fn transform_insert(seg: &Seg, inserted: &str) -> String {
     let mut text = inserted.to_owned();
     if seg.heading && text.starts_with('\n') && !text.starts_with("\n\n") {
         text.insert(1, '\n');
+    }
+    if seg.line_prefix.is_none() && !seg.heading && !seg.fence_body {
+        // Plain paragraph: Enter is a paragraph break
+        // (Typora/Word), i.e. a blank line in Markdown. A
+        // single newline is a soft break that renders back
+        // as a space — the user's "回车后又回到一行".
+        // Existing blank lines stay single paragraph breaks.
+        let mut out = String::with_capacity(text.len() + 4);
+        let mut chars = text.chars().peekable();
+        let mut prev = None;
+        while let Some(ch) = chars.next() {
+            out.push(ch);
+            if ch == '\n' && prev != Some('\n') && chars.peek().is_none_or(|next| *next != '\n') {
+                out.push('\n');
+            }
+            prev = Some(ch);
+        }
+        text = out;
     }
     if let Some(prefix) = &seg.line_prefix {
         // Single newlines start a sibling line with the same
@@ -2254,6 +2279,80 @@ mod tests {
         fn source(&self) -> &str {
             self.markup.source()
         }
+    }
+
+    #[test]
+    fn typing_basics_enter_caret_and_paste_audit() {
+        // Mid-text Enter splits into two paragraphs (blank
+        // line), never a soft break that renders as a space.
+        let mut sim = Sim::new("甲乙丙");
+        sim.caret = "甲".len();
+        sim.enter();
+        assert_eq!(sim.source(), "甲\n\n乙丙");
+        assert_eq!(sim.display, "甲\n\n乙丙");
+        assert_eq!(sim.caret, "甲\n\n".len());
+        sim.type_text("丁");
+        assert_eq!(sim.source(), "甲\n\n丁乙丙");
+
+        // Continuous Enter: caret keeps moving down, each
+        // Enter adds a paragraph break, typing lands below.
+        let mut sim = Sim::new("第一行");
+        let mut last_caret = sim.caret;
+        for _ in 0..3 {
+            sim.enter();
+            assert!(sim.caret > last_caret, "caret stuck at {}", sim.caret);
+            last_caret = sim.caret;
+        }
+        sim.type_text("新段");
+        assert!(sim.source().ends_with("新段"), "{}", sim.source());
+        assert!(sim.source().starts_with("第一行\n\n"), "{}", sim.source());
+
+        // Empty document typing + Enter.
+        let mut sim = Sim::new("");
+        sim.type_text("你好");
+        sim.enter();
+        sim.type_text("世界");
+        assert_eq!(sim.source(), "你好\n\n世界");
+
+        // Heading Enter -> new paragraph; list/quote/callout
+        // Enter repeats structure; table Enter -> <br>.
+        let mut sim = Sim::new("## 标题");
+        sim.enter();
+        sim.type_text("正文");
+        assert_eq!(sim.source(), "## 标题\n\n正文");
+        let mut sim = Sim::new("- 苹果");
+        sim.enter();
+        assert_eq!(sim.display, "• 苹果\n• ");
+        assert_eq!(sim.caret, sim.display.len());
+        sim.type_text("香蕉");
+        assert_eq!(sim.source(), "- 苹果\n- 香蕉");
+        let mut sim = Sim::new("> [!summary]\n> 内容");
+        sim.enter();
+        sim.type_text("第二行");
+        assert_eq!(sim.source(), "> [!summary]\n> 内容\n> 第二行");
+
+        // Selection replacement: select 乙丙, type 丁.
+        let mut sim = Sim::new("甲乙丙");
+        let mut next = sim.display.clone();
+        next.replace_range("甲".len().., "丁");
+        sim.apply(next, "甲丁".len());
+        assert_eq!(sim.source(), "甲丁");
+        assert_eq!(sim.caret, "甲丁".len());
+
+        // Paste multi-line into a paragraph: lines become
+        // paragraphs, caret after the paste.
+        let mut sim = Sim::new("前");
+        let next = format!("{}粘贴一\n粘贴二\n粘贴三", sim.display);
+        let caret = next.len();
+        sim.apply(next, caret);
+        assert_eq!(sim.source(), "前粘贴一\n\n粘贴二\n\n粘贴三");
+
+        // Backspace/Delete around a paragraph break rejoins.
+        let mut sim = Sim::new("甲\n\n乙");
+        sim.caret = "甲\n\n".len();
+        sim.backspace();
+        sim.backspace();
+        assert_eq!(sim.source(), "甲乙");
     }
 
     #[test]

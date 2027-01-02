@@ -12010,6 +12010,12 @@ impl EditorView {
         if self.editor_locked(cx) {
             return;
         }
+        // IME composition in flight: rewriting the editor
+        // value mid-composition breaks candidate input. The
+        // commit fires another Change, which applies then.
+        if self.block_editor.read(cx).is_composing() {
+            return;
+        }
         // A change event from a session owned by another tab
         // must not write that tab's block into this document.
         if self.preview_markup_tab != Some(self.tab().id) {
@@ -12189,6 +12195,12 @@ impl EditorView {
             // already reflects the new source.
             self.tab_mut().preview_editing = Some(index);
             self.tab_mut().preview_edit_insert = false;
+        }
+        // Caret-follow scrolling: typing past the viewport
+        // edge must scroll the editing block into view
+        // (it never did — text ran off the window).
+        if let Some(editing) = self.tab().preview_editing {
+            self.tab().preview_list.scroll_to_reveal_item(editing);
         }
         cx.notify();
     }
