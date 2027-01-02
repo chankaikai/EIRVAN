@@ -383,6 +383,7 @@ impl EditorView {
         if self.tab().session.text() == text {
             return;
         }
+        self.doc_snapshot(false, cx);
         self.tab_mut().session.set_text(text);
         self.tab_mut().preview_editing = None;
         self.preview_markup = None;

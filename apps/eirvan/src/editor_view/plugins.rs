@@ -263,6 +263,9 @@ impl EditorView {
     }
 
     fn apply_plugin_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().session.text() != text {
+            self.doc_snapshot(true, cx);
+        }
         self.tab_mut().session.set_text(&text);
         let editor = self.tab().editor.clone();
         editor.update(cx, |editor, cx| editor.set_value(text, window, cx));

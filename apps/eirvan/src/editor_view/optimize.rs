@@ -436,6 +436,7 @@ impl EditorView {
             .ghost()
             .small()
             .flex_none()
+            .min_w(px(56.))
             .label(if on { t("开") } else { t("关") })
             .selected(on)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -443,9 +444,10 @@ impl EditorView {
             }))
     }
 
-    /// The one settings-row layout (drawer width 480px):
-    /// title+description on the left, wrapping inside a
-    /// flex_1 column that never shrinks below 220px; the
+    /// The one settings-row layout: title+description on the
+    /// left, wrapping inside a flex_1 column (min 160px so a
+    /// narrow drawer wraps the control below instead of
+    /// squeezing text); the
     /// control sits in a fixed right-hand column (flex_none,
     /// min 96px, right-aligned so toggles line up). When the
     /// drawer is narrower than text+control, flex_wrap drops
@@ -467,7 +469,7 @@ impl EditorView {
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w(px(220.))
+                    .min_w(px(160.))
                     .child(div().text_sm().child(label))
                     .child(
                         div()

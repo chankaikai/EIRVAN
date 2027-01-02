@@ -1172,7 +1172,12 @@ impl EditorView {
 
     pub(super) fn templates_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let state = self.templates_panel.as_ref()?;
-        let mut list = v_flex().id("template-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("template-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, (title, category, _, is_user)) in state.items.iter().enumerate() {
             let title = title.clone();
             let category = category.clone();
@@ -1388,7 +1393,12 @@ impl EditorView {
         let state = self.full_search_panel.as_ref()?;
         let all_docs = state.all_docs;
         let highlight = cx.theme().primary.opacity(0.35);
-        let mut list = v_flex().id("full-search-hits").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("full-search-hits")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (hit_index, hit) in state.hits.iter().enumerate() {
             list = list.child(
                 div()
@@ -1522,7 +1532,12 @@ impl EditorView {
             return None;
         }
         let entries = self.shared.settings().recent_edits;
-        let mut list = v_flex().id("recent-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("recent-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, (path, at)) in entries.iter().enumerate() {
             let path_buf = PathBuf::from(path);
             let name = path_buf
@@ -1697,7 +1712,12 @@ impl EditorView {
             return None;
         }
         let entries = self.favorite_entries();
-        let mut list = v_flex().id("favorites-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("favorites-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, (path, is_dir, pinned)) in entries.iter().enumerate() {
             let name = path
                 .file_name()
@@ -1877,7 +1897,12 @@ impl EditorView {
         };
         let mut body = v_flex().gap_2();
         if state.rows.is_empty() {
-            let mut list = v_flex().id("split-candidates").gap_1().overflow_y_scroll();
+            let mut list = v_flex()
+                .id("split-candidates")
+                .gap_1()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
             for (index, (path, label)) in state.candidates.iter().enumerate() {
                 let target = path.clone();
                 list = list.child(
@@ -1913,7 +1938,11 @@ impl EditorView {
                 list.into_any_element()
             });
         } else {
-            let mut rows = v_flex().id("split-rows").overflow_y_scroll();
+            let mut rows = v_flex()
+                .id("split-rows")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
             for row in state.rows.iter().take(600) {
                 let (left_bg, right_bg) = match row.kind {
                     DiffKind::Same => (cx.theme().popover, cx.theme().popover),

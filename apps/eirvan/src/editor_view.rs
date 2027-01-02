@@ -24,8 +24,8 @@ use eirvan_update_ui::{RestartRequested, UpdateCenter, UpdatePhase};
 use eirvan_vault_crypto::UnlockedFolder;
 
 use crate::dock_panels::{
-    LayoutFile, PanelHost, PanelKind, PanelMemory, default_layout_path, extract_panel_memories,
-    merge_panel_memories,
+    LayoutFile, PanelHost, PanelKind, PanelMemory, clamp_sidebar_sizes, default_layout_path,
+    extract_panel_memories, merge_panel_memories,
 };
 
 mod account;
@@ -77,7 +77,8 @@ use gpui_component::{
     },
     h_flex,
     input::{
-        Copy as TextCopy, Cut as TextCut, Editor, EditorState, Input, InputEvent, InputState,
+        Copy as TextCopy, Cut as TextCut, Editor, EditorState, Enter as InputEnter, IndentInline,
+        Input, InputEvent, InputState, MoveDown as InputMoveDown, MoveUp as InputMoveUp,
         Paste as TextPaste, Redo as TextRedo, Search as TextSearch, SelectAll as TextSelectAll,
         Textarea, TextareaState, Undo as TextUndo,
     },
@@ -807,6 +808,9 @@ enum Command {
     /// Select a preview table (frame + toolbar); clicking the
     /// selected table again edits its cells.
     SelectTable(usize),
+    /// Select one cell of a preview table (block, row, col):
+    /// toolbar add/delete/alignment act on that row/column.
+    SelectTableCell(usize, usize, usize),
     /// Preview: click an image block to select it; the ratio
     /// dropdown + 5%..200% slider appear under it.
     SelectImage(usize),
@@ -1024,6 +1028,7 @@ enum Command {
     MindMapJump(usize),
     InsertWikiLink,
     WikiCompletePick(String),
+    WikiCompleteSelect(usize),
     CloseWikiComplete,
     WikiLinkOpen(String),
     OpenBacklinks,
@@ -1583,6 +1588,7 @@ impl Command {
             | Command::InsertTable(..)
             | Command::TableOp(..)
             | Command::SelectTable(_)
+            | Command::SelectTableCell(..)
             | Command::SelectImage(_)
             | Command::ImageResize(..)
             | Command::ToggleTask(..) => "markdown_format",
@@ -1721,6 +1727,7 @@ impl Command {
             | Command::MindMapJump(_) => "mind_map",
             Command::InsertWikiLink
             | Command::WikiCompletePick(_)
+            | Command::WikiCompleteSelect(_)
             | Command::CloseWikiComplete
             | Command::WikiLinkOpen(_)
             | Command::OpenBacklinks
@@ -2739,6 +2746,7 @@ pub struct SharedState {
     writing_stats: productivity::SharedWritingStats,
     word_baselines: Rc<RefCell<HashMap<u64, usize>>>,
     stats_saved_at: Rc<Cell<Option<std::time::Instant>>>,
+    stats_flush_pending: Rc<Cell<bool>>,
     /// When shared state was created (process start, for the
     /// performance panel's startup-time readout).
     startup_at: std::time::Instant,
@@ -2937,6 +2945,7 @@ impl SharedState {
             writing_stats: Rc::new(RefCell::new(productivity::load_writing_stats())),
             word_baselines: Rc::new(RefCell::new(HashMap::new())),
             stats_saved_at: Rc::new(Cell::new(None)),
+            stats_flush_pending: Rc::new(Cell::new(false)),
             startup_at: std::time::Instant::now(),
             notifications: Rc::new(RefCell::new(
                 eirvan_settings::workspace_plus::NotificationStore::default(),
@@ -3307,6 +3316,13 @@ pub struct EditorView {
     table_cols_input: Entity<InputState>,
     /// Preview table currently selected (toolbar target).
     selected_table: Option<usize>,
+    /// Selected cell (row, col) inside `selected_table`.
+    selected_table_cell: Option<(usize, usize)>,
+    /// Preview list height signature (row height / font scale /
+    /// line height / paragraph gap, as bits): when it
+    /// changes, cached item heights are invalidated or the
+    /// rows overlap the next paragraph.
+    preview_height_sig: std::cell::Cell<(u32, u32, u32, u32)>,
     /// Preview image currently selected (size toolbar target).
     selected_image: Option<usize>,
     /// Settings callout rename input + row being renamed.
@@ -3331,6 +3347,10 @@ pub struct EditorView {
     /// Bumped on every drawer open so the slide-in animation
     /// restarts instead of replaying a finished pose.
     settings_open_seq: usize,
+    /// Exit leg in flight: drawer stays mounted sliding back
+    /// to the left edge, then unmounts (paired motion; closing
+    /// used to unmount instantly with no animation at all).
+    settings_closing: bool,
     /// Multi-item settings groups currently expanded （多级折叠）;
     /// empty = every big group shows only its intro line.
     /// Session state, not persisted; searching forces all
@@ -3378,6 +3398,7 @@ pub struct EditorView {
     /// settings section) + its filter chip.
     theme_store_open: bool,
     theme_store_filter: u8,
+    theme_installed_ids: Vec<String>,
     theme_store_search: Entity<InputState>,
     /// Plugin-store catalog, same lifecycle as the theme store.
     plugin_store: Vec<eirvan_plugin::store::StoreEntry>,
@@ -3423,6 +3444,10 @@ pub struct EditorView {
     graph: Option<knowledge::GraphState>,
     backlinks: Option<knowledge::BacklinksState>,
     wiki_complete: Option<knowledge::WikiComplete>,
+    /// Esc dismissed the wiki popup for the current `[[…`
+    /// context; typing more must not reopen it until the
+    /// context ends.
+    wiki_suppressed: bool,
     wiki_names_cache: Option<(std::time::Instant, Vec<String>)>,
     clipboard_open: bool,
     speech: Option<knowledge::SpeechState>,
@@ -3431,9 +3456,8 @@ pub struct EditorView {
     pomodoro_open: bool,
     pomodoro_floating: bool,
     pomodoro_float_seq: u64,
-    doc_undo: Vec<(u64, String)>,
-    doc_redo: Vec<(u64, String)>,
-    doc_snapshot_at: Option<std::time::Instant>,
+    /// Per-tab undo stacks (see eirvan_document::undo).
+    doc_undo: std::collections::HashMap<u64, eirvan_document::undo::DocUndo>,
     clip_open: bool,
     clip_running: bool,
     clip_url_input: Entity<InputState>,
@@ -4018,6 +4042,16 @@ impl EditorView {
                     this.apply_block_edit(&block_editor.read(cx).value(), window, cx);
                     this.update_code_completion_preview(cx);
                     this.update_wiki_completion(cx);
+                } else if matches!(event, InputEvent::Blur) {
+                    // Completion lists belong to the caret that
+                    // opened them; focus leaving the block (tab
+                    // switch, ribbon, another pane) closes them
+                    // instead of leaving them floating over the
+                    // next document. The language picker is
+                    // exempt: opening it blurs this editor.
+                    this.code_ui.completion = None;
+                    this.wiki_complete = None;
+                    cx.notify();
                 }
             },
         );
@@ -4056,6 +4090,15 @@ impl EditorView {
                 .context_menu(false)
                 .placeholder(t("提醒框标题"))
         });
+        let callout_title_events = cx.subscribe_in(
+            &callout_title_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.dispatch(Command::CalloutRenameSave, window, cx);
+                }
+            },
+        );
         let collab_ip_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .context_menu(false)
@@ -4283,10 +4326,25 @@ impl EditorView {
                 .context_menu(false)
                 .placeholder(t("搜主题名、作者"))
         });
+        // Typing must repaint the parent or the filter reads a
+        // stale value until some other click notifies (the
+        // theme-store search looked dead). Same for phrase/FAQ
+        // search below.
+        let theme_store_search_events =
+            cx.subscribe(&theme_store_search, |_this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
         let faq_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .context_menu(false)
                 .placeholder(t("搜常见问题，如：激活、同步、导出"))
+        });
+        let faq_events = cx.subscribe(&faq_input, |_this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
         });
         let store_name_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -4452,6 +4510,12 @@ impl EditorView {
                 .context_menu(false)
                 .placeholder(t("搜短语名字或内容"))
         });
+        let phrase_search_events =
+            cx.subscribe(&phrase_search_input, |_this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
         let settings_search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .context_menu(false)
@@ -4731,6 +4795,15 @@ impl EditorView {
         // disabled theme feature also freezes follow-system flips
         // (the current theme simply stays).
         let appearance_shared = shared.clone();
+        // Window deactivation closes transient overlays: a
+        // completion/menu list must not greet the user when
+        // they come back, anchored to a stale caret.
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.close_transient_overlays();
+                cx.notify();
+            }
+        });
         let appearance = window.observe_window_appearance(move |_, cx| {
             if appearance_shared.settings().theme_id == eirvan_theme::FOLLOW_SYSTEM_ID
                 && appearance_shared.online.read(cx).feature("theme")
@@ -4798,6 +4871,8 @@ impl EditorView {
             table_rows_input,
             table_cols_input,
             selected_table: None,
+            selected_table_cell: None,
+            preview_height_sig: std::cell::Cell::new((0, 0, 0, 0)),
             selected_image: None,
             callout_title_input,
             callout_editing: None,
@@ -4811,6 +4886,7 @@ impl EditorView {
             settings_scroll: gpui::ScrollHandle::new(),
             settings_prev_focus: None,
             settings_open_seq: 0,
+            settings_closing: false,
             settings_folds_open: Vec::new(),
             integration_state: None,
             onboarding_step: None,
@@ -4857,15 +4933,14 @@ impl EditorView {
             graph: None,
             backlinks: None,
             wiki_complete: None,
+            wiki_suppressed: false,
             wiki_names_cache: None,
             clipboard_open: false,
             speech: None,
             pomodoro_open: false,
             pomodoro_floating: false,
             pomodoro_float_seq: 0,
-            doc_undo: Vec::new(),
-            doc_redo: Vec::new(),
-            doc_snapshot_at: None,
+            doc_undo: std::collections::HashMap::new(),
             clip_open: false,
             clip_running: false,
             clip_url_input,
@@ -4970,6 +5045,7 @@ impl EditorView {
             theme_preview: None,
             theme_store_open: false,
             theme_store_filter: 0,
+            theme_installed_ids: Vec::new(),
             theme_store_search,
             plugin_store: Vec::new(), // lazy: ensure_catalogs()
             plugin_store_note: None,
@@ -5097,11 +5173,16 @@ impl EditorView {
             md_thumb_cache: shared.md_thumb_cache.clone(),
             bg_image_cache: shared.bg_image_cache.clone(),
             _subscriptions: vec![
+                theme_store_search_events,
+                faq_events,
+                phrase_search_events,
                 settings_search_events,
                 font_search_events,
                 keys_search_events,
                 snapshot_name_events,
+                callout_title_events,
                 appearance,
+                activation,
                 switches,
                 restart,
                 dock_events,
@@ -5246,7 +5327,16 @@ impl EditorView {
     /// Creates a tab with its own EditorState. The editor's change
     /// subscription routes by entity id, so edits always land in the
     /// owning tab's session even if it is not the visible one.
-    fn make_tab(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) -> Tab {
+    fn make_tab(
+        &mut self,
+        mut session: Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Tab {
+        // Record the as-opened state so the time machine can
+        // always go back to it (auto-versions only captured
+        // already-edited states). Deduped, never dirties.
+        session.commit_baseline();
         let id = self.shared.next_tab_id.get();
         self.shared.next_tab_id.set(id + 1);
         let editor = cx.new(|cx| {
@@ -5273,6 +5363,18 @@ impl EditorView {
                 }
                 return;
             }
+            if matches!(event, InputEvent::Blur) {
+                if this
+                    .tabs
+                    .get(this.active)
+                    .is_some_and(|tab| tab.editor.entity_id() == editor_id)
+                {
+                    this.code_ui.completion = None;
+                    this.wiki_complete = None;
+                    cx.notify();
+                }
+                return;
+            }
             if matches!(event, InputEvent::Change) {
                 // Source edits re-render the preview live. When the change
                 // came from the preview focus paragraph syncing back, the text
@@ -5282,20 +5384,31 @@ impl EditorView {
                 // registry when it is not in this view.
                 let value = editor.read(cx).value();
                 let editor_locked = this.editor_locked(cx);
-                if let Some(tab) = this
+                if let Some(tab_index) = this
                     .tabs
-                    .iter_mut()
-                    .find(|tab| tab.editor.entity_id() == editor_id)
+                    .iter()
+                    .position(|tab| tab.editor.entity_id() == editor_id)
                 {
                     // Locked editor renders read-only; if a
                     // change still arrives (paste path, IME),
                     // never write it into the session.
-                    if editor_locked && !tab.session.text_eq(&value) {
+                    if editor_locked && !this.tabs[tab_index].session.text_eq(&value) {
                         return;
                     }
-                    let changed = !tab.session.text_eq(&value);
-                    let tab_id = tab.id;
-                    tab.session.set_text(&value);
+                    let changed = !this.tabs[tab_index].session.text_eq(&value);
+                    let tab_id = this.tabs[tab_index].id;
+                    if changed {
+                        // Source typing finally snapshots for undo
+                        // (it never did: Ctrl+Z in source mode
+                        // jumped to an old format snapshot or
+                        // nothing). Programmatic syncs arrive with
+                        // session already updated (changed=false)
+                        // and do not double-snapshot.
+                        let before = this.tabs[tab_index].session.text().to_owned();
+                        let force = eirvan_document::undo::change_is_step(&before, &value);
+                        this.doc_snapshot_tab(tab_id, &before, force, cx);
+                    }
+                    this.tabs[tab_index].session.set_text(&value);
                     if changed {
                         this.typing_click(cx);
                         this.check_word_goal(cx);
@@ -5401,6 +5514,8 @@ impl EditorView {
     }
 
     fn push_tab(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_transient_popups(cx);
+        self.close_transient_overlays();
         let tab = self.make_tab(session, window, cx);
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
@@ -5430,6 +5545,30 @@ impl EditorView {
         editor.update(cx, |e, cx| e.focus(window, cx));
     }
 
+    /// Close every transient overlay anchored to the current
+    /// document/caret: completion popups, glass/context menu,
+    /// table picker, translate popup, tab overflow, search
+    /// results, block selection. Called on tab switch and
+    /// window deactivation — a completion list from the old
+    /// document must never float over the new one.
+    pub(super) fn close_transient_overlays(&mut self) {
+        self.wiki_complete = None;
+        self.wiki_suppressed = false;
+        self.code_ui.completion = None;
+        self.code_ui.picker = None;
+        self.context_menu = None;
+        self.table_picker = None;
+        self.translate_popup = None;
+        self.tab_overflow_open = false;
+        self.active_search = None;
+        self.selected_table = None;
+        self.selected_table_cell = None;
+        self.selected_image = None;
+        // The cached caret belongs to the old document too; a
+        // popup in the new tab must not anchor to it.
+        self.code_ui.caret_cache = None;
+    }
+
     fn activate_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index >= self.tabs.len() {
             return;
@@ -5439,6 +5578,14 @@ impl EditorView {
         // carry text across tabs.
         self.tab_mut().preview_editing = None;
         self.tab_mut().preview_edit_insert = false;
+        // Block-indexed selection/popup state belongs to the
+        // old tab's document; carrying it over pointed the
+        // toolbar at an unrelated block in the new tab (the
+        // completion popup visibly survived the switch).
+        // Both sets: caret popups (incl. score menu + caret
+        // cache) and document overlays/selection.
+        self.close_transient_popups(cx);
+        self.close_transient_overlays();
         self.active = index;
         self.folder_active = false;
         self.leave_settings(cx);
@@ -5676,6 +5823,8 @@ impl EditorView {
         if index >= self.tabs.len() {
             return;
         }
+        self.close_transient_popups(cx);
+        self.close_transient_overlays();
         self.tabs.remove(index);
         if self.tabs.is_empty() {
             // Never leave the window document-less: one fresh Untitled.
@@ -7835,6 +7984,23 @@ impl EditorView {
                 .pw_input
                 .clone()
                 .update(cx, |state, cx| state.focus(window, cx)),
+            TextTarget::Field(name) => {
+                let field = match name {
+                    "clip-url" => Some(self.clip_url_input.clone()),
+                    "music-link" => Some(self.music_link_input.clone()),
+                    "theme-store-search" => Some(self.theme_store_search.clone()),
+                    "find" => Some(self.find_input.clone()),
+                    "replace" => Some(self.replace_input.clone()),
+                    _ => None,
+                };
+                if let Some(field) = field {
+                    field.update(cx, |state, cx| state.focus(window, cx));
+                } else if name == "clip-paste" {
+                    self.clip_paste_input
+                        .clone()
+                        .update(cx, |state, cx| state.focus(window, cx));
+                }
+            }
         }
         if matches!(op, TextOpKind::Copy | TextOpKind::Cut)
             && !matches!(target, TextTarget::Password(_))
@@ -7856,6 +8022,22 @@ impl EditorView {
             if !selected.is_empty() {
                 self.record_clipboard(&selected, cx);
             }
+        }
+        // Document surfaces share the document undo stack with
+        // Ctrl+Z; the component's native stack is a different
+        // history (and set_value clears it), so menu Undo used
+        // to do something else than the shortcut. Plain inputs
+        // keep native undo.
+        if matches!(target, TextTarget::Editor | TextTarget::BlockEditor)
+            && matches!(op, TextOpKind::Undo | TextOpKind::Redo)
+        {
+            let command = if matches!(op, TextOpKind::Undo) {
+                Command::UndoDoc
+            } else {
+                Command::RedoDoc
+            };
+            self.dispatch(command, window, cx);
+            return;
         }
         let action: Box<dyn gpui::Action> = match op {
             TextOpKind::Undo => Box::new(TextUndo),
@@ -8273,7 +8455,7 @@ impl EditorView {
         // One tool dialog at a time: opening a new one closes
         // the old first (never stacked).
         if let Some(key) = dialog_chrome::tool_dialog_key(&command) {
-            self.close_all_tool_dialogs(Some(key));
+            self.close_all_tool_dialogs(Some(key), cx);
         }
         match command {
             Command::New => self.new_tab(window, cx),
@@ -8590,7 +8772,7 @@ impl EditorView {
                 // nothing is selected, merged or shrunk, and the
                 // surface underneath (document or library) is
                 // left exactly as it was.
-                if self.settings_open {
+                if self.settings_open && !self.settings_closing {
                     self.close_settings_drawer(window, cx);
                 } else {
                     if !self.guide_floating {
@@ -8748,6 +8930,7 @@ impl EditorView {
             Command::OpenDocumentLibrary => self.open_document_library(window, cx),
             Command::ActivateFolderTab => {
                 if self.folder_tab.is_some() {
+                    self.close_transient_overlays();
                     self.folder_active = true;
                     self.leave_settings(cx);
                     if !self.guide_floating {
@@ -9022,7 +9205,7 @@ impl EditorView {
                 self.context_menu = None;
                 // Click-outside / × on any modal dialog closes
                 // whichever dialog is up (unified chrome).
-                self.close_all_tool_dialogs(None);
+                self.close_all_tool_dialogs(None, cx);
                 self.crypto_dialog = None;
                 self.annotation_dialog = None;
                 self.merge = None;
@@ -9679,7 +9862,19 @@ impl EditorView {
             }
             Command::RestoreBlock(version, block) => {
                 self.block_history = None;
+                let before = self.tab().session.text().to_owned();
                 if self.tab_mut().session.restore_block(version, block) {
+                    // Snapshot the pre-restore text so the
+                    // restore itself is undoable, then drop
+                    // stale preview-edit state: typing in the
+                    // old focus paragraph would write the
+                    // pre-restore text back over the restore.
+                    if self.tab().session.text() != before {
+                        let tab_id = self.tab().id;
+                        self.doc_snapshot_tab(tab_id, &before, true, cx);
+                    }
+                    self.finish_preview_edit(cx);
+                    self.close_transient_overlays();
                     self.refresh_editor(window, cx);
                     self.report(t("已恢复这一段"), cx);
                 }
@@ -9724,7 +9919,16 @@ impl EditorView {
                 self.apply_format(markdown_format::FormatOp::Align(align), window, cx)
             }
             Command::InsertTemplate(template) => {
-                self.apply_format(markdown_format::FormatOp::Template(template), window, cx)
+                let select_body = matches!(
+                    template,
+                    eirvan_document::BlockTemplate::CodeBlock { .. }
+                        | eirvan_document::BlockTemplate::MermaidFlowchart
+                        | eirvan_document::BlockTemplate::MermaidSequence
+                );
+                self.apply_format(markdown_format::FormatOp::Template(template), window, cx);
+                if select_body {
+                    self.select_inserted_block_body(window, cx);
+                }
             }
             Command::InsertToc => self.apply_format(markdown_format::FormatOp::Toc, window, cx),
             Command::OpenTablePicker => {
@@ -9745,15 +9949,27 @@ impl EditorView {
             }
             Command::TableOp(index, op) => self.table_op(index, op, window, cx),
             Command::SelectTable(index) => {
+                if self.selected_table != Some(index) {
+                    self.selected_table_cell = None;
+                }
                 self.selected_table = Some(index);
+                self.selected_image = None;
                 self.report(
                     t("已选中表格：下方工具栏可增删行列，再点一次表格编辑单元格"),
                     cx,
                 );
                 cx.notify();
             }
+            Command::SelectTableCell(index, row, col) => {
+                self.selected_table = Some(index);
+                self.selected_table_cell = Some((row, col));
+                self.selected_image = None;
+                cx.notify();
+            }
             Command::SelectImage(index) => {
                 self.selected_image = Some(index);
+                self.selected_table = None;
+                self.selected_table_cell = None;
                 self.report(
                     t("已选中图片：下方可选比例或拖滑块调大小，再点一次编辑说明文字"),
                     cx,
@@ -9774,6 +9990,8 @@ impl EditorView {
                         ),
                         cx,
                     );
+                } else {
+                    self.report(t("这一段不是单独的图片，没法调大小"), cx);
                 }
                 cx.notify();
             }
@@ -9788,7 +10006,7 @@ impl EditorView {
             Command::CodeLangPick(index, language_id) => {
                 self.code_lang_pick(index, language_id, window, cx)
             }
-            Command::CodeLangClose => self.code_lang_close(cx),
+            Command::CodeLangClose => self.code_lang_close(Some(window), cx),
             Command::CodeCopy(index) => self.code_copy(index, cx),
             Command::CodeCopyPng(index) => self.code_copy_png(index, cx),
             Command::CodeSavePngCurrent => {
@@ -9811,7 +10029,7 @@ impl EditorView {
                 }
             }
             Command::CodeCompletePick(index) => self.code_completion_pick(index, window, cx),
-            Command::CodeCompleteClose => self.code_completion_close(cx),
+            Command::CodeCompleteClose => self.code_completion_dismiss(cx),
             Command::OpenThemeStore => {
                 if !self.guide_floating {
                     self.guide_open = false;
@@ -9819,6 +10037,12 @@ impl EditorView {
                 self.plugin_panel = None;
                 self.leave_settings(cx);
                 self.ensure_catalogs();
+                self.theme_installed_ids = eirvan_theme::store::load_installed(
+                    &eirvan_theme::store::themes_dir(&eirvan_settings::user_data_dir()),
+                )
+                .into_iter()
+                .map(|package| package.id)
+                .collect();
                 self.theme_store_open = true;
                 cx.notify();
             }
@@ -10284,8 +10508,17 @@ impl EditorView {
             Command::MindMapJump(index) => self.mind_map_jump(index, window, cx),
             Command::InsertWikiLink => self.insert_wiki_link(window, cx),
             Command::WikiCompletePick(name) => self.wiki_complete_pick(name, window, cx),
+            Command::WikiCompleteSelect(index) => {
+                if let Some(complete) = &mut self.wiki_complete
+                    && index < complete.candidates.len()
+                {
+                    complete.selected = index;
+                }
+                cx.notify();
+            }
             Command::CloseWikiComplete => {
                 self.wiki_complete = None;
+                self.wiki_suppressed = true;
                 cx.notify();
             }
             Command::WikiLinkOpen(target) => self.open_wiki_target(target, window, cx),
@@ -10360,6 +10593,7 @@ impl EditorView {
             Command::RedoDoc => self.doc_undo_redo(false, window, cx),
             Command::ClosePomodoro => {
                 self.pomodoro_open = false;
+                self.pomodoro_floating = false;
                 cx.notify();
             }
             Command::PomodoroToggle => self.pomodoro_toggle(cx),
@@ -10407,6 +10641,9 @@ impl EditorView {
             }
             Command::CalendarSelect(day) => {
                 let today = self.today();
+                if day > today {
+                    return;
+                }
                 if self.calendar.is_none() {
                     self.open_calendar(cx);
                 }
@@ -10907,13 +11144,21 @@ impl EditorView {
             Command::DarkScheduleHours(start, end) => self.dark_schedule_hours(start, end, cx),
             Command::CycleScheduleTheme(dark) => self.cycle_schedule_theme(dark, cx),
             Command::CalloutInsert(id) => {
-                let body = format!("> [!{id}]\n> ");
-                self.apply_format(markdown_format::FormatOp::RawBlock(body), window, cx);
+                self.apply_format(markdown_format::FormatOp::Callout(id), window, cx);
                 self.report(t("已插入提醒框，直接在框里写内容"), cx);
             }
             Command::CalloutAdd => {
                 self.shared.update_settings(|settings| {
-                    let n = settings.callouts.len() + 1;
+                    // Unique id even after deletions (len+1
+                    // collided, breaking menu ids and lookup).
+                    let mut n = settings.callouts.len() + 1;
+                    while settings
+                        .callouts
+                        .iter()
+                        .any(|(id, _, _)| id == &format!("custom{n}"))
+                    {
+                        n += 1;
+                    }
                     settings.callouts.push((
                         format!("custom{n}"),
                         format!("自定义{n}"),
@@ -10946,7 +11191,10 @@ impl EditorView {
                 self.callout_editing = Some(index);
                 if let Some((_, title, _)) = self.shared.settings().callouts.get(index).cloned() {
                     let input = self.callout_title_input.clone();
-                    input.update(cx, |input, cx| input.set_value(title, window, cx));
+                    input.update(cx, |input, cx| {
+                        input.set_value(title, window, cx);
+                        input.focus(window, cx);
+                    });
                 }
                 cx.notify();
             }
@@ -11140,7 +11388,7 @@ impl EditorView {
             Command::FindReplaceAll => self.find_replace_all(window, cx),
             Command::DialogDragBegin(key, x, y) => self.dialog_drag_begin(key, x, y),
             Command::CloseToolDialog(key) => {
-                self.close_tool_dialog(key);
+                self.close_tool_dialog(key, cx);
                 cx.notify();
             }
         }
@@ -11219,27 +11467,57 @@ impl EditorView {
         .detach();
     }
 
-    /// Document undo snapshot (Word-style Ctrl+Z/Y). Typing
-    /// coalesces within 800ms; format/insert ops force one.
-    pub(super) fn doc_snapshot(&mut self, force: bool, _cx: &mut Context<Self>) {
-        let now = std::time::Instant::now();
-        if !force
-            && self
-                .doc_snapshot_at
-                .is_some_and(|at| now.duration_since(at).as_millis() < 800)
-        {
-            return;
-        }
+    fn undo_now_ms() -> u64 {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+
+    /// Document undo snapshot (Word-style Ctrl+Z/Y) of the state
+    /// BEFORE a mutation. Typing coalesces within 800ms;
+    /// format/insert/table ops force one step.
+    pub(super) fn doc_snapshot(&mut self, force: bool, cx: &mut Context<Self>) {
+        let tab_id = self.tab().id;
         let text = self.tab().session.text().to_owned();
-        if self.doc_undo.last().is_some_and(|(_, held)| *held == text) {
-            return;
-        }
-        self.doc_snapshot_at = Some(now);
-        self.doc_undo.push((self.tab().id, text));
-        if self.doc_undo.len() > 100 {
-            self.doc_undo.remove(0);
-        }
-        self.doc_redo.clear();
+        self.doc_snapshot_tab(tab_id, &text, force, cx);
+    }
+
+    pub(super) fn doc_snapshot_tab(
+        &mut self,
+        tab_id: u64,
+        before_text: &str,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (caret, preview_block) = if self.tab().id == tab_id {
+            match self.tab().preview_editing {
+                Some(index) if !self.tab().preview_edit_insert => {
+                    let block_start = self.tab().session.block_byte_range(index).start;
+                    let display_caret = self.block_editor.read(cx).selected_range().start;
+                    let local = self
+                        .preview_markup
+                        .as_ref()
+                        .map(|markup| {
+                            markup
+                                .display_range_to_source(display_caret..display_caret)
+                                .start
+                        })
+                        .unwrap_or(0);
+                    (block_start + local, Some(index))
+                }
+                _ => (self.tab().editor.read(cx).selected_range().start, None),
+            }
+        } else {
+            (0, None)
+        };
+        self.doc_undo.entry(tab_id).or_default().snapshot(
+            before_text,
+            caret,
+            preview_block,
+            force,
+            Self::undo_now_ms(),
+        );
     }
 
     pub(super) fn doc_undo_redo(
@@ -11248,14 +11526,23 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.folder_active {
+            self.report(t("先打开一个文档再撤销"), cx);
+            return;
+        }
         let tab_id = self.tab().id;
-        let current = self.tab().session.text().to_owned();
-        let stack = if undo {
-            &mut self.doc_undo
-        } else {
-            &mut self.doc_redo
+        let current = eirvan_document::undo::UndoEntry {
+            text: self.tab().session.text().to_owned(),
+            caret: self.tab().editor.read(cx).selected_range().start,
+            preview_block: self.tab().preview_editing,
         };
-        let Some((_, text)) = stack.pop_if(|(id, _)| *id == tab_id) else {
+        let stack = self.doc_undo.entry(tab_id).or_default();
+        let entry = if undo {
+            stack.undo(current)
+        } else {
+            stack.redo(current)
+        };
+        let Some(entry) = entry else {
             self.report(
                 if undo {
                     t("没有可撤销的了")
@@ -11266,20 +11553,150 @@ impl EditorView {
             );
             return;
         };
-        if undo {
-            self.doc_redo.push((tab_id, current));
-        } else {
-            self.doc_undo.push((tab_id, current));
-        }
-        self.doc_snapshot_at = None;
         self.finish_preview_edit(cx);
-        self.tab_mut().session.set_text(&text);
+        self.tab_mut().session.set_text(&entry.text);
         let editor = self.tab().editor.clone();
+        let caret = entry.caret.min(entry.text.len());
         editor.update(cx, |editor, cx| {
-            editor.set_value(text, window, cx);
+            editor.set_value(entry.text.clone(), window, cx);
+            editor.set_selected_range(caret..caret, cx);
         });
+        // Undo while editing a preview paragraph returns the
+        // caret to that paragraph instead of dumping the user
+        // out of the paragraph entirely.
+        if let Some(index) = entry.preview_block
+            && self.tab().mode != Mode::Source
+            && index < self.tab().session.blocks().len()
+        {
+            let block_start = self.tab().session.block_byte_range(index).start;
+            let local = caret.saturating_sub(block_start);
+            self.start_block_edit(index, Some(local), window, cx);
+        }
         self.report(if undo { t("已撤销") } else { t("已重做") }, cx);
         cx.notify();
+    }
+
+    /// Close every transient popup tied to the caret/document
+    /// (language picker, code/wiki completion, score menu,
+    /// table picker, context menu). Tab/document/mode switches
+    /// must not leave one floating over the next surface —
+    /// the completion list used to survive a tab switch and
+    /// cover the other document's text.
+    fn close_transient_popups(&mut self, cx: &mut Context<Self>) {
+        self.code_ui.picker = None;
+        self.code_ui.completion = None;
+        self.code_ui.caret_cache = None;
+        self.wiki_complete = None;
+        self.table_picker = None;
+        self.context_menu = None;
+        self.score_close_menu(cx);
+    }
+
+    /// Capture the caret's window position while it is known
+    /// (typing / cursor moves), for caret-anchored popups.
+    /// `cursor_bounds` are laid out before the input's
+    /// vertical scroll, so the scroll offset must be added.
+    fn capture_caret_cache(&mut self, cx: &mut Context<Self>) {
+        let geometry = if self.tab().preview_editing.is_some() {
+            self.block_editor.read(cx).prepaint_caret_geometry()
+        } else {
+            self.tab().editor.read(cx).prepaint_caret_geometry()
+        };
+        if let Some(geometry) = geometry {
+            let caret = geometry.cursor_bounds();
+            let top = caret.top().as_f32() + geometry.scroll_offset().y.as_f32();
+            self.code_ui.caret_cache = Some((
+                caret.left().as_f32(),
+                top,
+                top + geometry.line_height().as_f32(),
+            ));
+        }
+    }
+
+    /// Window position for a caret-anchored popup panel
+    /// (code/wiki completion): under the caret of whichever
+    /// editor holds it, flipped above the line near the
+    /// bottom and clamped to the viewport. Sources, freshest
+    /// first: prepaint caret geometry, then the cache
+    /// captured on typing (the overlay renders before the
+    /// input's prepaint, so geometry can be missing on the
+    /// opening frame), then the editor's caret glyph bounds
+    /// (`range_to_bounds`, the same geometry IME uses), then
+    /// just below the editing block / inside the source
+    /// editor — never a fixed window corner (the old
+    /// bottom-left fallback parked the list far from the
+    /// caret whenever geometry was missing).
+    pub(super) fn caret_popup_anchor(
+        &self,
+        panel_w: f32,
+        panel_h: f32,
+        cx: &mut Context<Self>,
+    ) -> (f32, f32) {
+        let geometry = if self.tab().preview_editing.is_some() {
+            self.block_editor.read(cx).prepaint_caret_geometry()
+        } else {
+            self.tab().editor.read(cx).prepaint_caret_geometry()
+        };
+        let caret = geometry
+            .map(|geometry| {
+                let bounds = geometry.cursor_bounds();
+                let top = bounds.top().as_f32() + geometry.scroll_offset().y.as_f32();
+                (
+                    bounds.left().as_f32(),
+                    top,
+                    top + geometry.line_height().as_f32(),
+                )
+            })
+            .or(self.code_ui.caret_cache)
+            .or_else(|| {
+                let bounds = if self.tab().preview_editing.is_some() {
+                    let caret = self.block_editor.read(cx).selected_range().end;
+                    self.block_editor.read(cx).range_to_bounds(&(caret..caret))
+                } else {
+                    let editor = self.tab().editor.clone();
+                    let caret = editor.read(cx).selected_range().end;
+                    editor.read(cx).range_to_bounds(&(caret..caret))
+                }?;
+                Some((
+                    bounds.origin.x.as_f32(),
+                    bounds.origin.y.as_f32(),
+                    bounds.origin.y.as_f32() + bounds.size.height.as_f32(),
+                ))
+            });
+        if let Some((x, top, bottom)) = caret {
+            return keyboard_a11y::popup_anchor(
+                x,
+                top,
+                bottom,
+                panel_w,
+                panel_h,
+                self.viewport_w,
+                self.viewport_h,
+            );
+        }
+        if let Some(index) = self.tab().preview_editing
+            && let Some(&(x, y, _w, h)) = self.tab().preview_block_bounds.borrow().get(&index)
+        {
+            return keyboard_a11y::popup_anchor(
+                x + 8.,
+                y + h,
+                y + h,
+                panel_w,
+                panel_h,
+                self.viewport_w,
+                self.viewport_h,
+            );
+        }
+        let bounds = self.tab().editor.read(cx).input_bounds();
+        keyboard_a11y::popup_anchor(
+            bounds.left().as_f32() + 8.,
+            bounds.top().as_f32(),
+            bounds.top().as_f32() + 24.,
+            panel_w,
+            panel_h,
+            self.viewport_w,
+            self.viewport_h,
+        )
     }
 
     /// Puts the preview caret into one paragraph, pure
@@ -11306,6 +11723,9 @@ impl EditorView {
             .get(index)
             .map(|block| block.text.trim_end().to_owned())
             .unwrap_or_default();
+        // A picker/completion left open on another block must
+        // not keep intercepting Enter/arrows in this one.
+        self.close_transient_popups(cx);
         let markup = wysiwyg::HiddenMarkup::parse(&text);
         let display = markup.display().to_owned();
         let caret = match cursor {
@@ -11314,6 +11734,8 @@ impl EditorView {
         };
         self.preview_markup = Some(markup);
         self.selected_table = None;
+        self.selected_table_cell = None;
+        self.selected_image = None;
         self.tab_mut().preview_editing = Some(index);
         self.tab_mut().preview_edit_insert = insert;
         if index < self.tab().preview_items.get() {
@@ -11338,10 +11760,56 @@ impl EditorView {
     /// is what clicking another paragraph, Esc, or switching mode
     /// does, replacing the old finish button.
     fn finish_preview_edit(&mut self, cx: &mut Context<Self>) {
+        // Leaving the paragraph closes its dropdowns too, or
+        // they keep eating Enter/arrows wherever focus went.
+        self.close_transient_popups(cx);
         self.tab_mut().preview_editing = None;
         self.tab_mut().preview_edit_insert = false;
         self.preview_markup = None;
         cx.notify();
+    }
+
+    /// Route Enter/Up/Down/Tab to an open dropdown (language
+    /// picker, code completion, wiki completion) from the
+    /// capture phase of the input *action*. GPUI dispatches key
+    /// bindings before key-down listeners, so the old
+    /// capture_key_down route never saw these keys while a
+    /// textarea/editor/search input was focused: the completion
+    /// list rendered but Enter inserted a newline and arrows
+    /// moved the caret. Returns true when consumed. IME
+    /// composition keeps its keys (candidate selection).
+    fn capture_dropdown_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Capture before the keystroke can open a dropdown:
+        // the opening frame renders before the input's
+        // prepaint, so the anchor needs this cached caret.
+        self.capture_caret_cache(cx);
+        if self.code_ui.picker.is_none()
+            && self.code_ui.completion.is_none()
+            && self.wiki_complete.is_none()
+        {
+            return false;
+        }
+        if self.block_editor.read(cx).is_composing()
+            || self.tab().editor.read(cx).is_composing()
+            || self.code_lang_search.read(cx).is_composing()
+        {
+            return false;
+        }
+        let event = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: gpui::Modifiers::default(),
+                key: key.to_owned(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        self.code_key_down(&event, window, cx) || self.wiki_key_down(&event, window, cx)
     }
 
     /// Backspace at the very start of a preview paragraph
@@ -11354,11 +11822,51 @@ impl EditorView {
         let Some(index) = self.tab().preview_editing else {
             return false;
         };
-        if index == 0 || self.tab().preview_edit_insert || self.editor_locked(cx) {
+        if self.tab().preview_edit_insert || self.editor_locked(cx) {
             return false;
         }
         let selection = self.block_editor.read(cx).selected_range();
         if selection.start != 0 || selection.end != 0 {
+            return false;
+        }
+        // Backspace at the start of an EMPTY code/diagram/score
+        // block deletes the block (the way out of a just-inserted
+        // empty block); at the start of a non-empty structural
+        // block it does nothing. It used to fall through to the
+        // paragraph merge and concatenate the raw fence onto the
+        // previous paragraph, destroying both.
+        if let Some(markup) = self.preview_markup.as_ref()
+            && wysiwyg::is_structural_block(markup.source())
+        {
+            if !wysiwyg::is_empty_fenced_block(markup.source()) {
+                return false;
+            }
+            let blocks = self.tab().session.blocks();
+            if index >= blocks.len() {
+                return false;
+            }
+            let mut text = String::new();
+            for (at, block) in blocks.iter().enumerate() {
+                if at != index {
+                    text.push_str(&block.text);
+                }
+            }
+            self.tab_mut().session.set_text(&text);
+            let editor = self.tab().editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_value(text, window, cx);
+            });
+            // Caret to the end of the previous block, else the
+            // start of the next, else the append slot.
+            if index > 0 {
+                self.start_block_edit(index - 1, None, window, cx);
+            } else {
+                self.start_block_edit(0, Some(0), window, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        if index == 0 {
             return false;
         }
         let blocks = self.tab().session.blocks();
@@ -11377,10 +11885,13 @@ impl EditorView {
         };
         let merged = format!("{prev_source}{}", markup.source());
         let junction = prev_source.len();
+        // Snapshot after validation, before mutation; the blocks
+        // borrow must end first (doc_snapshot takes &mut self).
+        self.doc_snapshot(true, cx);
         // Rebuild the document text with the two blocks joined;
         // every other block keeps its exact bytes.
         let mut text = String::new();
-        for (at, block) in blocks.iter().enumerate() {
+        for (at, block) in self.tab().session.blocks().iter().enumerate() {
             if at == index - 1 {
                 text.push_str(&merged);
                 text.push_str("\n\n");
@@ -12176,7 +12687,16 @@ impl EditorView {
     }
 
     fn restore(&mut self, version: VersionId, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.tab().session.text().to_owned();
         if self.tab_mut().session.restore(version) {
+            // Undoable restore + no stale preview caret /
+            // transient overlays over the restored text.
+            if self.tab().session.text() != before {
+                let tab_id = self.tab().id;
+                self.doc_snapshot_tab(tab_id, &before, true, cx);
+            }
+            self.finish_preview_edit(cx);
+            self.close_transient_overlays();
             self.refresh_editor(window, cx);
             self.report(t("已回溯到所选版本"), cx);
         }
@@ -12229,6 +12749,9 @@ impl EditorView {
                         self.right_desired,
                     );
                     self.apply_drawer_visibility(window, cx);
+                    // Sizes persisted by the old toggle drift
+                    // come back clamped, not squeezed/huge.
+                    self.sanitize_dock_sizes(window, cx);
                     // Seed/refresh position memory from the
                     // loaded tree (old files have none yet).
                     self.refresh_panel_memory(cx);
@@ -12304,6 +12827,70 @@ impl EditorView {
     /// relative to the document, not its home side; panels
     /// sharing the document's own group are centre and are
     /// never folded by a sidebar.
+    /// Clamp drifted sidebar slot sizes back to sane bounds
+    /// (see clamp_sidebar_sizes): repeated toggles rescaled
+    /// the split proportionally until the right side was
+    /// squeezed and the library huge, then persisted it.
+    fn sanitize_dock_sizes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let document_id = self
+            .panels
+            .entity(PanelKind::Document)
+            .map(|entity| PanelId::from(entity.entity_id()));
+        let viewport_w = window.viewport_size().width.as_f32();
+        let mut fixes: Vec<(gpui_component::dock::NodeId, Vec<gpui::Pixels>)> = Vec::new();
+        if let Some(tree) = self.dock.read(cx).layout(DockPlacement::Center) {
+            fn contains_document(
+                node: &gpui_component::dock::PaneNode,
+                document_id: Option<PanelId>,
+            ) -> bool {
+                match node.kind() {
+                    PaneRef::Tabs { panels, .. } => {
+                        document_id.is_some_and(|id| panels.contains(&id))
+                    }
+                    PaneRef::Split { children, .. } => children
+                        .iter()
+                        .any(|child| contains_document(child, document_id)),
+                }
+            }
+            fn walk(
+                node: &gpui_component::dock::PaneNode,
+                document_id: Option<PanelId>,
+                viewport_w: f32,
+                fixes: &mut Vec<(gpui_component::dock::NodeId, Vec<gpui::Pixels>)>,
+            ) {
+                if let PaneRef::Split {
+                    axis,
+                    children,
+                    sizes,
+                } = node.kind()
+                {
+                    if axis == gpui::Axis::Horizontal && children.len() > 1 {
+                        let document_ix = children
+                            .iter()
+                            .position(|child| contains_document(child, document_id));
+                        let raw: Vec<Option<f32>> = sizes
+                            .iter()
+                            .map(|size| size.map(|size| size.as_f32()))
+                            .collect();
+                        if let Some(corrected) = clamp_sidebar_sizes(&raw, document_ix, viewport_w)
+                        {
+                            fixes.push((node.id(), corrected.into_iter().map(px).collect()));
+                        }
+                    }
+                    for child in children {
+                        walk(child, document_id, viewport_w, fixes);
+                    }
+                }
+            }
+            walk(tree.root(), document_id, viewport_w, &mut fixes);
+        }
+        for (node, sizes) in fixes {
+            self.dock.update(cx, |dock, cx| {
+                dock.set_split_sizes(node, sizes, window, cx);
+            });
+        }
+    }
+
     fn apply_drawer_visibility(&mut self, window: &Window, cx: &mut Context<Self>) {
         let width = window.viewport_size().width;
         let left = self.left_desired && width >= px(760.);
@@ -12789,6 +13376,12 @@ impl EditorView {
             self.schedule_layout_save(cx);
             cx.notify();
         } else {
+            if kind == PanelKind::Pomodoro {
+                // One surface at a time: expanding the workspace
+                // ends floating mode instead of stacking both.
+                self.pomodoro_floating = false;
+                self.pomodoro_open = false;
+            }
             self.expand_workspace(kind, window, cx);
         }
     }
@@ -13045,8 +13638,9 @@ impl EditorView {
         // them from saved settings so stale edits never show.
         self.sync_ai_inputs(window, cx);
         self.refresh_integration_state(cx);
-        if !self.settings_open {
+        if !self.settings_open || self.settings_closing {
             self.settings_open_seq += 1;
+            self.settings_closing = false;
             self.settings_prev_focus = window.focused(cx);
             // Fresh open starts at the top of the content.
             self.settings_scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -13061,10 +13655,30 @@ impl EditorView {
     /// returning focus to wherever it was before opening (the
     /// editor when that handle is gone).
     fn close_settings_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings_open {
+        if !self.settings_open || self.settings_closing {
             return;
         }
-        self.leave_settings(cx);
+        // Paired exit: keep the drawer mounted sliding back to
+        // the left edge; the timer unmounts it. Reopening bumps
+        // the sequence, so a stale exit timer never closes a
+        // drawer the user just reopened. Theme preview revert
+        // happens now, not after the slide.
+        self.revert_theme_preview(cx);
+        self.settings_closing = true;
+        self.settings_open_seq += 1;
+        let seq = self.settings_open_seq;
+        let wait = self.motion_duration(design::duration::EXIT, cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.settings_open_seq == seq && this.settings_closing {
+                    this.settings_closing = false;
+                    this.settings_open = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         match self.settings_prev_focus.take() {
             Some(focus) => focus.focus(window, cx),
             None => self.focus_active_editor(window, cx),
@@ -13078,6 +13692,7 @@ impl EditorView {
     fn leave_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_open {
             self.settings_open = false;
+            self.settings_closing = false;
             self.revert_theme_preview(cx);
         }
     }
@@ -13177,7 +13792,41 @@ impl EditorView {
         };
         self.sidebar_motion_begin(left, open, cx);
         if self.dock_enabled(cx) {
-            self.apply_drawer_visibility(window, cx);
+            if open {
+                self.apply_drawer_visibility(window, cx);
+                self.sanitize_dock_sizes(window, cx);
+            } else {
+                // Keep the content mounted while the veil
+                // slides over it; hiding instantly left a
+                // blank white box sliding over the document.
+                let wait = if left {
+                    self.chrome.left_anim
+                } else {
+                    self.chrome.right_anim
+                };
+                let seq = if left {
+                    self.chrome.left_seq
+                } else {
+                    self.chrome.right_seq
+                };
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        let current = if left {
+                            this.chrome.left_seq
+                        } else {
+                            this.chrome.right_seq
+                        };
+                        if current == seq {
+                            this.apply_drawer_visibility(window, cx);
+                            this.sanitize_dock_sizes(window, cx);
+                            this.sync_dock_state(cx);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
             self.sync_dock_state(cx);
             // Sidebar fold state is part of the layout; persist
             // it even though a narrow window may not show the
@@ -13482,7 +14131,13 @@ impl EditorView {
                             })),
                     ),
             )
-            .child(div().flex_1().min_h_0().min_w_0().child(content))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(div().size_full().min_h_0().min_w_0().child(content)),
+            )
             .into_any_element()
     }
 
@@ -13501,7 +14156,15 @@ impl EditorView {
         if self.panel_displayed(PanelKind::Library, cx) {
             self.panels.put(
                 PanelKind::Library,
-                self.panel_with_header(PanelKind::Library, self.library_content(cx), cx),
+                self.panel_with_header(
+                    PanelKind::Library,
+                    self.region_menu_wrap(
+                        GlassMenuKind::Panel(PanelKind::Library),
+                        self.library_content(cx),
+                        cx,
+                    ),
+                    cx,
+                ),
             );
         }
         if self.panel_displayed(PanelKind::Outline, cx) {
@@ -13509,7 +14172,11 @@ impl EditorView {
                 PanelKind::Outline,
                 self.panel_with_header(
                     PanelKind::Outline,
-                    self.outline_panel(cx).into_any_element(),
+                    self.region_menu_wrap(
+                        GlassMenuKind::Panel(PanelKind::Outline),
+                        self.outline_panel(cx),
+                        cx,
+                    ),
                     cx,
                 ),
             );
@@ -13525,6 +14192,8 @@ impl EditorView {
                     .child(t("时光机已被远程关闭"))
                     .into_any_element()
             };
+            let content =
+                self.region_menu_wrap(GlassMenuKind::Panel(PanelKind::History), content, cx);
             self.panels.put(
                 PanelKind::History,
                 self.panel_with_header(PanelKind::History, content, cx),
@@ -13535,7 +14204,11 @@ impl EditorView {
                 PanelKind::Annotations,
                 self.panel_with_header(
                     PanelKind::Annotations,
-                    self.annotations_panel(cx).into_any_element(),
+                    self.region_menu_wrap(
+                        GlassMenuKind::Panel(PanelKind::Annotations),
+                        self.annotations_panel(cx),
+                        cx,
+                    ),
                     cx,
                 ),
             );
@@ -13567,6 +14240,8 @@ impl EditorView {
                     .child(t("番茄钟已被远程关闭"))
                     .into_any_element()
             };
+            let content =
+                self.region_menu_wrap(GlassMenuKind::Panel(PanelKind::Pomodoro), content, cx);
             self.panels.put(
                 PanelKind::Pomodoro,
                 self.panel_with_header(PanelKind::Pomodoro, content, cx),
@@ -13577,7 +14252,11 @@ impl EditorView {
                 PanelKind::Plugin,
                 self.panel_with_header(
                     PanelKind::Plugin,
-                    self.plugin_panel_page(cx).into_any_element(),
+                    self.region_menu_wrap(
+                        GlassMenuKind::Panel(PanelKind::Plugin),
+                        self.plugin_panel_page(cx),
+                        cx,
+                    ),
                     cx,
                 ),
             );
@@ -13633,6 +14312,7 @@ impl EditorView {
     fn toggle_mode(&mut self, cx: &mut Context<Self>) {
         // Leaving the preview surface collapses the caret
         // paragraph back to rendered form.
+        self.close_transient_popups(cx);
         self.tab_mut().preview_editing = None;
         self.tab_mut().preview_edit_insert = false;
         let keep = self.shared.settings().keep_last_state;
@@ -13678,7 +14358,7 @@ impl EditorView {
             .gap_0p5()
             .child(
                 Icon::new(icon)
-                    .with_size(px(15.))
+                    .with_size(px(design::spacing::RIBBON_ICON))
                     .when_some(tint, |this, color| this.text_color(color)),
             )
             .when(show_label, |this| {
@@ -14295,7 +14975,7 @@ impl EditorView {
             .absolute()
             .right_2()
             .top(px(40.))
-            .w(px(320.))
+            .w(px(320_f32.min((self.viewport_w - 16.).max(200.))))
             .max_h(px(360.))
             .gap_0p5()
             .p_2()
@@ -17116,9 +17796,9 @@ impl EditorView {
                 let divider = |cx: &mut Context<Self>| {
                     div()
                         .flex_none()
-                        .w(px(1.))
+                        .w(px(1.5))
                         .h(px(design::spacing::RIBBON_DIVIDER_H))
-                        .bg(cx.theme().border.opacity(design::hairline::DIVIDER))
+                        .bg(cx.theme().foreground.opacity(0.30))
                         .into_any_element()
                 };
                 let mut groups = body;
@@ -17206,11 +17886,11 @@ impl EditorView {
                             .gap_0()
                             .child(
                                 Icon::new(gpui_kit_assets::IconName::MessageSquare)
-                                    .with_size(px(14.)),
+                                    .with_size(px(design::spacing::RIBBON_ICON_SMALL)),
                             )
                             .child(
                                 Icon::new(gpui_kit_assets::IconName::ChevronDown)
-                                    .with_size(px(10.)),
+                                    .with_size(px(12.)),
                             ),
                     )
                     .when(self.shared.settings().ribbon_labels, |this| {
@@ -17302,9 +17982,12 @@ impl EditorView {
     ) -> Button {
         // Icon above, label below — same stacked layout as the large
         // ribbon buttons (the side-by-side small button was wrong).
-        // The label follows the ribbon_labels setting.
+        // The label follows the ribbon_labels setting. Inline
+        // format buttons show Word-style pressed state at caret.
+        let selected = matches!(&command, Command::FormatInline(format) if self.inline_format_active(*format, cx));
         motion::press_feedback(Button::new(id), self.motion_mode(cx))
             .ghost()
+            .selected(selected)
             .h(px(design::spacing::RIBBON_ROW_H))
             .min_w(px(44.))
             .px_0p5()
@@ -17317,7 +18000,7 @@ impl EditorView {
                     .gap_0p5()
                     .child(
                         Icon::new(icon)
-                            .with_size(px(14.))
+                            .with_size(px(design::spacing::RIBBON_ICON_SMALL))
                             .when_some(self.colorful_tint(label), |this, color| {
                                 this.text_color(color)
                             }),
@@ -17379,7 +18062,7 @@ impl EditorView {
                             .gap_0()
                             .child(
                                 Icon::new(gpui_kit_assets::IconName::Heading)
-                                    .with_size(px(14.))
+                                    .with_size(px(design::spacing::RIBBON_ICON_SMALL))
                                     .when_some(
                                         self.colorful_tint(t("更多标题")),
                                         |this, color| this.text_color(color),
@@ -17387,7 +18070,7 @@ impl EditorView {
                             )
                             .child(
                                 Icon::new(gpui_kit_assets::IconName::ChevronDown)
-                                    .with_size(px(10.)),
+                                    .with_size(px(12.)),
                             ),
                     )
                     .when(self.shared.settings().ribbon_labels, |this| {
@@ -19288,7 +19971,17 @@ impl EditorView {
         // cards. The whole fan (pocket, cards, badge, name)
         // scales with the document library's entry-size slider,
         // fitted to the surface width so it never overflows.
-        let scale = self.fitted_scale(EditSurface::Folder, 264., 48.);
+        // In a narrow sidebar the 264px fan card must shrink
+        // with the panel, not stay huge and clip: cap the
+        // scale by surface width class as well as fit.
+        let narrow = self
+            .surface_bounds
+            .borrow()
+            .get(&EditSurface::Folder)
+            .is_some_and(|bounds| bounds.size.width.as_f32() < 460.);
+        let scale = self
+            .fitted_scale(EditSurface::Folder, 264., 48.)
+            .min(if narrow { 0.82 } else { 1.6 });
         let fw = 264. * scale;
         let fh = 198. * scale;
         let zone_h = 308. * scale;
@@ -20617,7 +21310,9 @@ impl EditorView {
         // Rows newest-first; pitch = row card (44) + gap_1 (4).
         let (range_start, range_end) = visible_list_range(
             total,
-            -self.history_scroll.offset().y.as_f32(),
+            // Header + padding sit above the rows; without
+            // subtracting them the virtual window drifted.
+            (-self.history_scroll.offset().y.as_f32() - 44.).max(0.),
             self.viewport_h,
             48.,
         );
@@ -20631,6 +21326,7 @@ impl EditorView {
                 let blocks = version.blocks.len();
                 h_flex()
                     .id(("version-row", index))
+                    .flex_none()
                     .h(px(44.))
                     .items_center()
                     .gap_2()
@@ -20680,6 +21376,7 @@ impl EditorView {
             .shadow_md()
             .child(
                 h_flex()
+                    .flex_none()
                     .items_center()
                     .gap_1()
                     .child(
@@ -20926,7 +21623,7 @@ impl EditorView {
         let history = self.feature("history", cx);
         v_flex()
             .w_full()
-            .min_w(px(180.))
+            .min_w(px(160.))
             .h_full()
             .flex_none()
             .gap_2()
@@ -21049,7 +21746,7 @@ impl EditorView {
                         }))
                         .right(px(16.))
                         .id("tab-overflow-list")
-                        .w(px(280.))
+                        .w(px(280_f32.min((self.viewport_w - 32.).max(200.))))
                         .max_h(px(420.))
                         .overflow_y_scroll()
                         .gap_0p5()
@@ -22269,6 +22966,30 @@ impl EditorView {
             tab.preview_list.splice(item_count..known, 0);
         }
         tab.preview_items.set(item_count);
+        // Height-affecting state (table row height, font scale,
+        // line height, paragraph gap, table/image toolbar
+        // selection): gpui::list caches measured item heights,
+        // so without invalidation a toolbar appearing or a
+        // row-height change overlapped the next paragraph
+        // until it scrolled off and back.
+        {
+            let settings = self.shared.settings();
+            let sig = (
+                settings.clamped_table_row_height().to_bits(),
+                settings.clamped_editor_font_scale().to_bits(),
+                settings.clamped_editor_line_height().to_bits(),
+                settings.clamped_paragraph_spacing().to_bits(),
+                // Selection toolbars float (no height change),
+                // so they are not part of the signature.
+            );
+            if self.preview_height_sig.get() != sig {
+                let first = self.preview_height_sig.get() == (0, 0, 0, 0);
+                self.preview_height_sig.set(sig);
+                if !first && item_count > 0 {
+                    tab.preview_list.splice(0..item_count, item_count);
+                }
+            }
+        }
         if let Some(located) = self.located_block
             && tab.preview_located.get() != Some(located)
             && let Some(index) = block_ids.iter().position(|id| *id == located)
@@ -22292,10 +23013,6 @@ impl EditorView {
                 .map(|markup| markup.source())
                 .unwrap_or_default(),
         );
-        let focus_size = body_size * focus.size_scale;
-        let focus_line = focus
-            .line_factor
-            .map_or(body_line, |factor| focus_size * factor);
 
         let resolver = self.cached_image_resolver();
         let weak = cx.weak_entity();
@@ -22325,6 +23042,7 @@ impl EditorView {
         let paragraph_gap = settings.clamped_paragraph_spacing();
         let callout_defs = settings.callouts.clone();
         let selected_table = self.selected_table;
+        let selected_table_cell = self.selected_table_cell;
         let selected_image = self.selected_image;
         // Diagnostics for the focus paragraph while it is a
         // code block (shown under the textarea, live).
@@ -22336,6 +23054,39 @@ impl EditorView {
                 .and_then(|markup| eirvan_document::code::parse_fence(markup.source().trim_end()))
         } else {
             None
+        };
+        // Exact rendered metrics, or clicking a block jumps:
+        // headings render at absolute sizes (markdown_preview
+        // table, unscaled by the font-scale setting) and code
+        // at text_sm 14px on the document line height; only
+        // body text scales with the setting in both states.
+        let focus_table = self.preview_markup.as_ref().is_some_and(|markup| {
+            matches!(
+                markdown_preview::classify(markup.source().trim()),
+                markdown_preview::BlockKind::Table
+            )
+        });
+        let (focus_size, focus_line) = if focus_code.is_some() {
+            (14., body_line)
+        } else if focus_table {
+            // Display rows == grid rows; match the grid row
+            // height so the table does not collapse on click.
+            (14., table_row_h)
+        } else if focus.semibold {
+            match self
+                .preview_markup
+                .as_ref()
+                .and_then(|markup| markdown_preview::focus_heading_level(markup.source()))
+            {
+                Some(1) => (25., 32.),
+                Some(2) => (19., 26.),
+                Some(3) => (16., 22.),
+                Some(4) => (14., 20.),
+                Some(5) => (13., 19.),
+                _ => (12., 18.),
+            }
+        } else {
+            (body_size, body_line)
         };
         let focus_diagnostics: Vec<String> = {
             let value = self.block_editor.read(cx).value().to_string();
@@ -22375,6 +23126,26 @@ impl EditorView {
             .map(|markup| markup.styled_spans())
             .unwrap_or_default();
         let focus_display = self.block_editor.read(cx).value().to_string();
+        // Editing-state syntax colours (overlay; the textarea's
+        // own highlighter is a no-op in textarea mode) and
+        // whether the plain-code gutter aligns the edit box
+        // with the rendered card (diagram/score source boxes
+        // have no gutter in either state).
+        let focus_code_highlights = focus_code
+            .as_ref()
+            .map(|parsed| code_block::code_token_highlights(&focus_display, &parsed.info, &theme));
+        let focus_gutter = focus_code.as_ref().is_some_and(|parsed| {
+            !code_block::has_live_render(&parsed.info)
+                && eirvan_score::ScoreKind::from_fence(&parsed.info).is_none()
+        });
+        // Textarea and its style overlays must share the
+        // document font, or overlay glyphs drift from the
+        // caret/selection geometry underneath.
+        let focus_font = if focus.semibold {
+            heading_font.clone()
+        } else {
+            body_font.clone()
+        };
         let list = gpui::list(tab.preview_list.clone(), move |index, _window, list_cx| {
             if editing == Some(index) {
                 // The caret paragraph: source in place, frameless.
@@ -22387,14 +23158,41 @@ impl EditorView {
                     .px_1()
                     .py_1()
                     .cursor_text()
-                    .when(focus_code.is_some(), |this| {
-                        this.rounded(px(design::radius::CARD))
-                            .border_1()
-                            .border_color(theme.border.opacity(design::hairline::ROW))
-                            .bg(theme.muted.opacity(0.45))
-                            .px_2()
-                    })
+                    // Same document font as the rendered block,
+                    // or wrapped lines reflow and the paragraph
+                    // jumps height on click.
+                    .when_some(
+                        if focus.semibold {
+                            heading_font.clone()
+                        } else {
+                            body_font.clone()
+                        },
+                        |this, font| this.font(font),
+                    )
+                    // Code: px_2 like the rendered block; the
+                    // card frame lives on the textarea container
+                    // below the pill bar, exactly where the
+                    // rendered card sits — no extra border/padding
+                    // around the whole block shifting content.
+                    .when(focus_code.is_some(), |this| this.px_2())
                     .on_click(|_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Left, {
+                        // Clicking back into the box closes any
+                        // dropdown: otherwise Enter/arrows kept
+                        // going to the language picker after the
+                        // caret was visibly back in the code.
+                        // Pill/dropdown/completion-row clicks stop
+                        // mouse-down propagation before this.
+                        let weak = weak.clone();
+                        move |_: &gpui::MouseDownEvent, window, cx| {
+                            if let Some(view) = weak.upgrade() {
+                                view.update(cx, |this, cx| {
+                                    this.dispatch(Command::CodeLangClose, window, cx);
+                                    this.dispatch(Command::CodeCompleteClose, window, cx);
+                                });
+                            }
+                        }
+                    })
                     .on_mouse_down(MouseButton::Right, {
                         let weak = weak.clone();
                         move |event: &gpui::MouseDownEvent, window, cx| {
@@ -22428,107 +23226,211 @@ impl EditorView {
                     }))
                     .child(
                         div()
-                            .relative()
+                            // Code card in the same place/shape as
+                            // the rendered highlighted card.
+                            .when(focus_code.is_some(), |this| {
+                                this.rounded(px(design::radius::CARD))
+                                    .border_1()
+                                    .border_color(theme.border.opacity(design::hairline::ROW))
+                                    .bg(theme.muted.opacity(0.45))
+                                    .px_2()
+                                    .py_2()
+                            })
                             .child(
-                                Textarea::new(&block_editor)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .xsmall()
-                                    .text_size(px(focus_size))
-                                    .line_height(px(focus_line))
-                                    .text_color(theme.foreground)
-                                    .when(focus.semibold, |this| {
-                                        this.font_weight(gpui::FontWeight::SEMIBOLD)
-                                    })
-                                    .when(focus.mono, |this| {
-                                        this.font_family(theme.mono_font_family.clone())
-                                    }),
-                            )
-                            // Inline styles painted live over the
-                            // plain textarea (bold must not thin
-                            // out on click). Only styled ranges
-                            // paint; the rest is transparent, so
-                            // caret/IME/selection stay the
-                            // textarea's own.
-                            .children((!focus_spans.is_empty()).then(|| {
-                                let highlights: Vec<(
-                                    std::ops::Range<usize>,
-                                    gpui::HighlightStyle,
-                                )> = focus_spans
-                                    .iter()
-                                    .map(|(range, style)| {
-                                        (
-                                            range.clone(),
-                                            gpui::HighlightStyle {
-                                                color: Some(if style.link {
-                                                    theme.link
-                                                } else if style.sup || style.sub {
-                                                    // No font-size in
-                                                    // HighlightStyle:
-                                                    // accent colour marks
-                                                    // sup/sub while editing
-                                                    // (rendered form is
-                                                    // raised/shrunk).
-                                                    theme.primary
-                                                } else {
-                                                    theme.foreground
-                                                }),
-                                                font_weight: style
-                                                    .bold
-                                                    .then_some(gpui::FontWeight::BOLD),
-                                                font_style: style
-                                                    .italic
-                                                    .then_some(gpui::FontStyle::Italic),
-                                                background_color: if style.highlight {
-                                                    Some(theme.warning.opacity(0.35))
-                                                } else {
-                                                    style.code.then_some(theme.muted.opacity(0.8))
-                                                },
-                                                underline: style.underline.then_some(
-                                                    gpui::UnderlineStyle {
-                                                        thickness: px(1.),
-                                                        color: Some(theme.foreground),
-                                                        wavy: false,
-                                                    },
-                                                ),
-                                                strikethrough: style.strike.then_some(
-                                                    gpui::StrikethroughStyle {
-                                                        thickness: px(1.),
-                                                        color: Some(theme.foreground),
-                                                    },
-                                                ),
-                                                ..Default::default()
-                                            },
-                                        )
-                                    })
-                                    .collect();
-                                div()
-                                    .absolute()
-                                    .left(px(4.))
-                                    .right(px(4.))
-                                    .top_0()
-                                    .text_size(px(focus_size))
-                                    .line_height(px(focus_line))
-                                    .text_color(theme.foreground.opacity(0.))
-                                    .when(focus.semibold, |this| {
-                                        this.font_weight(gpui::FontWeight::SEMIBOLD)
-                                    })
-                                    .when(focus.mono, |this| {
-                                        this.font_family(theme.mono_font_family.clone())
-                                    })
+                                h_flex()
+                                    .items_start()
+                                    .children(focus_gutter.then(|| {
+                                        let lines = focus_display.lines().count().max(1);
+                                        v_flex()
+                                            .flex_none()
+                                            .w(px(30.))
+                                            .children((1..=lines).map(|line| {
+                                                div()
+                                                    .pr_2()
+                                                    .text_right()
+                                                    .text_xs()
+                                                    .line_height(px(focus_line))
+                                                    .text_color(
+                                                        theme.muted_foreground.opacity(0.65),
+                                                    )
+                                                    .font_family(theme.mono_font_family.clone())
+                                                    .child(format!("{line}"))
+                                            }))
+                                            .into_any_element()
+                                    }))
                                     .child(
-                                        gpui::StyledText::new(focus_display.clone())
-                                            .with_highlights(highlights),
-                                    )
-                                    .into_any_element()
-                            })),
+                                        div()
+                                            .relative()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                Textarea::new(&block_editor)
+                                                    .appearance(false)
+                                                    .bordered(false)
+                                                    .xsmall()
+                                                    .text_size(px(focus_size))
+                                                    .line_height(px(focus_line))
+                                                    // When a style/code overlay
+                                                    // paints, the textarea's own
+                                                    // glyphs go transparent: bold
+                                                    // overlay over regular text
+                                                    // double-struck and looked
+                                                    // thin/blurry. Caret and
+                                                    // selection stay the
+                                                    // textarea's.
+                                                    .text_color(
+                                                        if focus_spans.is_empty()
+                                                            && focus_code_highlights.is_none()
+                                                        {
+                                                            theme.foreground
+                                                        } else {
+                                                            theme.foreground.opacity(0.)
+                                                        },
+                                                    )
+                                                    .when_some(focus_font.clone(), |this, font| {
+                                                        this.font(font)
+                                                    })
+                                                    .when(focus.semibold, |this| {
+                                                        this.font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    })
+                                                    .when(focus.mono, |this| {
+                                                        this.font_family(
+                                                            theme.mono_font_family.clone(),
+                                                        )
+                                                    }),
+                                            )
+                                            // Inline styles painted live over the
+                                            // plain textarea (bold must not thin
+                                            // out on click). Only styled ranges
+                                            // paint; the rest is transparent, so
+                                            // caret/IME/selection stay the
+                                            // textarea's own.
+                                            .children((!focus_spans.is_empty()).then(|| {
+                                                let highlights: Vec<(
+                                                    std::ops::Range<usize>,
+                                                    gpui::HighlightStyle,
+                                                )> = focus_spans
+                                                    .iter()
+                                                    .map(|(range, style)| {
+                                                        (
+                                                            range.clone(),
+                                                            gpui::HighlightStyle {
+                                                                color: Some(if style.link {
+                                                                    theme.link
+                                                                } else if style.math {
+                                                                    theme.primary
+                                                                } else if style.sup || style.sub {
+                                                                    // No font-size in
+                                                                    // HighlightStyle:
+                                                                    // accent colour marks
+                                                                    // sup/sub while editing
+                                                                    // (rendered form is
+                                                                    // raised/shrunk).
+                                                                    theme.primary
+                                                                } else {
+                                                                    theme.foreground
+                                                                }),
+                                                                font_weight: style.bold.then_some(
+                                                                    gpui::FontWeight::BOLD,
+                                                                ),
+                                                                font_style: style.italic.then_some(
+                                                                    gpui::FontStyle::Italic,
+                                                                ),
+                                                                background_color: if style.highlight
+                                                                {
+                                                                    Some(
+                                                                        theme.warning.opacity(0.35),
+                                                                    )
+                                                                } else {
+                                                                    style.code.then_some(
+                                                                        theme.muted.opacity(0.8),
+                                                                    )
+                                                                },
+                                                                underline: style
+                                                                    .underline
+                                                                    .then_some(
+                                                                        gpui::UnderlineStyle {
+                                                                            thickness: px(1.),
+                                                                            color: Some(
+                                                                                theme.foreground,
+                                                                            ),
+                                                                            wavy: false,
+                                                                        },
+                                                                    ),
+                                                                strikethrough: style
+                                                                    .strike
+                                                                    .then_some(
+                                                                        gpui::StrikethroughStyle {
+                                                                            thickness: px(1.),
+                                                                            color: Some(
+                                                                                theme.foreground,
+                                                                            ),
+                                                                        },
+                                                                    ),
+                                                                ..Default::default()
+                                                            },
+                                                        )
+                                                    })
+                                                    .collect();
+                                                div()
+                                                    .absolute()
+                                                    .left(px(4.))
+                                                    .right(px(4.))
+                                                    .top_0()
+                                                    .text_size(px(focus_size))
+                                                    .line_height(px(focus_line))
+                                                    // Full-text overlay: unstyled
+                                                    // ranges paint foreground
+                                                    // (textarea glyphs are
+                                                    // transparent underneath).
+                                                    .text_color(theme.foreground)
+                                                    .when_some(focus_font.clone(), |this, font| {
+                                                        this.font(font)
+                                                    })
+                                                    .when(focus.semibold, |this| {
+                                                        this.font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    })
+                                                    .when(focus.mono, |this| {
+                                                        this.font_family(
+                                                            theme.mono_font_family.clone(),
+                                                        )
+                                                    })
+                                                    .child(
+                                                        gpui::StyledText::new(
+                                                            focus_display.clone(),
+                                                        )
+                                                        .with_highlights(highlights),
+                                                    )
+                                                    .into_any_element()
+                                            }))
+                                            .children(focus_code_highlights.as_ref().map(
+                                                |highlights| {
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(4.))
+                                                        .right(px(4.))
+                                                        .top_0()
+                                                        .text_size(px(focus_size))
+                                                        .line_height(px(focus_line))
+                                                        .text_color(theme.foreground)
+                                                        .font_family(theme.mono_font_family.clone())
+                                                        .child(
+                                                            gpui::StyledText::new(
+                                                                focus_display.clone(),
+                                                            )
+                                                            .with_highlights(highlights.clone()),
+                                                        )
+                                                        .into_any_element()
+                                                },
+                                            )),
+                                    ),
+                            ),
                     )
                     // Diagram / mindmap / score: write code in
                     // the box, rendered result live below it.
                     .children(focus_code.as_ref().and_then(|parsed| {
                         let mut current = parsed.clone();
                         current.body = block_editor.read(list_cx).value().to_string();
-                        let lang = eirvan_document::code::language(&current.info);
                         let source = format!("```{}\n{}\n```", current.info, current.body);
                         if let markdown_preview::BlockKind::Score(kind, _) =
                             markdown_preview::classify(&source)
@@ -22552,6 +23454,7 @@ impl EditorView {
                                         kind,
                                         &current.body,
                                         &source,
+                                        true,
                                         width,
                                         &theme,
                                         &score_ui,
@@ -22564,31 +23467,19 @@ impl EditorView {
                                     .into_any_element(),
                             );
                         }
-                        (lang.kind != eirvan_document::code::CodeKind::Code || lang.id == "mermaid")
-                            .then(|| {
-                                div()
-                                    .pt_2()
-                                    .child(code_block::code_body_element(&current, &theme))
-                                    .into_any_element()
-                            })
+                        code_block::has_live_render(&current.info).then(|| {
+                            div()
+                                .pt_2()
+                                .child(code_block::code_body_element(&current, &theme))
+                                .into_any_element()
+                        })
                     }))
                     .children(focus_diagnostics.iter().map(|line| {
                         div()
-                            .px_1()
                             .pt_1()
                             .text_xs()
                             .text_color(theme.danger)
                             .child(line.clone())
-                    }))
-                    .children(focus_code.is_some().then(|| {
-                        div()
-                            .px_1()
-                            .pt_1()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(t(
-                                "在块内直接写代码 · 回车换行 · Ctrl+Space 补全 · Esc 或点块外退出",
-                            ))
                     }))
                     .into_any_element();
             }
@@ -22642,6 +23533,7 @@ impl EditorView {
                         *score_kind,
                         body,
                         trimmed,
+                        false,
                         width,
                         &theme,
                         &score_ui,
@@ -22672,6 +23564,11 @@ impl EditorView {
                         resolver,
                         table_row_h,
                         selected_table == Some(index),
+                        if selected_table == Some(index) {
+                            selected_table_cell
+                        } else {
+                            None
+                        },
                         selected_image == Some(index),
                         &callout_defs,
                     ),
@@ -22744,16 +23641,39 @@ impl EditorView {
                             // Map the click onto display text
                             // (what the reader sees), then into
                             // source coordinates for the caret.
+                            // Fenced blocks map by body line: the
+                            // paragraph fraction over pill bar +
+                            // drawn diagram/score + player never
+                            // landed on the clicked line.
                             let markup = wysiwyg::HiddenMarkup::parse(&source);
-                            let display_at = markdown_preview::click_offset(
-                                markup.display(),
-                                event.position().x.as_f32() - x - 8.,
-                                event.position().y.as_f32() - y - 4.,
-                                (w - 16.).max(1.),
-                                (h - 8.).max(1.),
-                                body_line,
-                                body_size,
-                            );
+                            let rel_x = event.position().x.as_f32() - x - 8.;
+                            let rel_y = event.position().y.as_f32() - y - 4.;
+                            let display_at =
+                                match eirvan_document::code::parse_fence(source.trim_end()) {
+                                    Some(parsed) => {
+                                        let drawn = code_block::has_live_render(&parsed.info)
+                                            || eirvan_score::ScoreKind::from_fence(&parsed.info)
+                                                .is_some();
+                                        markdown_preview::fenced_click_offset(
+                                            markup.display(),
+                                            rel_x,
+                                            rel_y,
+                                            (w - 16.).max(1.),
+                                            (h - 8.).max(1.),
+                                            body_line * 0.93,
+                                            drawn,
+                                        )
+                                    }
+                                    None => markdown_preview::click_offset(
+                                        markup.display(),
+                                        rel_x,
+                                        rel_y,
+                                        (w - 16.).max(1.),
+                                        (h - 8.).max(1.),
+                                        body_line,
+                                        body_size,
+                                    ),
+                                };
                             markup.display_to_source_insertion(display_at)
                         });
                         if let Some(view) = weak.upgrade() {
@@ -22797,7 +23717,18 @@ impl EditorView {
                 })
                 .child(bounds_canvas)
                 .child(content)
-                .children(toolbar)
+                // Toolbar floats over the following paragraph
+                // instead of growing the block: selecting a
+                // table/image must not shift every line below
+                // (no layout jump unless text wraps).
+                .children(toolbar.map(|toolbar| {
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .bottom(px(-34.))
+                        .child(toolbar)
+                        .into_any_element()
+                }))
                 .into_any_element()
         })
         .size_full();
@@ -22806,10 +23737,14 @@ impl EditorView {
             .id("preview")
             .size_full()
             .gap(px(paragraph_gap))
-            .p_4()
-            // Focus mode: the preview page centres at a reading
-            // measure; ordinary preview fills its pane.
-            .when(self.focus_mode, |this| this.items_center())
+            .px_6()
+            .py_4()
+            // Reading column always centred at one measure
+            // (focus and normal alike, so toggling focus or
+            // mode never reflows/jumps the text): the page
+            // used to hug the left edge with a wide blank
+            // strip on the right on large windows.
+            .items_center()
             // Click anywhere blank on the page and just start
             // writing at the document end — no button step, also
             // while another paragraph holds the caret (it renders
@@ -22843,9 +23778,7 @@ impl EditorView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .when(self.focus_mode, |this| {
-                        this.max_w(px(design::spacing::FOCUS_COLUMN_W))
-                    })
+                    .max_w(px(design::spacing::FOCUS_COLUMN_W))
                     .child(list),
             )
     }
@@ -22980,22 +23913,31 @@ impl EditorView {
                                         },
                                     ),
                                 )
+                                .flex()
+                                .justify_center()
                                 .child(
-                                    Editor::new(&self.tab().editor)
+                                    div()
+                                        .w_full()
+                                        .max_w(px(design::spacing::FOCUS_COLUMN_W + 40.))
                                         .h_full()
-                                        .bordered(false)
-                                        // Restriction / text_edit
-                                        // off: read-only (saving
-                                        // still works via the
-                                        // exempt commands).
-                                        .readonly(self.editor_locked(cx))
-                                        // The editor paints its own
-                                        // opaque background unless
-                                        // appearance is off; that
-                                        // covered the custom
-                                        // background in the main
-                                        // area completely.
-                                        .appearance(!self.bg_covers(BgRegion::Main)),
+                                        .px_4()
+                                        .child(
+                                            Editor::new(&self.tab().editor)
+                                                .h_full()
+                                                .bordered(false)
+                                                // Restriction / text_edit
+                                                // off: read-only (saving
+                                                // still works via the
+                                                // exempt commands).
+                                                .readonly(self.editor_locked(cx))
+                                                // The editor paints its own
+                                                // opaque background unless
+                                                // appearance is off; that
+                                                // covered the custom
+                                                // background in the main
+                                                // area completely.
+                                                .appearance(!self.bg_covers(BgRegion::Main)),
+                                        ),
                                 ),
                         )
                     })
@@ -23352,8 +24294,14 @@ impl EditorView {
         // rebuilt with the rest, keeping caret and focus so a
         // language switch mid-paragraph does not lose the place.
         let block_focused = self.tab().preview_editing.is_some();
+        let block_lang = self
+            .preview_markup
+            .as_ref()
+            .and_then(|markup| eirvan_document::code::parse_fence(markup.source().trim_end()))
+            .map(|parsed| eirvan_document::code::language(&parsed.info).id.to_owned());
         self.block_editor.update(cx, |input, cx| {
             input.set_value(block_value, window, cx);
+            input.set_highlighter(block_lang.as_deref().unwrap_or("plaintext"), cx);
             let end = input.value().len();
             input.set_selected_range(
                 block_selection.start.min(end)..block_selection.end.min(end),
@@ -23449,7 +24397,12 @@ impl EditorView {
                 window,
                 |this, block_editor, event: &InputEvent, window, cx| {
                     if matches!(event, InputEvent::Change) {
+                        // Same as the initial subscription: the
+                        // rebuilt editor used to lose completion
+                        // (and wiki) after a language switch.
                         this.apply_block_edit(&block_editor.read(cx).value(), window, cx);
+                        this.update_code_completion_preview(cx);
+                        this.update_wiki_completion(cx);
                     }
                 },
             ),
@@ -23568,7 +24521,7 @@ impl EditorView {
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w(px(180.))
+                    .min_w(px(160.))
                     .child(div().text_sm().child(label))
                     .child(
                         div()
@@ -23738,7 +24691,7 @@ impl EditorView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(px(180.))
+                        .min_w(px(160.))
                         .child(div().text_sm().child(label))
                         .child(
                             div()
@@ -23783,7 +24736,7 @@ impl EditorView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(px(180.))
+                        .min_w(px(160.))
                         .child(div().text_sm().child(label))
                         .child(
                             div()
@@ -23917,10 +24870,14 @@ impl EditorView {
             // flex_none, so text and switches never overflow.
             .child(
                 v_flex()
+                    .id("settings-nav")
                     .flex_none()
-                    .w(px(212.))
+                    .w(px(keyboard_a11y::settings_nav_width(width)))
                     .h_full()
                     .min_h_0()
+                    // Short windows: categories + account strip
+                    // scroll instead of overflowing the drawer.
+                    .overflow_y_scroll()
                     .gap_2()
                     .px_3()
                     .py_4()
@@ -24003,6 +24960,9 @@ impl EditorView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_sm()
                                     .child(
                                         if self
@@ -24154,7 +25114,7 @@ impl EditorView {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(180.))
+                                        .min_w(px(160.))
                                         .child(div().text_sm().child(t("设备上报（默认关）")))
                                         .child(
                                             div()
@@ -24192,7 +25152,7 @@ impl EditorView {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(180.))
+                                        .min_w(px(160.))
                                         .child(div().text_sm().child(t("使用统计（匿名，默认开）")))
                                         .child(
                                             div()
@@ -24258,7 +25218,7 @@ impl EditorView {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .min_w(px(180.))
+                                    .min_w(px(160.))
                                     .child(div().text_sm().child(t("合并文档输出位置"))),
                             )
                             .child(
@@ -24322,7 +25282,7 @@ impl EditorView {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .min_w(px(180.))
+                                    .min_w(px(160.))
                                     .child(div().text_sm().child(t("演示背景"))),
                             )
                             .child(
@@ -24398,7 +25358,7 @@ impl EditorView {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .min_w(px(180.))
+                                    .min_w(px(160.))
                                     .child(div().text_sm().child(t("真毛玻璃"))),
                             )
                             .child(
@@ -24435,7 +25395,7 @@ impl EditorView {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w(px(180.))
+                                    .min_w(px(160.))
                                     .text_sm()
                                     .child(t("窗口按钮组风格")),
                             )
@@ -24786,7 +25746,7 @@ impl EditorView {
                                         .child(
                                             v_flex()
                                                 .flex_1()
-                                                .min_w(px(180.))
+                                                .min_w(px(160.))
                                                 .child(div().text_sm().child(t("字号 / 行距")))
                                                 .child(
                                                     div()
@@ -24846,7 +25806,7 @@ impl EditorView {
                                         .child(
                                             v_flex()
                                                 .flex_1()
-                                                .min_w(px(180.))
+                                                .min_w(px(160.))
                                                 .child(div().text_sm().child(t("快捷短语")))
                                                 .child(
                                                     div()
@@ -24907,7 +25867,7 @@ impl EditorView {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(px(180.))
+                                        .min_w(px(160.))
                                         .child(div().text_sm().child(t("设备码")))
                                         .child(
                                             div()
@@ -25288,9 +26248,17 @@ impl EditorView {
         // animation modes collapse the duration via
         // motion_duration, landing straight at rest.
         let seq = self.settings_open_seq;
+        let closing = self.settings_closing;
         Some(
-            self.drawer_motion(("settings-drawer-slide", seq), drawer, -width, cx)
-                .into_any_element(),
+            self.drawer_motion_from(
+                ("settings-drawer-slide", seq),
+                drawer,
+                -width,
+                if closing { 1. } else { 0. },
+                closing,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 
@@ -25369,7 +26337,7 @@ impl EditorView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(px(180.))
+                        .min_w(px(160.))
                         .child(div().text_sm().child(t("自定义背景")))
                         .child(
                             div()
@@ -27985,6 +28953,7 @@ impl EditorView {
             let when = version_time_label(created);
             list = list.child(
                 h_flex()
+                    .flex_none()
                     .items_center()
                     .gap_2()
                     .p_2()
@@ -29582,6 +30551,10 @@ impl Render for EditorView {
                     this.dispatch(Command::CloseBatchOps, window, cx);
                 } else if this.phrases_open {
                     this.dispatch(Command::ClosePhrases, window, cx);
+                } else if this.theme_store_open {
+                    this.dispatch(Command::CloseThemeStore, window, cx);
+                } else if this.collab.open {
+                    this.dispatch(Command::CloseCollab, window, cx);
                 } else if this.settings_open {
                     this.dispatch(Command::CloseSettings, window, cx);
                 } else if this.guide_open {
@@ -29687,6 +30660,35 @@ impl Render for EditorView {
                     cx,
                 )
             }))
+            .capture_action(cx.listener(|this, action: &InputEnter, window, cx| {
+                // Plain Enter only: Shift/Ctrl+Enter keep
+                // their newline/submit meaning.
+                if !action.secondary
+                    && !action.shift
+                    && this.capture_dropdown_key("enter", window, cx)
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &InputMoveUp, window, cx| {
+                if this.capture_dropdown_key("up", window, cx) {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &InputMoveDown, window, cx| {
+                if this.capture_dropdown_key("down", window, cx) {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                if this.capture_dropdown_key("tab", window, cx) {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 // WYSIWYG paragraph merge: backspace at a preview
                 // paragraph's start joins it to the previous one.
@@ -29718,8 +30720,21 @@ impl Render for EditorView {
                 if event.keystroke.modifiers.control
                     && !event.keystroke.modifiers.alt
                     && matches!(event.keystroke.key.as_str(), "z" | "y")
-                    && (this.tab().preview_editing.is_some() || this.tab().mode == Mode::Source)
                     && !this.folder_active
+                    && !this.settings_open
+                    && this.active_search.is_none()
+                    && this.find_replace.is_none()
+                    && !this.theme_store_open
+                    && this.calendar.is_none()
+                    && !this.clip_open
+                    && (this.tab().preview_editing.is_some()
+                        || this
+                            .tab()
+                            .editor
+                            .read(cx)
+                            .focus_handle(cx)
+                            .is_focused(window)
+                        || this.tab().mode == Mode::Preview)
                 {
                     let command = if event.keystroke.key.as_str() == "z"
                         && !event.keystroke.modifiers.shift
@@ -30131,7 +31146,11 @@ impl Render for EditorView {
             .children(self.tool_dialog_wrap("backlinks", self.backlinks_overlay(cx), cx))
             .children(self.tool_dialog_wrap("clipboard", self.clipboard_overlay(cx), cx))
             .children(self.tool_dialog_wrap("speech", self.speech_overlay(cx), cx))
-            .children(self.tool_dialog_wrap("pomodoro", self.pomodoro_overlay(cx), cx))
+            // Floating pomodoro is NOT a modal: wrapping it in
+            // tool_dialog_wrap put an occluding backdrop over the
+            // whole window, so writing under the floating timer
+            // was impossible and any outside click closed it.
+            .children(self.pomodoro_overlay(cx))
             .children(self.tool_dialog_wrap("web-clip", self.web_clip_overlay(cx), cx))
             .children(self.tool_dialog_wrap("calendar", self.calendar_overlay(cx), cx))
             .children(self.tool_dialog_wrap("collab", self.collab_overlay(cx), cx))

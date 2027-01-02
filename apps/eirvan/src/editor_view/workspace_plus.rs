@@ -415,7 +415,7 @@ impl EditorView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(px(220.))
+                        .min_w(px(160.))
                         .child(div().text_sm().child(label))
                         .child(
                             div()
@@ -2357,7 +2357,7 @@ impl EditorView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(px(220.))
+                        .min_w(px(160.))
                         .child(div().text_sm().child(label))
                         .child(
                             div()

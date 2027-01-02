@@ -372,6 +372,10 @@ impl Session {
             }
         }
         self.text_dirty = true;
+        // Preview snapshots key on revision: without the bump
+        // the preview kept showing the pre-restore paragraph
+        // (only the source editor refreshed).
+        self.revision += 1;
         true
     }
 
@@ -439,6 +443,21 @@ impl Session {
         self.text_dirty = true;
         self.revision += 1;
         true
+    }
+
+    /// Baseline snapshot when a document is opened, so the
+    /// state the user started from is always in the time
+    /// machine (the first auto-snapshot otherwise captures
+    /// text already edited). Quiet: opening a document must
+    /// not mark it dirty.
+    pub fn commit_baseline(&mut self) {
+        if self.text().trim().is_empty() {
+            return;
+        }
+        let _ = self
+            .package
+            .history
+            .commit(&self.package.blocks, t("打开时"), now_ms());
     }
 
     pub fn commit_version(&mut self, label: &str) -> bool {
@@ -899,8 +918,10 @@ mod tests {
         let block = session.blocks()[1].id;
         session.set_text("第一段改了\n\n第二段改了\n");
         assert_eq!(session.block_revisions(block).len(), 1);
+        let revision = session.revision();
         assert!(session.restore_block(first, block));
         assert_eq!(session.text(), "第一段改了\n\n第二段原文\n");
+        assert!(session.revision() > revision, "preview must refresh");
     }
 
     #[test]

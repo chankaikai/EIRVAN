@@ -508,6 +508,7 @@ impl EditorView {
     /// on text changes; candidates come from a short-lived cache
     /// of vault note names.
     pub(super) fn update_wiki_completion(&mut self, cx: &mut Context<Self>) {
+        self.capture_caret_cache(cx);
         if !self.feature("wiki_links", cx) {
             self.wiki_complete = None;
             return;
@@ -531,15 +532,25 @@ impl EditorView {
         };
         let Some((_, query)) = wiki_completion_context(&text, cursor) else {
             self.wiki_complete = None;
+            self.wiki_suppressed = false;
             return;
         };
+        if self.wiki_suppressed {
+            // Esc dismissed this context; typing more must not
+            // reopen it until the `[[…` context ends.
+            self.wiki_complete = None;
+            return;
+        }
         let names = self.wiki_note_names();
         let candidates = wiki_candidates(&query, &names, 8);
-        let selected = self
-            .wiki_complete
-            .as_ref()
-            .map(|held| held.selected.min(candidates.len().saturating_sub(1)))
-            .unwrap_or(0);
+        // A changed query re-ranks candidates: keeping the old
+        // index made Enter pick a non-best match.
+        let selected = match &self.wiki_complete {
+            Some(held) if held.query == query => {
+                held.selected.min(candidates.len().saturating_sub(1))
+            }
+            _ => 0,
+        };
         self.wiki_complete = Some(WikiComplete {
             query,
             candidates,
@@ -592,6 +603,15 @@ impl EditorView {
             "escape" => {
                 self.dispatch(Command::CloseWikiComplete, window, cx);
                 true
+            }
+            // Caret moves away: close (without suppressing a
+            // later re-entry) and let the key through. Before,
+            // the popup stayed and a later Enter inserted a
+            // link at the new caret.
+            "left" | "right" | "home" | "end" | "pageup" | "pagedown" => {
+                self.wiki_complete = None;
+                cx.notify();
+                false
             }
             _ => false,
         }
@@ -823,11 +843,19 @@ impl EditorView {
 
     pub(super) fn wiki_complete_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let complete = self.wiki_complete.as_ref()?;
+        // Anchored under the caret, flipped/clamped to the
+        // viewport — not fixed to the bottom-left corner.
+        // Width clamped for narrow windows; height counts
+        // the empty-state row too and matches the candidate
+        // row height so flipping is honest.
+        let width = 320_f32.min((self.viewport_w - 16.).max(220.));
+        let height = 64. + complete.candidates.len().max(1) as f32 * 34.;
+        let (left, top) = self.caret_popup_anchor(width, height, cx);
         let mut panel = v_flex()
             .absolute()
-            .left(px(24.))
-            .bottom(px(56.))
-            .w(px(320.))
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
             .gap_0p5()
             .p_2()
             .rounded(px(design::radius::PANEL))
@@ -894,6 +922,17 @@ impl EditorView {
                     .small()
                     .when(selected, |this| this.primary())
                     .label(name.clone())
+                    .on_mouse_move(cx.listener(
+                        move |this, _: &gpui::MouseMoveEvent, window, cx| {
+                            if this
+                                .wiki_complete
+                                .as_ref()
+                                .is_some_and(|complete| complete.selected != index)
+                            {
+                                this.dispatch(Command::WikiCompleteSelect(index), window, cx);
+                            }
+                        },
+                    ))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
@@ -1008,7 +1047,12 @@ impl EditorView {
                     )),
             );
         }
-        let mut list = v_flex().id("backlinks-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("backlinks-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, (path, stem, snippet)) in state.items.iter().enumerate() {
             let path = path.clone();
             list = list.child(
@@ -1496,7 +1540,12 @@ impl EditorView {
                     )),
             );
         }
-        let mut list = v_flex().id("clipboard-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("clipboard-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, item) in items.iter().enumerate() {
             let preview: String = item
                 .lines()
@@ -1972,6 +2021,8 @@ fn spawn_speech(text: String, rate: i32) -> Result<std::process::Child, String> 
             .args([
                 "-NoProfile",
                 "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
                 "-ExecutionPolicy",
                 "Bypass",
                 "-Command",

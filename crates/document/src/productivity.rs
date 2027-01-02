@@ -203,6 +203,23 @@ pub fn heatmap_columns(today: i64, weeks: usize) -> Vec<[i64; 7]> {
         .collect()
 }
 
+/// Cell edge (px) for a 53-week heatmap inside `available_px`
+/// (weekday gutter + gaps included in the budget). The old UI
+/// formula clamped the cell to at least 9px, which needs ~663px
+/// and silently overflowed the 360px-minimum calendar card;
+/// here the cell shrinks so the whole year always fits.
+pub fn heatmap_cell_px(available_px: f32) -> f32 {
+    const GUTTER: f32 = 30.0; // weekday labels + gap
+    const GAP: f32 = 3.0;
+    let cell = (available_px - GUTTER - GAP * 52.0) / 53.0;
+    cell.clamp(3.0, 17.0)
+}
+
+/// Total heatmap width for a cell edge from [`heatmap_cell_px`].
+pub fn heatmap_width_px(cell_px: f32) -> f32 {
+    30.0 + cell_px * 53.0 + 3.0 * 52.0
+}
+
 // ----------------------------------------------------------------
 // Word-count chart (bar series over the recorded daily stats)
 // ----------------------------------------------------------------
@@ -359,10 +376,21 @@ impl Pomodoro {
     }
 
     pub fn set_config(&mut self, config: PomodoroConfig) {
+        // Preserve elapsed time in the current phase. The old
+        // code reset `remaining_secs` to the full phase whenever
+        // paused, and the resume path calls set_config first —
+        // so pause at 12:34, resume, and the clock jumped back
+        // to 25:00. A phase that has not started yet (remaining
+        // == full) simply adopts the new duration.
+        let old_total = self.config.phase_secs(self.phase);
+        let elapsed = old_total.saturating_sub(self.remaining_secs);
         self.config = config.clamped();
-        if !self.running {
-            self.remaining_secs = self.config.phase_secs(self.phase);
-        }
+        let new_total = self.config.phase_secs(self.phase);
+        self.remaining_secs = if elapsed == 0 {
+            new_total
+        } else {
+            new_total.saturating_sub(elapsed).max(1)
+        };
     }
 
     pub fn start(&mut self) {
@@ -393,6 +421,9 @@ impl Pomodoro {
             self.remaining_secs -= secs;
             return None;
         }
+        // Overshoot (sleep, a stalled tick loop) carries into the
+        // next phase instead of vanishing.
+        let overshoot = secs - self.remaining_secs;
         match self.phase {
             PomodoroPhase::Focus => {
                 self.completed_focus += 1;
@@ -401,7 +432,11 @@ impl Pomodoro {
                 } else {
                     PomodoroPhase::ShortBreak
                 };
-                self.remaining_secs = self.config.phase_secs(self.phase);
+                self.remaining_secs = self
+                    .config
+                    .phase_secs(self.phase)
+                    .saturating_sub(overshoot)
+                    .max(1);
                 // Break starts immediately.
                 Some(PomodoroEvent::FocusDone)
             }
@@ -414,19 +449,25 @@ impl Pomodoro {
         }
     }
 
-    /// Skip the current phase (counts a skipped focus as done for
-    /// the long-break rhythm, but the caller must not record it as
-    /// a completed pomodoro in stats).
+    /// Skip the current phase. A skipped focus is NOT a completed
+    /// pomodoro: it does not bump `completed_focus` (the UI label
+    /// reads 「本轮已完成 N 个专注」 and stats must not record it),
+    /// it just moves to a short break. Running state is kept, so
+    /// skipping while paused stays paused.
     pub fn skip(&mut self) -> PomodoroEvent {
-        let was_running = self.running;
-        self.running = true;
-        let event = self
-            .tick(self.remaining_secs.max(1))
-            .unwrap_or(PomodoroEvent::BreakDone);
-        if event == PomodoroEvent::FocusDone {
-            self.running = was_running;
+        match self.phase {
+            PomodoroPhase::Focus => {
+                self.phase = PomodoroPhase::ShortBreak;
+                self.remaining_secs = self.config.phase_secs(self.phase);
+                PomodoroEvent::FocusDone
+            }
+            PomodoroPhase::ShortBreak | PomodoroPhase::LongBreak => {
+                self.phase = PomodoroPhase::Focus;
+                self.remaining_secs = self.config.phase_secs(self.phase);
+                self.running = false;
+                PomodoroEvent::BreakDone
+            }
         }
-        event
     }
 
     pub fn remaining_label(&self) -> String {
@@ -591,10 +632,34 @@ pub fn validate_clip_url(url: &str) -> Option<String> {
 /// punctuation trimmed off the end.
 pub fn extract_url_from_text(raw: &str) -> Option<String> {
     let lower = raw.to_ascii_lowercase();
-    let start = ["https://", "http://"]
+    let Some(start) = ["https://", "http://"]
         .iter()
         .filter_map(|scheme| lower.find(scheme))
-        .min()?;
+        .min()
+    else {
+        // Users paste bare hosts from address bars / share sheets
+        // (`news.sina.com.cn/...`) at least as often as full URLs.
+        // Accept a schemeless host only when the whole paste is
+        // essentially that one address, so prose mentioning a
+        // domain does not turn into a fetch.
+        let candidate = raw.trim().trim_matches(['<', '>', '"', '\'']);
+        let host = candidate.split(['/', '?', '#']).next().unwrap_or_default();
+        let labels_ok = host.split('.').count() >= 2
+            && host.split('.').all(|label| {
+                !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            })
+            && host
+                .rsplit('.')
+                .next()
+                .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()));
+        if labels_ok
+            && !candidate.chars().any(char::is_whitespace)
+            && !candidate.contains(['。', '，', '；', '：'])
+        {
+            return Some(format!("https://{candidate}"));
+        }
+        return None;
+    };
     let rest = &raw[start..];
     let end = rest
         .find(|c: char| {
@@ -632,7 +697,26 @@ pub fn extract_url_from_text(raw: &str) -> Option<String> {
     while url.ends_with(')') && url.matches('(').count() < url.matches(')').count() {
         url.pop();
     }
-    (url.len() > "https://".len() && url.contains('.')).then_some(url)
+    let host = url
+        .split("://")
+        .nth(1)
+        .unwrap_or_default()
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default();
+    let host_ok = host.contains('.')
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    host_ok.then_some(url)
 }
 
 fn decode_entities(text: &str) -> String {
@@ -942,49 +1026,67 @@ pub fn clip_site_rule(url: &str) -> Option<ClipSiteRule> {
 /// `marker`, balancing nested tags of the same name. `None` when
 /// the marker is absent or the element never closes (truncated
 /// page) — callers fall back to the generic extractor.
+///
+/// The marker must sit inside a real opening tag: the same text
+/// inside a `<style>` rule, a script string, a comment or an
+/// attribute of an unrelated element used to win because the
+/// search took the first raw substring anywhere in the page
+/// (Sina ships `.article-content{...}` CSS in `<head>` long
+/// before the article element). Bare class/id markers also need
+/// token boundaries, so `article-content` does not match
+/// `article-content-left` and `desc` does not match
+/// `description`. When several elements match, the one with the
+/// most visible text wins (desktop + mobile duplicates, a
+/// sidebar reusing the class); title/author callers read short
+/// text and are unaffected in practice.
 fn element_inner_html<'a>(html: &'a str, marker: &str) -> Option<&'a str> {
-    let at = html.find(marker)?;
-    let tag_start = html[..at].rfind('<')?;
-    let name: String = html[tag_start + 1..]
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase();
-    if name.is_empty() {
-        return None;
-    }
-    let open_end = html[at..].find('>')? + at + 1;
-    if html[tag_start..open_end].ends_with("/>") {
-        return Some("");
-    }
-    let lower = html.to_ascii_lowercase();
-    let open_pat = format!("<{name}");
-    let close_pat = format!("</{name}");
-    let mut depth = 1usize;
-    let mut pos = open_end;
-    loop {
-        let next_open = lower[pos..].find(&open_pat).map(|i| i + pos);
-        let next_close = lower[pos..].find(&close_pat).map(|i| i + pos)?;
-        // `<divx` is not a nested `<div>`: require a tag boundary.
-        let boundary = |at: usize, pat: &str| {
-            lower[at + pat.len()..]
-                .chars()
-                .next()
-                .is_none_or(|c| matches!(c, '>' | ' ' | '\t' | '\n' | '/'))
-        };
-        if let Some(open_at) = next_open.filter(|at| *at < next_close && boundary(*at, &open_pat)) {
-            depth += 1;
-            pos = open_at + open_pat.len();
-        } else if boundary(next_close, &close_pat) {
-            depth -= 1;
-            if depth == 0 {
-                return Some(&html[open_end..next_close]);
+    let mut best: Option<(usize, &'a str)> = None;
+    let mut search = 0usize;
+    while let Some(rel) = html[search..].find(marker) {
+        let at = search + rel;
+        search = at + marker.len().max(1);
+        // Token boundary for bare markers (no `=` / quote in them).
+        if !marker.contains(['=', '"', '\'']) {
+            let before = html[..at].chars().next_back();
+            let after = html[at + marker.len()..].chars().next();
+            let wordy = |c: Option<char>| {
+                c.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            };
+            if wordy(before) || wordy(after) {
+                continue;
             }
-            pos = next_close + close_pat.len();
-        } else {
-            pos = next_close + close_pat.len();
+        }
+        let Some(tag_start) = html[..at].rfind('<') else {
+            continue;
+        };
+        // Marker must be inside that opening tag: no `>` between
+        // the `<` and the marker (that is script/style/comment
+        // text), and the tag must not be a closing tag.
+        if html[tag_start..at].contains('>') || html[tag_start..].starts_with("</") {
+            continue;
+        }
+        let name: String = html[tag_start + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if name.is_empty()
+            || matches!(
+                name.as_str(),
+                "script" | "style" | "noscript" | "head" | "meta" | "link" | "title" | "textarea"
+            )
+        {
+            continue;
+        }
+        let Some(inner) = inner_html_at(html, tag_start) else {
+            continue;
+        };
+        let score = fragment_text(inner).chars().count();
+        if best.is_none_or(|(held, _)| score > held) {
+            best = Some((score, inner));
         }
     }
+    best.map(|(_, inner)| inner)
 }
 
 /// Readability-style candidate scoring (the principle behind
@@ -1003,6 +1105,7 @@ fn readability_best<'a>(html: &'a str) -> Option<&'a str> {
         "sidebar",
         "side-bar",
         "comment",
+        "comments",
         "footer",
         "header",
         "menu",
@@ -1234,6 +1337,10 @@ fn cleanup_clip_markdown(markdown: &str, title: &str) -> String {
     ];
     let mut lines: Vec<String> = Vec::new();
     for line in markdown.lines() {
+        let line = &line
+            .replace("****", "")
+            .replace("** **", " ")
+            .replace("``", "");
         let trimmed = line.trim();
         if trimmed == "[]()" || trimmed == "![]()" || trimmed == "---" && lines.is_empty() {
             continue;
@@ -1274,8 +1381,35 @@ fn cleanup_clip_markdown(markdown: &str, title: &str) -> String {
 
 /// Visible text of a small HTML fragment (title/author markers).
 fn fragment_text(html: &str) -> String {
+    // Script/style bodies are not visible text; counting them
+    // inflated readability scores and marker-element sizes.
+    let mut cleaned = String::with_capacity(html.len());
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0usize;
+    loop {
+        let next = ["<script", "<style", "<!--"]
+            .iter()
+            .filter_map(|pat| lower[pos..].find(pat).map(|at| (at + pos, *pat)))
+            .min();
+        let Some((at, pat)) = next else {
+            cleaned.push_str(&html[pos..]);
+            break;
+        };
+        cleaned.push_str(&html[pos..at]);
+        let closer = if pat == "<!--" {
+            "-->"
+        } else if pat == "<script" {
+            "</script>"
+        } else {
+            "</style>"
+        };
+        match lower[at..].find(closer) {
+            Some(end) => pos = at + end + closer.len(),
+            None => break,
+        }
+    }
     let mut out = String::new();
-    let mut rest = html;
+    let mut rest = cleaned.as_str();
     while let Some(open) = rest.find('<') {
         out.push_str(&decode_entities(&rest[..open]));
         out.push(' ');
@@ -1448,7 +1582,10 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
     let mut in_pre = false;
     let mut list_stack: Vec<bool> = Vec::new(); // true = ordered
     let mut ordered_counters: Vec<usize> = Vec::new();
-    let mut link_href: Option<String> = None;
+    let mut link_stack: Vec<Option<String>> = Vec::new();
+    let mut table_first_row = false;
+    let mut table_cells = 0usize;
+    let mut in_table_cell = false;
     let mut rest = body_html;
     let push_block = |out: &mut String| {
         if !out.is_empty() && !out.ends_with("\n\n") {
@@ -1469,7 +1606,11 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
                     if !out.is_empty() && !out.ends_with(['\n', ' ', '(', '[', '*', '`', '>']) {
                         out.push(' ');
                     }
-                    out.push_str(&collapsed);
+                    if in_table_cell {
+                        out.push_str(&collapsed.replace('|', "\\|"));
+                    } else {
+                        out.push_str(&collapsed);
+                    }
                 }
             }
         }
@@ -1503,6 +1644,7 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
             "recommend",
             "related",
             "comment",
+            "comments",
             "advert",
             "ad-",
             "-ad",
@@ -1532,7 +1674,13 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
                 attr_value(raw_tag, "id").unwrap_or_default()
             )
             .to_ascii_lowercase();
-            NOISE.iter().any(|word| ident.contains(word))
+            // Token match, not substring: `shared-content`,
+            // `commentary` and `ranking-table` are article
+            // content, while `share-bar` / `recommend-list`
+            // still count as chrome.
+            ident
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|token| NOISE.iter().any(|word| token == word.trim_matches('-')))
         };
         if skip_depth > 0 {
             if name == skip_tag {
@@ -1623,19 +1771,28 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
             ("strong" | "b", _) => out.push_str("**"),
             ("em" | "i", _) => out.push('*'),
             ("a", false) => {
-                link_href = attr_value(raw_tag, "href")
+                let href = attr_value(raw_tag, "href")
                     .filter(|href| {
                         let lower = href.to_ascii_lowercase();
                         !lower.starts_with("javascript:") && !href.starts_with('#')
                     })
                     .map(|href| resolve_url(base_url, &href));
-                if link_href.is_some() {
+                if href.is_some() {
                     out.push('[');
                 }
+                link_stack.push(href);
             }
             ("a", true) => {
-                if let Some(href) = link_href.take() {
-                    out.push_str(&format!("]({href})"));
+                if let Some(Some(href)) = link_stack.pop() {
+                    if out.ends_with('[') {
+                        // Empty link text (icon links): drop the
+                        // dangling `[` instead of emitting `[](url)`.
+                        out.pop();
+                    } else if href.contains([' ', '(', ')']) {
+                        out.push_str(&format!("](<{href}>)"));
+                    } else {
+                        out.push_str(&format!("]({href})"));
+                    }
                 }
             }
             ("img", false) => {
@@ -1660,34 +1817,82 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
                     })
                 });
                 if let Some(src) = src {
-                    let alt = attr_value(raw_tag, "alt").unwrap_or_default();
-                    push_block(&mut out);
-                    out.push_str(&format!("![{alt}]({})", resolve_url(base_url, &src)));
-                    push_block(&mut out);
+                    let alt = attr_value(raw_tag, "alt")
+                        .unwrap_or_default()
+                        .replace(['[', ']'], " ");
+                    let src = resolve_url(base_url, &src);
+                    let dest = if src.contains([' ', '(', ')']) {
+                        format!("<{src}>")
+                    } else {
+                        src
+                    };
+                    // Inside a link or list item the image stays
+                    // inline; a block break there broke both.
+                    let inline = !link_stack.is_empty() || !list_stack.is_empty();
+                    if !inline {
+                        push_block(&mut out);
+                    }
+                    out.push_str(&format!("![{alt}]({dest})"));
+                    if !inline {
+                        push_block(&mut out);
+                    }
                 }
             }
+            ("table", false) => {
+                push_block(&mut out);
+                table_first_row = true;
+            }
+            ("table", true) => push_block(&mut out),
             ("tr", false) => {
                 if !out.ends_with('\n') {
                     out.push('\n');
                 }
+                table_cells = 0;
                 out.push_str("| ");
             }
-            ("tr", true) => out.push_str(" |"),
-            ("td" | "th", true) => out.push_str(" | "),
+            ("tr", true) => {
+                out.push_str(" |");
+                // Without the separator row the pipe rows are
+                // not a Markdown table at all and render as text.
+                if table_first_row && table_cells > 0 {
+                    table_first_row = false;
+                    out.push('\n');
+                    out.push_str(&format!("|{}|", " --- |".repeat(table_cells)));
+                }
+                out.push('\n');
+            }
+            ("td" | "th", false) => {
+                table_cells += 1;
+                in_table_cell = true;
+            }
+            ("td" | "th", true) => {
+                in_table_cell = false;
+                out.push_str(" | ");
+            }
             _ => {}
         }
     }
     let mut title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    if title.is_empty()
-        && let Some(rule) = &rule
-    {
+    // The in-page headline beats <title>, which carries site
+    // suffixes （「标题_新浪新闻」) and SEO padding.
+    if let Some(rule) = &rule {
         for marker in rule.title_markers {
             if let Some(inner) = element_inner_html(html, marker) {
-                title = fragment_text(inner);
-                if !title.is_empty() {
+                let headline = fragment_text(inner);
+                if !headline.is_empty() && headline.chars().count() <= 200 {
+                    title = headline;
                     break;
                 }
             }
+        }
+    }
+    if let Some(at) = title.rfind(['_', '|']) {
+        let tail = title[at + 1..].trim();
+        if !tail.is_empty()
+            && tail.chars().count() <= 12
+            && (tail.contains('网') || tail.contains("新闻") || tail.contains("资讯"))
+        {
+            title = title[..at].trim().to_owned();
         }
     }
     if title.is_empty() {
@@ -2097,5 +2302,86 @@ mod tests {
             clip_file_name("a/b:c", "https://x.y/", days_from_civil(2026, 12, 31)),
             "a b c-2026-12-31.md"
         );
+    }
+
+    #[test]
+    fn clip_sina_head_css_does_not_shadow_article() {
+        // Sina pages carry `.article-content{...}` CSS and JS
+        // strings naming the marker in <head> before the real
+        // article element; the marker search must only accept a
+        // real opening tag.
+        let html = r#"<html><head><title>某新闻标题_新浪新闻</title>
+        <style>.article-content{font-size:18px}#artibody{color:#000}</style>
+        <script>var x="article_content artibody";</script></head>
+        <body><div class="article-content-left">左侧噪音链接堆</div>
+        <h1 class="main-title">某新闻标题</h1>
+        <div id="artibody"><p>第一段正文，内容足够长足够长足够长足够长足够长。</p>
+        <p>第二段带<a href="/a">链接</a>与<img src="p.jpg" alt="配图">。</p>
+        <table><tr><td>甲|乙</td><td>丙</td></tr><tr><td>1</td><td>2</td></tr></table>
+        </div><div class="share-bar">分享噪音</div></body></html>"#;
+        let page = html_to_markdown(html, "https://news.sina.com.cn/c/2027-01-02/doc.shtml");
+        assert_eq!(page.title, "某新闻标题");
+        assert!(page.markdown.contains("第一段正文"), "{}", page.markdown);
+        assert!(page.markdown.contains("[链接](https://news.sina.com.cn/a)"));
+        assert!(page.markdown.contains("| --- | --- |"), "{}", page.markdown);
+        assert!(page.markdown.contains("甲\\|乙"), "{}", page.markdown);
+        assert!(!page.markdown.contains("左侧噪音"));
+        assert!(!page.markdown.contains("分享噪音"));
+        assert!(!page.markdown.contains("font-size"));
+    }
+
+    #[test]
+    fn clip_bare_host_and_blocked_shell() {
+        assert_eq!(
+            extract_url_from_text("news.sina.com.cn/c/doc.shtml"),
+            Some("https://news.sina.com.cn/c/doc.shtml".into())
+        );
+        // Prose mentioning a domain is not an address.
+        assert_eq!(
+            extract_url_from_text("我看了 news.sina.com.cn 的报道"),
+            None
+        );
+        let shell = "<body><p>请先登录后继续阅读</p></body>";
+        let page = html_to_markdown(shell, "https://example.com/a");
+        assert!(clip_blocked_reason(shell, &page.markdown).is_some());
+        let long = format!(
+            "<body><article><p>{}</p></article></body>",
+            "讲登录流程的长文。".repeat(60)
+        );
+        let page = html_to_markdown(&long, "https://example.com/a");
+        assert!(clip_blocked_reason(&long, &page.markdown).is_none());
+    }
+
+    #[test]
+    fn pomodoro_pause_resume_and_skip_keep_elapsed() {
+        let config = PomodoroConfig::default();
+        let mut pomo = Pomodoro::new(config);
+        pomo.start();
+        pomo.tick(754); // 12:34 elapsed of 25:00
+        pomo.pause();
+        // Resume path calls set_config first; it must not reset.
+        pomo.set_config(config);
+        assert_eq!(pomo.remaining_label(), "12:26");
+        pomo.start();
+        assert_eq!(pomo.tick(1), None);
+        assert_eq!(pomo.remaining_label(), "12:25");
+        // Skipped focus does not count as completed.
+        let before = pomo.completed_focus;
+        pomo.skip();
+        assert_eq!(pomo.completed_focus, before);
+        assert_eq!(pomo.phase, PomodoroPhase::ShortBreak);
+        assert!(pomo.running);
+        pomo.skip();
+        assert_eq!(pomo.phase, PomodoroPhase::Focus);
+        assert!(!pomo.running);
+    }
+
+    #[test]
+    fn heatmap_geometry_fits_narrow_card() {
+        for available in [268.0, 328.0, 663.0, 1200.0] {
+            let cell = heatmap_cell_px(available);
+            assert!(heatmap_width_px(cell) <= available + 0.5 || cell <= 3.0);
+        }
+        assert!(heatmap_cell_px(268.0) < 9.0);
     }
 }

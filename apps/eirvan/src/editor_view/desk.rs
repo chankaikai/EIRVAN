@@ -917,7 +917,12 @@ impl EditorView {
             .pack_catalog
             .iter()
             .all(|entry| Self::pack_installed_size(entry).is_none());
-        let mut hits = v_flex().id("lookup-hits").gap_1().overflow_y_scroll();
+        let mut hits = v_flex()
+            .id("lookup-hits")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for hit in &state.hits {
             hits = hits.child(
                 h_flex()
@@ -1160,7 +1165,12 @@ impl EditorView {
 
     pub(super) fn draft_box_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let state = self.draft_panel.as_ref()?;
-        let mut list = v_flex().id("draft-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("draft-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, row) in state.rows.iter().enumerate() {
             let open_path = row.path.clone();
             let insert_path = row.path.clone();
@@ -2317,7 +2327,12 @@ impl EditorView {
             .value()
             .trim()
             .to_lowercase();
-        let mut list = v_flex().id("phrase-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("phrase-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, (name, text, mine)) in phrases.iter().enumerate() {
             if !query.is_empty()
                 && !name.to_lowercase().contains(&query)

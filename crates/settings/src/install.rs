@@ -635,6 +635,8 @@ pub fn apply_shortcuts(exe: &Path, create: bool) -> Result<(), InstallError> {
     command.args([
         "-NoProfile",
         "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
         "-ExecutionPolicy",
         "Bypass",
         "-Command",

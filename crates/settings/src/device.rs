@@ -170,7 +170,14 @@ fn cim_parts() -> Vec<String> {
         (Get-CimInstance Win32_ComputerSystemProduct).UUID; \
         (Get-CimInstance Win32_DiskDrive | Sort-Object SerialNumber).SerialNumber";
     let mut command = std::process::Command::new("powershell");
-    command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        script,
+    ]);
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let Ok(output) = command.output() else {
         return Vec::new();

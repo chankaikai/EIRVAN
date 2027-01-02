@@ -105,12 +105,10 @@ impl EditorView {
         if !self.theme_store_open {
             return None;
         }
-        let installed: Vec<String> = eirvan_theme::store::load_installed(
-            &eirvan_theme::store::themes_dir(&eirvan_settings::user_data_dir()),
-        )
-        .into_iter()
-        .map(|package| package.id)
-        .collect();
+        // Cached on open/install: loading+parsing every installed
+        // package from disk on every render frame made typing in
+        // the search box and hovering cards stutter.
+        let installed: Vec<String> = self.theme_installed_ids.clone();
         let current_id = self.shared.settings().theme_id;
         let query = self
             .theme_store_search
@@ -141,7 +139,7 @@ impl EditorView {
             })
             .map(|(index, entry)| (index, entry.clone()))
             .collect();
-        let card_w = (self.viewport_w - 32.).clamp(360., 1020.);
+        let card_w = (self.viewport_w - 32.).clamp(300., 1020.);
         let card_h = (self.viewport_h - 32.).clamp(420., 800.);
         let mut chips = h_flex().flex_wrap().gap_1();
         for (value, label) in [
@@ -175,6 +173,7 @@ impl EditorView {
         }
         for (index, entry) in &visible {
             grid = grid.child(self.theme_store_card(
+                (card_w - 32.).clamp(240., 296.),
                 *index,
                 entry,
                 installed.contains(&entry.id),
@@ -217,6 +216,7 @@ impl EditorView {
                         .shadow_lg()
                         .child(
                             h_flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap_2()
                                 .child(
@@ -239,9 +239,20 @@ impl EditorView {
                                         )),
                                 )
                                 .child(div().flex_1())
-                                .child(div().w(px(220.)).flex_none().child(
-                                    Input::new(&self.theme_store_search).cleanable(true).small(),
-                                ))
+                                .child(
+                                    div()
+                                        .w(px((card_w - 220.).clamp(140., 220.)))
+                                        .flex_none()
+                                        .child(
+                                            self.input_menu_wrap(
+                                                "theme-store-search",
+                                                Input::new(&self.theme_store_search)
+                                                    .cleanable(true)
+                                                    .small(),
+                                                cx,
+                                            ),
+                                        ),
+                                )
                                 .child(
                                     Button::new("theme-store-refresh")
                                         .ghost()
@@ -290,6 +301,7 @@ impl EditorView {
 
     fn theme_store_card(
         &self,
+        card_w: f32,
         index: usize,
         entry: &eirvan_theme::store::StoreEntry,
         is_installed: bool,
@@ -405,7 +417,7 @@ impl EditorView {
                 .into_any_element(),
         };
         v_flex()
-            .w(px(296.))
+            .w(px(card_w))
             .flex_none()
             .gap_2()
             .p_3()
@@ -508,6 +520,7 @@ impl EditorView {
                                 t("安装并应用")
                             })
                             .selected(is_current)
+                            .disabled(is_current)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.dispatch(
                                     Command::InstallStoreTheme(install_id.clone()),
@@ -550,6 +563,12 @@ impl EditorView {
     }
 
     pub(super) fn preview_store_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.theme_preview.as_deref() == Some(id) {
+            self.revert_theme_preview(cx);
+            self.report(t("已取消预览，恢复当前主题"), cx);
+            cx.notify();
+            return;
+        }
         let Some(entry) = self.theme_store_entry(id) else {
             return;
         };
@@ -585,6 +604,9 @@ impl EditorView {
         match eirvan_theme::store::install(&dir, &package) {
             Ok(_) => {
                 self.theme_preview = None;
+                if !self.theme_installed_ids.contains(&package.id) {
+                    self.theme_installed_ids.push(package.id.clone());
+                }
                 let name = package.name.clone();
                 self.shared.update_settings(|settings| {
                     settings.theme_id = package.id.clone();
@@ -616,6 +638,12 @@ impl EditorView {
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
             this.update(cx, |this, cx| {
+                if !this.theme_store_open {
+                    // Store closed while downloading: applying a
+                    // preview/install now would change the theme
+                    // out of nowhere.
+                    return;
+                }
                 match result {
                     Ok(bytes) => match eirvan_theme::store::verify_package_bytes(
                         &entry,

@@ -26,7 +26,7 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, Textarea},
@@ -263,6 +263,13 @@ impl EditorView {
                         this.dispatch(Command::PresentationNav(1), window, cx);
                     }),
                 )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.dispatch(Command::PresentationNav(-1), window, cx);
+                    }),
+                )
                 .child(
                     v_flex()
                         .size_full()
@@ -281,10 +288,12 @@ impl EditorView {
                                 .gap_3()
                                 .overflow_hidden()
                                 .children(
+                                    // split_slides paginates
+                                    // long pages; no silent
+                                    // truncation here.
                                     slide
                                         .lines
                                         .iter()
-                                        .take(24)
                                         .map(|line| div().text_xl().child(line.clone())),
                                 ),
                         )
@@ -293,11 +302,16 @@ impl EditorView {
                                 .items_center()
                                 .gap_2()
                                 .child(
-                                    Button::new("presentation-prev")
-                                        .ghost()
-                                        .small()
-                                        .label(t("上一页"))
-                                        .disabled(index == 0)
+                                    div()
+                                        .id("presentation-prev")
+                                        .px_3()
+                                        .py_1()
+                                        .rounded(px(design::radius::CONTROL))
+                                        .text_sm()
+                                        .text_color(fg)
+                                        .cursor_pointer()
+                                        .opacity(if index == 0 { 0.35 } else { 1. })
+                                        .child(t("上一页"))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(
@@ -316,11 +330,16 @@ impl EditorView {
                                 .child(div().text_sm().child(format!("{} / {total}", index + 1)))
                                 .child(div().flex_1())
                                 .child(
-                                    Button::new("presentation-next")
-                                        .ghost()
-                                        .small()
-                                        .label(t("下一页"))
-                                        .disabled(index + 1 >= total)
+                                    div()
+                                        .id("presentation-next")
+                                        .px_3()
+                                        .py_1()
+                                        .rounded(px(design::radius::CONTROL))
+                                        .text_sm()
+                                        .text_color(fg)
+                                        .cursor_pointer()
+                                        .opacity(if index + 1 >= total { 0.35 } else { 1. })
+                                        .child(t("下一页"))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(
@@ -336,10 +355,15 @@ impl EditorView {
                                         ),
                                 )
                                 .child(
-                                    Button::new("presentation-close")
-                                        .ghost()
-                                        .small()
-                                        .label(t("退出演示"))
+                                    div()
+                                        .id("presentation-close")
+                                        .px_3()
+                                        .py_1()
+                                        .rounded(px(design::radius::CONTROL))
+                                        .text_sm()
+                                        .text_color(fg)
+                                        .cursor_pointer()
+                                        .child(t("退出演示"))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(

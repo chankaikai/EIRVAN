@@ -87,6 +87,11 @@ struct Seg {
     /// Empty unclosed fence: typed text needs a leading newline
     /// so it does not fuse with the language tag.
     fence_lead: bool,
+    /// A closing fence/math delimiter follows this (empty) body:
+    /// typed text needs the framing newline before it. An
+    /// unclosed fence has none — adding one there moved the
+    /// caret onto a phantom second line after the first key.
+    fence_trail: bool,
 }
 
 impl Seg {
@@ -104,6 +109,7 @@ impl Seg {
             table_cell: false,
             fence_body: false,
             fence_lead: false,
+            fence_trail: false,
         }
     }
 }
@@ -119,6 +125,7 @@ pub(super) struct SpanStyle {
     pub highlight: bool,
     pub sup: bool,
     pub sub: bool,
+    pub math: bool,
 }
 
 /// One preview block parsed into display text + segment map.
@@ -150,6 +157,7 @@ struct Builder<'a> {
     table_cell: bool,
     fence_body: bool,
     fence_lead: bool,
+    fence_trail: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -165,6 +173,7 @@ impl<'a> Builder<'a> {
             table_cell: false,
             fence_body: false,
             fence_lead: false,
+            fence_trail: false,
         }
     }
 
@@ -195,6 +204,7 @@ impl<'a> Builder<'a> {
         seg.table_cell = self.table_cell;
         seg.fence_body = self.fence_body;
         seg.fence_lead = self.fence_lead;
+        seg.fence_trail = self.fence_trail;
         self.segs.push(seg);
     }
 
@@ -338,7 +348,9 @@ impl HiddenMarkup {
                         || open.contains("<em>"),
                     code: open.contains('`'),
                     strike: open.contains("~~") || open.contains("<s>") || open.contains("<del>"),
-                    link: open.contains('['),
+                    // Image alt (`![`) is not a link; wiki `[[` is.
+                    link: open.contains('[') && !open.contains("!["),
+                    math: open.contains('$'),
                     underline: open.contains("<u>"),
                     highlight: open.contains("==") || open.contains("<mark>"),
                     sup: open.contains("<sup>"),
@@ -508,19 +520,43 @@ impl HiddenMarkup {
         // Deleting every visible character deletes the block,
         // structure included — there is no marker left to
         // backspace over in WYSIWYG.
-        if new_display.trim().is_empty() {
+        // Inside a fence (code/diagram/mindmap/score) or $$ math,
+        // whitespace is body text, not an empty paragraph: the
+        // first spaces of an indented mindmap branch, a blank
+        // line, Enter in an empty block all used to hit the
+        // trim-empty branch below and be eaten (the block reset
+        // to empty and the editor value was rewritten), so
+        // indentation could never be typed into an empty block.
+        // Only deleting the body to truly empty keeps the empty
+        // fenced block; any other whitespace-only body goes
+        // through the general edit path like any other text.
+        let first_line = self.source.lines().next().unwrap_or_default();
+        let first_trimmed = first_line.trim_start();
+        let fenced = first_trimmed.starts_with("```")
+            || first_trimmed.starts_with("~~~")
+            || first_trimmed.starts_with("$$");
+        if new_display.trim().is_empty() && !(fenced && !new_display.is_empty()) {
             // A fenced block stays a (now empty) fenced block:
-            // deleting all code / pressing Enter in an empty
-            // code block must not delete the block itself
+            // deleting all code must not delete the block itself
             // (Typora keeps the empty block; Esc/click exits).
-            let first = self.source.lines().next().unwrap_or_default().to_owned();
-            let trimmed = first.trim_start().to_owned();
+            let first = first_line.to_owned();
+            let trimmed = first_trimmed.to_owned();
             if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
                 let fence = &trimmed[..3];
                 let source = format!("{first}\n{fence}");
                 *self = Self::parse(&source);
                 return DisplayEdit {
                     source_caret: first.len() + 1,
+                    source,
+                    display: String::new(),
+                    display_caret: 0,
+                };
+            }
+            if trimmed.starts_with("$$") {
+                let source = "$$\n\n$$".to_owned();
+                *self = Self::parse(&source);
+                return DisplayEdit {
+                    source_caret: 3,
                     source,
                     display: String::new(),
                     display_caret: 0,
@@ -744,8 +780,13 @@ fn transform_insert(seg: &Seg, inserted: &str) -> String {
         return inserted.replace('\n', "<br>");
     }
     if seg.fence_body && seg.display.is_empty() {
+        // The inserted text IS the whole body, trailing newline
+        // included: Enter in an empty block makes a second empty
+        // line (body "\n"), it is not the framing newline. The
+        // framing newline before a closing fence is always
+        // added on top; an unclosed fence gets none.
         let lead = if seg.fence_lead { "\n" } else { "" };
-        let trail = if inserted.ends_with('\n') { "" } else { "\n" };
+        let trail = if seg.fence_trail { "\n" } else { "" };
         return format!("{lead}{inserted}{trail}");
     }
     let mut text = inserted.to_owned();
@@ -809,6 +850,67 @@ fn common_affixes(old: &str, new: &str) -> (usize, usize) {
     (prefix, suffix)
 }
 
+/// Whether a block carries structure Backspace-at-start must
+/// not merge into the previous paragraph (fence/math/heading/
+/// list/quote/table/rule/callout): merging concatenated the
+/// raw source onto the previous paragraph, so Backspace at the
+/// first character of a code/diagram/score block destroyed
+/// both blocks.
+pub(super) fn is_structural_block(source: &str) -> bool {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let first = trimmed.lines().next().unwrap_or_default().trim_start();
+    if first.starts_with("```")
+        || first.starts_with("~~~")
+        || first.starts_with("$$")
+        || first.starts_with('>')
+        || first.starts_with("#")
+        || ["- ", "* ", "+ "].iter().any(|m| first.starts_with(m))
+        || first == "-"
+        || is_horizontal_rule(first)
+    {
+        return true;
+    }
+    let digits = first.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits > 0 && (first[digits..].starts_with(". ") || first[digits..].starts_with(") ")) {
+        return true;
+    }
+    // Table: header row + separator row.
+    let mut lines = trimmed.lines();
+    let _ = lines.next();
+    lines.next().is_some_and(is_table_separator)
+}
+
+/// An empty fenced/math block (nothing typed yet): Backspace
+/// at its start deletes the block itself, Typora-style,
+/// instead of merging its fence into the previous paragraph.
+pub(super) fn is_empty_fenced_block(source: &str) -> bool {
+    let trimmed = source.trim();
+    let mut lines = trimmed.lines();
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    let first = first.trim_start();
+    if !(first.starts_with("```") || first.starts_with("~~~") || first.starts_with("$$")) {
+        return false;
+    }
+    // Body lines between the delimiters must all be blank.
+    let rest: Vec<&str> = lines.collect();
+    let body = match rest.last() {
+        Some(last)
+            if last.trim().starts_with("```")
+                || last.trim().starts_with("~~~")
+                || last.trim() == "$$" =>
+        {
+            &rest[..rest.len() - 1]
+        }
+        _ => &rest[..],
+    };
+    body.iter().all(|line| line.trim().is_empty())
+}
+
 pub(super) fn floor_boundary(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
     while at > 0 && !text.is_char_boundary(at) {
@@ -859,13 +961,16 @@ fn parse_block(builder: &mut Builder, range: Range<usize>) {
                     // An empty body still gets a (zero-length)
                     // text segment so typing lands inside.
                     builder.fence_body = true;
+                    builder.fence_trail = true;
                     if close_line.start > lines[0].end + 1 {
                         builder.text(lines[0].end + 1..close_line.start - 1);
                         builder.fence_body = false;
+                        builder.fence_trail = false;
                         builder.structural(close_line.start - 1..close_line.end);
                     } else {
                         builder.text(close_line.start..close_line.start);
                         builder.fence_body = false;
+                        builder.fence_trail = false;
                         builder.structural(close_line.start..close_line.end);
                     }
                     // Text lines after the closing fence (same
@@ -911,15 +1016,18 @@ fn parse_block(builder: &mut Builder, range: Range<usize>) {
                 inner.start += 1;
             }
             builder.fence_body = true;
+            builder.fence_trail = true;
             if source[inner.clone()].ends_with('\n') && inner.end > inner.start {
                 let end = inner.end;
                 inner.end -= 1;
                 builder.text(inner);
                 builder.fence_body = false;
+                builder.fence_trail = false;
                 builder.structural(end - 1..range.end);
             } else {
                 builder.text(inner);
                 builder.fence_body = false;
+                builder.fence_trail = false;
                 builder.structural(close_start..range.end);
             }
             return;
@@ -1158,14 +1266,22 @@ fn parse_line_content(builder: &mut Builder, range: Range<usize>, indent: usize)
     let text = &source[range.clone()];
     let quote_prefix = builder.line_prefix.clone().unwrap_or_default();
 
-    // Callout marker `[!note]`: shows as a card title chip,
-    // never raw syntax, while editing the card body.
-    if let Some(inner) = text
-        .strip_prefix("[!")
-        .and_then(|rest| rest.strip_suffix(']'))
-        && !inner.trim().is_empty()
+    // Callout marker `[!note]` / `[!note] 自定义标题`: shows
+    // as a card title chip, never raw syntax, while editing
+    // the card body. The explicit title stays editable text.
+    if let Some(rest) = text.strip_prefix("[!")
+        && let Some(close) = rest.find(']')
+        && !rest[..close].trim().is_empty()
     {
-        builder.fixed(range.clone(), &format!("▸ {}", inner.trim()), false);
+        let marker_end = range.start + 2 + close + 1;
+        builder.fixed(
+            range.start..marker_end,
+            &format!("▸ {}", rest[..close].trim()),
+            false,
+        );
+        if marker_end < range.end {
+            builder.text(marker_end..range.end);
+        }
         return;
     }
 
@@ -1296,6 +1412,7 @@ fn parse_inline(builder: &mut Builder, range: Range<usize>) {
                 .or_else(|| match_wiki(builder, at, range.end, &mut plain_start))
                 .or_else(|| match_footnote_ref(builder, at, range.end, &mut plain_start)),
             '<' => match_angle(builder, at, range.end, &mut plain_start),
+            '&' => match_entity(builder, at, range.end, &mut plain_start),
             '*' | '_' | '~' | '=' | '$' => match_emphasis(builder, at, range.end, &mut plain_start),
             _ => None,
         };
@@ -1411,7 +1528,30 @@ fn match_link(
     flush_plain(builder, *plain_start, at);
     let close_text = source[label_end..close_end].to_owned();
     let pair = builder.open(at..label_start, &close_text, image);
-    parse_inline(builder, label_start..label_end);
+    // Obsidian width suffix `![图|50%](src)`: the `|50%` is
+    // sizing syntax, not alt text — clicking the image must
+    // not reveal it in the display text.
+    let label_visible_end = if image {
+        let label = &source[label_start..label_end];
+        match label.rsplit_once('|') {
+            Some((_, suffix))
+                if suffix.ends_with('%')
+                    && suffix[..suffix.len() - 1]
+                        .chars()
+                        .all(|c| c.is_ascii_digit())
+                    && suffix.len() > 1 =>
+            {
+                label_start + label.len() - suffix.len() - 1
+            }
+            _ => label_end,
+        }
+    } else {
+        label_end
+    };
+    parse_inline(builder, label_start..label_visible_end);
+    if label_visible_end < label_end {
+        builder.structural(label_visible_end..label_end);
+    }
     builder.close(label_end..close_end, pair, image);
     Some(close_end)
 }
@@ -1516,6 +1656,46 @@ fn match_footnote_ref(
     Some(close + 1)
 }
 
+/// HTML entities (`&amp;`, `&lt;`, `&#65;`, `&nbsp;`): rendered
+/// preview shows the decoded character, so the editing display
+/// must too — clicking must not reveal `&amp;` syntax. The
+/// entity is a fixed glyph: untouched it rebuilds byte-identical,
+/// edited it becomes the literal character.
+fn match_entity(
+    builder: &mut Builder,
+    at: usize,
+    end: usize,
+    plain_start: &mut usize,
+) -> Option<usize> {
+    let source = builder.source;
+    let semi = source[at..end].find(';')? + at;
+    if semi - at > 12 {
+        return None;
+    }
+    let entity = &source[at + 1..semi];
+    let decoded = match entity {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" | "#39" => Some('\''),
+        "nbsp" => Some(' '),
+        _ => entity
+            .strip_prefix("#x")
+            .or_else(|| entity.strip_prefix("#X"))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .or_else(|| {
+                entity
+                    .strip_prefix('#')
+                    .and_then(|dec| dec.parse::<u32>().ok())
+            })
+            .and_then(char::from_u32),
+    }?;
+    flush_plain(builder, *plain_start, at);
+    builder.fixed(at..semi + 1, &decoded.to_string(), false);
+    Some(semi + 1)
+}
+
 /// `<https://…>` autolinks and known HTML tags (`<u>`, `</div>`,
 /// `<br>`). Unknown angle brackets stay literal text.
 fn match_angle(
@@ -1566,10 +1746,18 @@ fn match_angle(
         // (<div align=…>) stay structural.
         if inner.starts_with('/') {
             builder.close_tag(at..close + 1, &name);
-        } else if inner.len() == name.len() {
-            builder.open(at..close + 1, &format!("</{name}>"), false);
-        } else {
+        } else if matches!(
+            name.as_str(),
+            "div" | "p" | "center" | "span" | "font" | "a"
+        ) && inner.len() != name.len()
+        {
+            // Block/unknown-attribute tags stay structural (the
+            // tag itself never shows either way).
             builder.structural(at..close + 1);
+        } else {
+            // Inline tag, with or without attributes
+            // (<b class=…>): opens a styled pair.
+            builder.open(at..close + 1, &format!("</{name}>"), false);
         }
         return Some(close + 1);
     }
@@ -1872,8 +2060,24 @@ mod tests {
             edit("```rust\n```", "let x = 1;").source,
             "```rust\nlet x = 1;\n```"
         );
-        // Enter in the empty block keeps the block.
-        assert_eq!(edit("```rust\n```", "\n").source, "```rust\n```");
+        // Enter in the empty block makes a second empty line
+        // inside it (body "\n"); it used to be eaten outright.
+        let out = edit("```rust\n```", "\n");
+        assert_eq!(out.source, "```rust\n\n\n```");
+        assert_eq!(out.display, "\n");
+        // Leading spaces are body text (mindmap indent): typing
+        // them into an empty block must not reset the block.
+        assert_eq!(edit("```mindmap\n```", " ").source, "```mindmap\n \n```");
+        assert_eq!(
+            edit("```mindmap\n```", "  分支").source,
+            "```mindmap\n  分支\n```"
+        );
+        // Unclosed fence: first keystroke stays on line one, no
+        // phantom trailing newline pushing the caret down.
+        let out = edit("```rust", "x");
+        assert_eq!(out.source, "```rust\nx");
+        assert_eq!(out.display, "x");
+        assert_eq!(out.display_caret, 1);
         // Deleting all code keeps an empty block, not deletion.
         assert_eq!(edit("```rust\nlet x = 1;\n```", "").source, "```rust\n```");
         // Multi-line code with a blank line stays in the fence.
@@ -1897,6 +2101,154 @@ mod tests {
         assert!(spans.iter().any(|(_, s)| s.highlight));
     }
 
+    /// Keystroke-level simulation of the preview focus editor:
+    /// each key replaces the textarea value and the markup model
+    /// answers with the new display/caret, exactly as
+    /// `apply_block_edit` drives it (set_value only when the
+    /// folded display differs). Assertions are on the document
+    /// source that would be written back.
+    struct Sim {
+        markup: HiddenMarkup,
+        display: String,
+        caret: usize,
+    }
+
+    impl Sim {
+        fn new(source: &str) -> Self {
+            let markup = HiddenMarkup::parse(source);
+            let display = markup.display().to_owned();
+            let caret = display.len();
+            Self {
+                markup,
+                display,
+                caret,
+            }
+        }
+        fn apply(&mut self, next: String, caret: usize) {
+            let out = self.markup.apply_display_edit(&next, caret);
+            self.display = out.display;
+            self.caret = out.display_caret;
+        }
+        fn type_text(&mut self, text: &str) {
+            for ch in text.chars() {
+                let mut next = self.display.clone();
+                next.insert(self.caret, ch);
+                let caret = self.caret + ch.len_utf8();
+                self.apply(next, caret);
+            }
+        }
+        fn enter(&mut self) {
+            self.type_text("\n");
+        }
+        fn backspace(&mut self) {
+            if self.caret == 0 {
+                return;
+            }
+            let prev = self.display[..self.caret]
+                .char_indices()
+                .next_back()
+                .map(|(at, _)| at)
+                .unwrap_or(0);
+            let mut next = self.display.clone();
+            next.replace_range(prev..self.caret, "");
+            self.apply(next, prev);
+        }
+        fn source(&self) -> &str {
+            self.markup.source()
+        }
+    }
+
+    #[test]
+    fn keystroke_sequence_mindmap_indent_and_chinese() {
+        // Insert mindmap (empty) -> type centre -> Enter ->
+        // indented branch (spaces first!) -> Enter -> sub-item.
+        let mut sim = Sim::new("```mindmap\n```");
+        sim.type_text("中心主题");
+        sim.enter();
+        sim.type_text("  分支一");
+        sim.enter();
+        sim.type_text("    子项");
+        assert_eq!(
+            sim.source(),
+            "```mindmap\n中心主题\n  分支一\n    子项\n```"
+        );
+        assert_eq!(sim.display, "中心主题\n  分支一\n    子项");
+        // Backspace the sub-item away, then the indent, then
+        // the newline: structure survives every step.
+        for _ in 0..6 {
+            sim.backspace();
+        }
+        // Sub-item + indent gone; the empty last line remains.
+        assert_eq!(sim.display, "中心主题\n  分支一\n");
+        assert_eq!(sim.source(), "```mindmap\n中心主题\n  分支一\n\n```");
+        // One more backspace eats the newline itself.
+        sim.backspace();
+        assert_eq!(sim.source(), "```mindmap\n中心主题\n  分支一\n```");
+    }
+
+    #[test]
+    fn keystroke_sequence_code_enter_backspace_delete_all_retype() {
+        let mut sim = Sim::new("```python\n```");
+        sim.enter();
+        assert_eq!(sim.display, "\n");
+        sim.type_text("print('中文')");
+        assert_eq!(sim.source(), "```python\n\nprint('中文')\n```");
+        // Delete everything: empty fenced block remains, then
+        // typing again lands inside it.
+        while !sim.display.is_empty() {
+            sim.backspace();
+        }
+        assert_eq!(sim.source(), "```python\n```");
+        sim.type_text("x = 1");
+        assert_eq!(sim.source(), "```python\nx = 1\n```");
+    }
+
+    #[test]
+    fn keystroke_sequence_score_and_flowchart_bodies() {
+        let mut sim = Sim::new("```abc\nX:1\nK:C\n```");
+        sim.enter();
+        sim.type_text("C C G G |");
+        assert_eq!(sim.source(), "```abc\nX:1\nK:C\nC C G G |\n```");
+        let mut sim = Sim::new("```mermaid\nflowchart TD\n```");
+        sim.enter();
+        sim.type_text("    A[开始] --> B[结束]");
+        assert_eq!(
+            sim.source(),
+            "```mermaid\nflowchart TD\n    A[开始] --> B[结束]\n```"
+        );
+        // Math block: Enter in an empty $$ block keeps the block.
+        let mut sim = Sim::new("$$\n\n$$");
+        sim.enter();
+        sim.type_text("x^2");
+        assert!(sim.source().starts_with("$$"), "{}", sim.source());
+        assert!(sim.source().contains("x^2"), "{}", sim.source());
+    }
+
+    #[test]
+    fn structural_and_empty_fence_detection() {
+        for source in [
+            "```rust\nlet x = 1;\n```",
+            "```mindmap\n中心\n```",
+            "```abc\nC D\n```",
+            "$$\nx^2\n$$",
+            "## 标题",
+            "- 列表",
+            "> 引用",
+            "1. 有序",
+            "| a |\n| --- |\n| 甲 |",
+            "---",
+        ] {
+            assert!(is_structural_block(source), "{source}");
+        }
+        assert!(!is_structural_block("普通段落文字"));
+        assert!(!is_structural_block(""));
+        assert!(is_empty_fenced_block("```rust\n```"));
+        assert!(is_empty_fenced_block("```mindmap\n\n```"));
+        assert!(is_empty_fenced_block("$$\n\n$$"));
+        assert!(!is_empty_fenced_block("```rust\nlet x = 1;\n```"));
+        assert!(!is_empty_fenced_block("普通段落"));
+    }
+
     #[test]
     fn offset_mapping_crosses_both_ways() {
         let markup = HiddenMarkup::parse("## 标题 **加粗** 尾");
@@ -1913,6 +2265,35 @@ mod tests {
         assert_eq!(
             &markup.source()[markup.display_to_source_insertion(bold_end)..],
             "** 尾"
+        );
+    }
+
+    #[test]
+    fn click_display_hides_entities_and_image_width() {
+        assert_eq!(display("鱼 &amp; 熊掌 &lt;3 &#65;"), "鱼 & 熊掌 <3 A");
+        assert_eq!(display("![图|50%](a.png)"), "图");
+        assert_eq!(display("<b class=\"x\">粗</b>"), "粗");
+        // Untouched rebuild stays byte-identical.
+        for source in ["鱼 &amp; 熊掌", "![图|50%](a.png)", "<b class=\"x\">粗</b>"] {
+            let markup = HiddenMarkup::parse(source);
+            assert_eq!(edit(source, markup.display()).source, source);
+        }
+    }
+
+    #[test]
+    fn styled_spans_cover_math_link_image_wiki() {
+        let markup = HiddenMarkup::parse("$x^2$ [链](https://a.b) ![图](a.png) [[笔记]] **粗**");
+        let spans = markup.styled_spans();
+        assert!(spans.iter().any(|(_, s)| s.math));
+        assert!(spans.iter().any(|(_, s)| s.link));
+        assert!(spans.iter().any(|(_, s)| s.bold));
+        // Image alt is not painted as a link.
+        let display = markup.display().to_owned();
+        let alt_at = display.find('图').unwrap();
+        assert!(
+            !spans
+                .iter()
+                .any(|(range, s)| s.link && range.contains(&alt_at))
         );
     }
 }

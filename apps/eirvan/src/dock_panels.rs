@@ -827,6 +827,55 @@ fn is_structural_name(name: &str) -> bool {
     )
 }
 
+/// Sane sidebar slot bounds. Repeated sidebar toggles made
+/// the dock's resizable state drift (proportional rescale on
+/// hide, shrink on reveal): the right side came back squeezed
+/// narrow and the left library huge, and the drifted sizes
+/// were then persisted. Slots outside these bounds are
+/// clamped back; a user-dragged width inside them is kept.
+pub const SIDEBAR_MIN_W: f32 = 170.;
+pub const SIDEBAR_MAX_W: f32 = 460.;
+
+/// Clamp non-document slots of one horizontal split. Returns
+/// the corrected sizes (document slot gets the remainder) or
+/// `None` when everything is already sane.
+pub fn clamp_sidebar_sizes(
+    sizes: &[Option<f32>],
+    document_ix: Option<usize>,
+    viewport_w: f32,
+) -> Option<Vec<f32>> {
+    let mut corrected: Vec<f32> = sizes
+        .iter()
+        .enumerate()
+        .map(|(ix, size)| {
+            let size = size.unwrap_or(0.);
+            if Some(ix) == document_ix {
+                size
+            } else {
+                size.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+            }
+        })
+        .collect();
+    let changed = sizes.iter().enumerate().any(|(ix, size)| {
+        Some(ix) != document_ix
+            && size.is_some_and(|size| !(SIDEBAR_MIN_W..=SIDEBAR_MAX_W).contains(&size))
+    });
+    if !changed {
+        return None;
+    }
+    if let Some(ix) = document_ix {
+        let others: f32 = corrected
+            .iter()
+            .enumerate()
+            .filter(|(held, _)| *held != ix)
+            .map(|(_, size)| *size)
+            .sum();
+        // Icon bars (44px each side) + handles.
+        corrected[ix] = (viewport_w - 96. - others).max(320.);
+    }
+    Some(corrected)
+}
+
 /// Default layout file: `layout.json` beside `settings.json`
 /// (`%APPDATA%\EIRVAN\layout.json` on Windows), so user-data export
 /// can pack settings and layout together.
@@ -875,6 +924,21 @@ mod tests {
             tabs.add_child(leaf(*kind));
         }
         tabs
+    }
+
+    #[test]
+    fn sidebar_sizes_clamp_drift_but_keep_user_widths() {
+        // Drifted: library huge, right squeezed.
+        let fixed =
+            clamp_sidebar_sizes(&[Some(900.), Some(500.), Some(60.)], Some(1), 1600.).unwrap();
+        assert_eq!(fixed[0], SIDEBAR_MAX_W);
+        assert_eq!(fixed[2], SIDEBAR_MIN_W);
+        assert!(fixed[1] >= 320.);
+        // Sane user widths untouched.
+        assert_eq!(
+            clamp_sidebar_sizes(&[Some(300.), None, Some(260.)], Some(1), 1600.),
+            None
+        );
     }
 
     #[test]

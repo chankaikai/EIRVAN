@@ -122,16 +122,25 @@ pub fn tabular_to_markdown_table(text: &str) -> Option<String> {
         return None;
     }
     let rows = if text.contains('\t') {
-        text.lines()
-            .map(|line| {
-                line.trim_end_matches('\r')
-                    .split('\t')
-                    .map(|cell| cell.trim().to_owned())
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
+        // Excel/WPS TSV quotes cells containing tabs/newlines/
+        // quotes ("" escapes a quote); a naive lines()+split
+        // shattered those cells into extra rows and left the
+        // quotes in the table.
+        parse_delimited(text, '\t')
     } else if text.contains(',') {
-        parse_csv(text)
+        let rows = parse_csv(text);
+        // Ordinary prose/code with commas must never hijack
+        // Ctrl+V: only a consistent rectangle (every row the
+        // same column count) with no code-like line endings
+        // counts as CSV.
+        let cols = rows.first().map(Vec::len).unwrap_or(0);
+        let code_like = text
+            .lines()
+            .any(|line| line.trim_end().ends_with([';', '{', '}']));
+        if cols < 2 || code_like || rows.iter().any(|row| row.len() != cols) {
+            return None;
+        }
+        rows
     } else {
         return None;
     };
@@ -252,6 +261,13 @@ fn strip_html_text(html: &str) -> String {
 }
 
 fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    parse_delimited(text, ',')
+}
+
+/// Delimited text with CSV-style quoting (shared by CSV and
+/// Excel TSV): quoted cells may contain the delimiter, newlines
+/// and `""`-escaped quotes.
+fn parse_delimited(text: &str, delimiter: char) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut cell = String::new();
@@ -264,7 +280,9 @@ fn parse_csv(text: &str) -> Vec<Vec<String>> {
                 chars.next();
             }
             '"' => quoted = !quoted,
-            ',' if !quoted => row.push(std::mem::take(&mut cell).trim().to_owned()),
+            ch if ch == delimiter && !quoted => {
+                row.push(std::mem::take(&mut cell).trim().to_owned())
+            }
             '\n' if !quoted => {
                 row.push(std::mem::take(&mut cell).trim().to_owned());
                 rows.push(std::mem::take(&mut row));
@@ -387,8 +405,11 @@ mod tests {
 
     #[test]
     fn csv_quotes_pipes_and_ragged_rows() {
-        let md = tabular_to_markdown_table("a,b\n\"x,y\",p|q\nonly\n").unwrap();
-        assert_eq!(md, "| a | b |\n| --- | --- |\n| x,y | p\\|q |\n| only |  |");
+        let md = tabular_to_markdown_table("a,b\n\"x,y\",p|q\n").unwrap();
+        assert_eq!(md, "| a | b |\n| --- | --- |\n| x,y | p\\|q |");
+        // Ragged TSV (Excel) still pads; ragged CSV is prose.
+        let md = tabular_to_markdown_table("a\tb\nonly\n").unwrap();
+        assert_eq!(md, "| a | b |\n| --- | --- |\n| only |  |");
     }
 
     #[test]
@@ -398,6 +419,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(md, "| 姓名 | 年龄 |\n| --- | --- |\n| 张三 | 20 |");
+    }
+
+    #[test]
+    fn excel_tsv_quoted_multiline_cells() {
+        // Excel quotes a cell containing a newline; it is ONE
+        // cell, rendered with <br>, quotes stripped.
+        let md =
+            tabular_to_markdown_table("姓名\t备注\n张三\t\"第一行\n第二行\"\n李四\t\"含\t制表\"\n")
+                .unwrap();
+        assert_eq!(
+            md,
+            "| 姓名 | 备注 |\n| --- | --- |\n| 张三 | 第一行<br>第二行 |\n| 李四 | 含\t制表 |"
+        );
+    }
+
+    #[test]
+    fn prose_and_code_with_commas_not_hijacked() {
+        assert_eq!(
+            tabular_to_markdown_table("hello, world\nfoo, bar, baz"),
+            None
+        );
+        assert_eq!(tabular_to_markdown_table("foo(a, b);\nbar(c, d);"), None);
+        assert_eq!(
+            tabular_to_markdown_table("a,b\n1,2\n3,4").as_deref(),
+            Some("| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |")
+        );
     }
 
     #[test]

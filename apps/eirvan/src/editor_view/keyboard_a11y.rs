@@ -110,6 +110,44 @@ pub(super) fn settings_drawer_width(viewport_w: f32) -> f32 {
     SETTINGS_DRAWER_WIDTH.min((viewport_w - 32.).max(320.))
 }
 
+/// Left category-nav width inside the settings drawer. Fixed
+/// 212px at the designed 960px drawer, shrinking on narrow
+/// windows so the content column keeps at least ~300px for
+/// label + control rows (a fixed 212px nav in a 464px drawer
+/// left 252px of content and rows squeezed/overflowed).
+pub(super) fn settings_nav_width(drawer_w: f32) -> f32 {
+    (drawer_w * 0.24).clamp(132., 212.)
+}
+
+/// Anchor a caret popup (wiki/code completion) in window
+/// coordinates: below the caret line, flipped above it when
+/// the popup would run off the bottom, clamped inside the
+/// viewport on both axes. The popups used to sit at a fixed
+/// left:24/bottom:56, i.e. the window's bottom-left corner
+/// wherever the caret actually was.
+pub(super) fn popup_anchor(
+    caret_x: f32,
+    caret_top: f32,
+    caret_bottom: f32,
+    popup_w: f32,
+    popup_h: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+) -> (f32, f32) {
+    // One geometry implementation for every caret popup
+    // (code_block::popup_position, regression-tested there);
+    // this wrapper keeps the keyboard-a11y call sites/tests.
+    super::code_block::popup_position(
+        caret_x,
+        caret_top,
+        caret_bottom,
+        popup_w,
+        popup_h,
+        viewport_w,
+        viewport_h,
+    )
+}
+
 /// One library entry's painted rectangle (window coordinates),
 /// for geometric grid navigation.
 #[derive(Clone, Copy, Debug)]
@@ -452,6 +490,33 @@ mod tests {
         // rows stay operable.
         assert_eq!(settings_drawer_width(496.), 464.);
         assert_eq!(settings_drawer_width(300.), 320.);
+        // Nav shrinks with the drawer; content keeps room.
+        assert_eq!(settings_nav_width(960.), 212.);
+        assert_eq!(settings_nav_width(464.), 132.);
+        assert!(464. - settings_nav_width(464.) >= 300.);
+        assert_eq!(settings_nav_width(320.), 132.);
+    }
+
+    #[test]
+    fn popup_anchor_follows_caret_and_flips() {
+        // Below the caret when there is room.
+        assert_eq!(
+            popup_anchor(400., 200., 220., 320., 280., 1280., 800.),
+            (400., 224.)
+        );
+        // Near the bottom: flips above the caret line.
+        assert_eq!(
+            popup_anchor(400., 700., 720., 320., 280., 1280., 800.),
+            (400., 416.)
+        );
+        // Near the right edge: clamped inside.
+        assert_eq!(
+            popup_anchor(1200., 200., 220., 320., 280., 1280., 800.).0,
+            952.
+        );
+        // Tiny viewport: still on screen.
+        let (x, y) = popup_anchor(10., 10., 30., 320., 280., 300., 200.);
+        assert!(x >= 8. && y >= 8.);
     }
 
     #[test]

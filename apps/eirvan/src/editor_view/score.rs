@@ -1111,12 +1111,17 @@ fn menu_row(
 /// support grade + diagnostics. Clicks on controls stop
 /// propagation; clicking the score itself still enters source
 /// editing like any paragraph.
+/// `editing` is true under the in-place editor: the textarea
+/// above is the code surface, so the duplicate source surface
+/// (with visible fences) and the copy/hide pill are omitted —
+/// drawn score + player stay, live.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn score_block_element(
     key: u64,
     kind: ScoreKind,
     body: &str,
     full_source: &str,
+    editing: bool,
     width: f32,
     theme: &gpui_component::theme::Theme,
     ui: &ScoreUi,
@@ -1388,7 +1393,9 @@ pub(super) fn score_block_element(
                         .child(meta),
                 ),
         )
-        .child(div().relative().child(pill).children(menu));
+        .when(!editing, |this| {
+            this.child(div().relative().child(pill).children(menu))
+        });
 
     let accent = spectrum_color(&settings.score_highlight_color, theme);
     // Drawn score surface.
@@ -1398,10 +1405,10 @@ pub(super) fn score_block_element(
         ScoreKind::Tab => tab_element(&score, inner_width, theme, highlight, accent),
         ScoreKind::Gongche => gongche_element(&score, inner_width, theme, highlight, accent),
     };
-    let image_surface = (image_opacity > 0.01).then(|| {
+    let image_surface = (editing || image_opacity > 0.01).then(|| {
         div()
-            .opacity(image_opacity)
-            .mt(px(image_dy))
+            .opacity(if editing { 1. } else { image_opacity })
+            .mt(px(if editing { 0. } else { image_dy }))
             .rounded(px(design::radius::CARD))
             .border_1()
             .border_color(theme.border.opacity(design::hairline::ROW))
@@ -1413,7 +1420,7 @@ pub(super) fn score_block_element(
     });
 
     // Source surface.
-    let source_surface = (code_opacity > 0.01).then(|| {
+    let source_surface = (!editing && code_opacity > 0.01).then(|| {
         // Current line follows playback like lyrics: the
         // source line whose bar range holds the sounding event.
         let active_line = highlight.and_then(|event_index| {
@@ -1693,6 +1700,16 @@ pub(super) fn score_block_element(
         .into_any_element()
 }
 
+/// (kind, body, full fenced source) for one block's text, via
+/// the fence parser so ~~~ fences and info aliases play too
+/// (the old ```-only scan made those blocks unplayable).
+pub(super) fn score_block_source(block_text: &str) -> Option<(ScoreKind, String, String)> {
+    let trimmed = block_text.trim();
+    let parsed = eirvan_document::code::parse_fence(trimmed)?;
+    let kind = ScoreKind::from_fence(&parsed.info)?;
+    Some((kind, parsed.body.trim().to_owned(), trimmed.to_owned()))
+}
+
 impl EditorView {
     /// Finds a score block in the active tab by key:
     /// (kind, body, full fenced source).
@@ -1701,19 +1718,12 @@ impl EditorView {
             if score_key(block.id) != key {
                 continue;
             }
-            let trimmed = block.text.trim();
-            let mut lines = trimmed.lines();
-            let first = lines.next()?.trim();
-            let language = first.strip_prefix("```")?.trim();
-            let kind = ScoreKind::from_fence(language)?;
-            let rest = trimmed[first.len()..].trim_start_matches(['\n', '\r']);
-            let body = rest.strip_suffix("```").unwrap_or(rest).trim().to_owned();
-            return Some((kind, body, trimmed.to_owned()));
+            return score_block_source(&block.text);
         }
         None
     }
 
-    fn score_close_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn score_close_menu(&mut self, cx: &mut Context<Self>) {
         let mode = self.motion_mode(cx);
         let mut inner = self.score_ui.inner.borrow_mut();
         if let Some((_, anim)) = &mut inner.menu {
@@ -2051,6 +2061,9 @@ impl EditorView {
             window,
             cx,
         );
+        // Template body selected: first keystroke replaces it
+        // instead of prepending to 小星星.
+        self.select_inserted_block_body(window, cx);
     }
 
     /// 250ms progress ticker while a score plays (spectrum
@@ -2425,6 +2438,33 @@ mod tests {
         // No jump at the reversal point.
         assert!((anim.value(AnimationMode::Full) - mid).abs() < 0.02);
         assert_eq!(anim.value(AnimationMode::Off), 0.);
+    }
+
+    #[test]
+    fn score_source_recognises_fence_variants() {
+        let (kind, body, _) = score_block_source("~~~abc\nC D E\n~~~").unwrap();
+        assert_eq!(kind, ScoreKind::Abc);
+        assert_eq!(body, "C D E");
+        let (kind, _, _) = score_block_source("```guitar-tab\ne|---|\n```").unwrap();
+        assert_eq!(kind, ScoreKind::Tab);
+        assert!(score_block_source("```rust\nlet x = 1;\n```").is_none());
+        assert!(score_block_source("普通段落").is_none());
+    }
+
+    #[test]
+    fn playback_highlight_follows_position() {
+        // Insert -> play -> highlight: the sounding event index
+        // advances with position and clears after the end.
+        let score = eirvan_score::parse_score(
+            ScoreKind::Abc,
+            "X:1\nM:4/4\nL:1/4\nQ:1/4=60\nK:C\nC D E F |",
+        );
+        assert!(!score.events.is_empty());
+        let first = current_event(&score, 0.1);
+        let later = current_event(&score, 2.1);
+        assert!(first.is_some() && later.is_some());
+        assert!(later.unwrap() > first.unwrap());
+        assert_eq!(current_event(&score, 999.), None);
     }
 
     #[test]

@@ -18,8 +18,8 @@
 //! in-flow cards no shadow (hairline + surface step instead).
 //!
 //! Motion (emilkowalski rules): strong ease-out, durations by
-//! frequency — press 120ms, menu/popover 160ms, panel/dialog
-//! 220ms, drawer 260ms, toast 240ms; exits faster than entrances
+//! frequency — press 120ms, menu/popover 240ms, panel/dialog
+//! 340ms, drawer 380ms, toast 300ms; exits faster than entrances
 //! where an exit state exists; only opacity + offset (GPUI has
 //! no element scale, offset is the transform equivalent and is
 //! applied as margin on an absolutely-anchored shell so layout
@@ -57,6 +57,12 @@ pub(super) mod spacing {
     /// Group caption line height (子类标题), always the last
     /// line above the ribbon's bottom border.
     pub const RIBBON_CAPTION_H: f32 = 16.;
+    /// Ribbon icon sizes: large stacked buttons / dense small
+    /// buttons. 15/14 read as shrunk on a real machine; these
+    /// are the original generous sizes (icon + 13px label line
+    /// still fits the 36px row).
+    pub const RIBBON_ICON: f32 = 20.;
+    pub const RIBBON_ICON_SMALL: f32 = 18.;
     /// Focus-mode reading column: preview page centred at a
     /// comfortable measure instead of stretching full width.
     pub const FOCUS_COLUMN_W: f32 = 880.;
@@ -72,11 +78,11 @@ pub(super) mod hairline {
 /// Motion durations by frequency tier, ms (designed values;
 /// `motion_duration` scales them by animation mode).
 pub(super) mod duration {
-    pub const MENU: u64 = 200;
-    pub const PANEL: u64 = 280;
-    pub const DRAWER: u64 = 290;
-    pub const TOAST: u64 = 240;
-    pub const EXIT: u64 = 180;
+    pub const MENU: u64 = 240;
+    pub const PANEL: u64 = 340;
+    pub const DRAWER: u64 = 380;
+    pub const TOAST: u64 = 300;
+    pub const EXIT: u64 = 220;
 }
 
 /// Announcement centre colour tokens （公告栏五彩缤纷）: the one
@@ -114,14 +120,14 @@ pub(super) mod announcement {
 /// in the chrome bounces.
 pub(super) fn ease_out_strong(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
-    1. - (1. - t).powf(3.2)
+    1. - (1. - t).powf(2.4)
 }
 
 /// Drawer curve (iOS-like, emil `--ease-drawer`): even faster
 /// start for large surfaces sliding from an edge.
 pub(super) fn ease_drawer(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
-    1. - (1. - t).powf(4.)
+    1. - (1. - t).powf(2.8)
 }
 
 /// Apply the shared floating-shell treatment to a div: opaque
@@ -195,7 +201,7 @@ mod tests {
                 previous = value;
             }
             // Strong ease-out: most of the travel happens early.
-            assert!(ease(0.5) > 0.8);
+            assert!(ease(0.5) > 0.7 && ease(0.5) < 0.9);
         }
     }
 
@@ -205,6 +211,6 @@ mod tests {
         assert!(duration::MENU < duration::PANEL);
         assert!(duration::PANEL <= duration::DRAWER);
         assert!(duration::EXIT < duration::PANEL);
-        assert!(duration::DRAWER < 300);
+        assert!(duration::DRAWER <= 400);
     }
 }

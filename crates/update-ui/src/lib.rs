@@ -290,13 +290,13 @@ fn code_hash(code: &str) -> String {
 // faster), detail slide 180ms. Strong ease-out, no overshoot,
 // only opacity + offset. Reduced = shorter + fade-mostly; off =
 // end state immediately.
-const PANEL_ENTER_MS: u64 = 300;
-const PANEL_EXIT_MS: u64 = 200;
-const DETAIL_SLIDE_MS: u64 = 180;
+const PANEL_ENTER_MS: u64 = 380;
+const PANEL_EXIT_MS: u64 = 240;
+const DETAIL_SLIDE_MS: u64 = 240;
 
 fn ease_out_strong(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
-    1. - (1. - t).powf(3.2)
+    1. - (1. - t).powf(2.4)
 }
 
 fn scaled_ms(designed_ms: u64, mode: AnimationMode) -> u64 {
@@ -315,7 +315,7 @@ fn panel_visibility(from: f32, to: f32, t: f32) -> f32 {
 fn panel_pose(visibility: f32, mode: AnimationMode) -> (f32, f32) {
     let v = visibility.clamp(0., 1.);
     let travel = match mode {
-        AnimationMode::Full => 28.,
+        AnimationMode::Full => 40.,
         AnimationMode::Reduced => 8.,
         AnimationMode::Off => 0.,
     };
@@ -2598,7 +2598,16 @@ impl UpdateCenter {
 
     /// Starts the new executable and quits.
     pub fn restart(&mut self, argument: Option<PathBuf>, cx: &mut Context<Self>) {
-        match std::process::Command::new(&self.exe).args(argument).spawn() {
+        let mut command = std::process::Command::new(&self.exe);
+        command.args(argument);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            // CREATE_NO_WINDOW: a console-subsystem build must
+            // not flash a console on restart.
+            command.creation_flags(0x0800_0000);
+        }
+        match command.spawn() {
             Ok(_) => cx.quit(),
             Err(error) => {
                 self.status = tf("重启失败：{error}", &[("error", (error).to_string())]).into();
@@ -2703,7 +2712,7 @@ impl UpdateCenter {
                 move |element, t| {
                     let eased = ease_out_strong(t);
                     let travel = match mode {
-                        AnimationMode::Full => 16.,
+                        AnimationMode::Full => 24.,
                         AnimationMode::Reduced => 4.,
                         AnimationMode::Off => 0.,
                     };
@@ -3190,8 +3199,8 @@ mod announcement_motion_tests {
     #[test]
     fn durations_scale_with_mode_and_exits_are_faster() {
         const { assert!(PANEL_EXIT_MS < PANEL_ENTER_MS) };
-        assert_eq!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Full), 300);
-        assert!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Reduced) < 300);
+        assert_eq!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Full), 380);
+        assert!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Reduced) < 380);
         assert_eq!(scaled_ms(PANEL_ENTER_MS, AnimationMode::Off), 1);
     }
 }

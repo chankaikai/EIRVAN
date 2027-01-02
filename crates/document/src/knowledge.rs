@@ -280,7 +280,7 @@ pub fn wiki_completion_context(text: &str, cursor: usize) -> Option<(usize, Stri
         return None;
     }
     let query = &before[open + 2..];
-    if query.contains(['[', ']', '\n', '|']) {
+    if query.contains(['[', ']', '\n', '|', '#']) {
         return None;
     }
     Some((open, query.to_owned()))
@@ -310,10 +310,12 @@ pub fn wiki_candidates(query: &str, names: &[String], cap: usize) -> Vec<String>
         list.sort();
         list.dedup();
     }
+    let mut seen = std::collections::HashSet::new();
     prefix
         .into_iter()
         .chain(contains)
         .chain(fuzzy)
+        .filter(|name| seen.insert(normalize_note_name(name)))
         .take(cap)
         .cloned()
         .collect()

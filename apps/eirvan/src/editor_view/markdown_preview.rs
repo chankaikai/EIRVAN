@@ -62,29 +62,28 @@ pub(super) enum BlockKind {
     /// column (Obsidian `![alt|50%](src)`; default 100).
     Image(String, String, u16),
     /// Callout card `> [!note]` + quoted body lines:
-    /// (id, body markdown without quote prefixes).
-    Callout(String, String),
+    /// (id, body markdown without quote prefixes, explicit
+    /// title after the marker, empty = configured title).
+    Callout(String, String, String),
 }
 
 pub(super) fn classify(trimmed: &str) -> BlockKind {
-    if let Some(first) = trimmed.lines().next()
-        && let Some(language) = first.trim().strip_prefix("```")
-        && let Some(kind) = eirvan_score::ScoreKind::from_fence(language.trim())
-    {
-        let rest = trimmed[first.len()..].trim_start_matches(['\n', '\r']);
-        let body = rest.strip_suffix("```").unwrap_or(rest);
-        return BlockKind::Score(kind, body.trim().to_owned());
-    }
-    if let Some(rest) = trimmed.strip_prefix("```mermaid") {
-        let body = rest.trim_start_matches(['\n', '\r']);
-        let body = body.strip_suffix("```").unwrap_or(body);
-        return BlockKind::Mermaid(body.trim().to_owned());
+    // Score/mermaid recognition goes through the fence parser:
+    // ~~~ fences, indented fences and info aliases (guitar-tab)
+    // used to render as plain code and never play/draw.
+    if let Some(parsed) = eirvan_document::code::parse_fence(trimmed) {
+        if let Some(kind) = eirvan_score::ScoreKind::from_fence(&parsed.info) {
+            return BlockKind::Score(kind, parsed.body.trim().to_owned());
+        }
+        if parsed.info.eq_ignore_ascii_case("mermaid") {
+            return BlockKind::Mermaid(parsed.body.trim().to_owned());
+        }
     }
     if trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 4 {
         return BlockKind::MathBlock(trimmed[2..trimmed.len() - 2].trim().to_owned());
     }
-    if let Some((id, body)) = parse_callout(trimmed) {
-        return BlockKind::Callout(id, body);
+    if let Some((id, body, title)) = parse_callout(trimmed) {
+        return BlockKind::Callout(id, body, title);
     }
     if parse_table(trimmed).is_some() {
         return BlockKind::Table;
@@ -121,11 +120,13 @@ pub(super) fn classify(trimmed: &str) -> BlockKind {
 
 /// Parse a Typora/GitHub callout block:
 /// `> [!note]` first line, then `> body` lines.
-pub(super) fn parse_callout(trimmed: &str) -> Option<(String, String)> {
+pub(super) fn parse_callout(trimmed: &str) -> Option<(String, String, String)> {
     let mut lines = trimmed.lines();
     let first = lines.next()?.trim();
-    let inner = first.strip_prefix("> [!")?.strip_suffix(']')?;
-    let id = inner.trim().to_lowercase();
+    let rest = first.strip_prefix("> [!")?;
+    let close = rest.find(']')?;
+    let id = rest[..close].trim().to_lowercase();
+    let title = rest[close + 1..].trim().to_owned();
     if id.is_empty()
         || !id
             .chars()
@@ -145,7 +146,7 @@ pub(super) fn parse_callout(trimmed: &str) -> Option<(String, String)> {
         }
         body.push_str(text);
     }
-    Some((id, body.trim().to_owned()))
+    Some((id, body.trim().to_owned(), title))
 }
 
 /// Parse a lone `![alt|50%](src)` image block. Percent is the
@@ -155,8 +156,14 @@ pub(super) fn parse_image_block(trimmed: &str) -> Option<(String, String, u16)> 
     let rest = trimmed.strip_prefix("![")?;
     let close = rest.find("](")?;
     let alt_full = &rest[..close];
-    let src = rest[close + 2..].strip_suffix(')')?.trim();
-    if src.is_empty() || src.contains(char::is_whitespace) {
+    let inner = rest[close + 2..].strip_suffix(')')?.trim();
+    // `![alt](<src with space>)` and `![alt](src "title")`.
+    let src = if let Some(angle) = inner.strip_prefix('<') {
+        angle.split('>').next()?.trim()
+    } else {
+        inner.split_whitespace().next()?
+    };
+    if src.is_empty() {
         return None;
     }
     let (alt, percent) = match alt_full.rsplit_once('|') {
@@ -177,6 +184,11 @@ pub(super) fn parse_image_block(trimmed: &str) -> Option<(String, String, u16)> 
 pub(super) fn set_image_percent(trimmed: &str, percent: u16) -> Option<String> {
     let (alt, src, _) = parse_image_block(trimmed)?;
     let percent = percent.clamp(5, 200);
+    let src = if src.contains(char::is_whitespace) {
+        format!("<{src}>")
+    } else {
+        src
+    };
     Some(if percent == 100 {
         format!("![{alt}]({src})")
     } else {
@@ -185,8 +197,7 @@ pub(super) fn set_image_percent(trimmed: &str, percent: u16) -> Option<String> {
 }
 
 /// ATX heading level of a block's first line (`#`..`######` + space),
-/// or `None` for anything else. Setext headings stay body-sized in
-/// the focus paragraph; they render as headings once left.
+/// or `None` for anything else.
 pub(super) fn heading_level(source: &str) -> Option<u8> {
     let line = source.trim_start().lines().next()?;
     let hashes = line.bytes().take_while(|b| *b == b'#').count();
@@ -218,35 +229,48 @@ fn is_rule(trimmed: &str) -> bool {
 /// everything else matches the body exactly. `source` is the
 /// hidden Markdown source, not the display text.
 pub(super) struct FocusStyle {
-    /// Font size relative to the body size.
-    pub size_scale: f32,
-    /// Line height relative to the focus font size; `None` keeps
-    /// the document line-height setting.
-    pub line_factor: Option<f32>,
     pub semibold: bool,
     pub mono: bool,
 }
 
+/// Heading level for focus-paragraph typography: ATX, plus
+/// setext (title underlined with `===` / `---`), which renders
+/// as a heading — clicking one must not shrink it to body
+/// size. A lone block only: once a blank line splits the
+/// edit, focus moves to the new paragraph and this is body
+/// text again. The absolute size/line table lives in
+/// editor_view (headings render unscaled by the font-scale
+/// setting, so a relative scale would jump on click).
+pub(super) fn focus_heading_level(source: &str) -> Option<u8> {
+    let trimmed = source.trim();
+    if trimmed.contains("\n\n") {
+        return None;
+    }
+    if let Some(level) = heading_level(trimmed) {
+        return Some(level);
+    }
+    let mut lines = trimmed.lines();
+    match (lines.next(), lines.next(), lines.next()) {
+        (Some(title), Some(underline), None)
+            if !title.trim().is_empty()
+                && !underline.trim().is_empty()
+                && (underline.trim().chars().all(|c| c == '=')
+                    || underline.trim().chars().all(|c| c == '-')) =>
+        {
+            Some(if underline.trim().starts_with('=') {
+                1
+            } else {
+                2
+            })
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn focus_style(source: &str) -> FocusStyle {
     let trimmed = source.trim();
-    // A heading is a single block; once a blank line splits the
-    // edit, focus moves to the new paragraph and this is body text
-    // again, so only style a lone heading line as a heading.
-    if !trimmed.contains("\n\n")
-        && let Some(level) = heading_level(trimmed)
-    {
-        // Same (size scale, line height) steps TextView renders.
-        let (size_scale, line_factor) = match level {
-            1 => (1.8, 1.25),
-            2 => (4. / 3., 1.35),
-            3 => (17. / 15., 1.35),
-            4 => (1., 1.35),
-            5 => (14. / 15., 1.35),
-            _ => (13. / 15., 1.35),
-        };
+    if focus_heading_level(trimmed).is_some() {
         return FocusStyle {
-            size_scale,
-            line_factor: Some(line_factor),
             semibold: true,
             mono: false,
         };
@@ -256,8 +280,6 @@ pub(super) fn focus_style(source: &str) -> FocusStyle {
         || trimmed.starts_with("$$")
         || parse_table(trimmed).is_some();
     FocusStyle {
-        size_scale: if mono { 0.93 } else { 1. },
-        line_factor: None,
         semibold: false,
         mono,
     }
@@ -309,6 +331,54 @@ pub(super) fn click_offset(
                 *byte
             }
         })
+}
+
+/// Caret offset (in display/body coordinates) for a click on a
+/// rendered fenced block. The generic paragraph mapping spread
+/// the click over the whole rendered height — pill bar, drawn
+/// diagram/score, player, source surface — so clicking the top
+/// of a diagram landed at body start and clicking its source
+/// surface at the end, never on the line clicked. Plain code
+/// maps by line (below the pill bar); drawn surfaces map the
+/// vertical fraction onto body lines, monotonic and predictable.
+pub(super) fn fenced_click_offset(
+    body: &str,
+    rel_x: f32,
+    rel_y: f32,
+    width: f32,
+    height: f32,
+    line_height: f32,
+    drawn: bool,
+) -> usize {
+    if body.is_empty() {
+        return 0;
+    }
+    let lines: Vec<&str> = body.split('\n').collect();
+    let line_index = if drawn {
+        let fraction = (rel_y / height.max(1.)).clamp(0., 1.);
+        ((fraction * lines.len() as f32).floor() as usize).min(lines.len() - 1)
+    } else {
+        // Pill bar (~30px) + card padding above the first line.
+        let below_bar = (rel_y - 38.).max(0.);
+        ((below_bar / line_height.max(1.)).floor() as usize).min(lines.len() - 1)
+    };
+    let line_start: usize = lines[..line_index].iter().map(|line| line.len() + 1).sum();
+    let line = lines[line_index];
+    if drawn || width <= 0. {
+        return line_start;
+    }
+    // Column by estimated glyph widths (wide ~1em, narrow
+    // ~0.55em at the code font size), like click_offset.
+    let est: f32 = line
+        .chars()
+        .map(|c| if (c as u32) >= 0x1100 { 1. } else { 0.55 })
+        .sum::<f32>()
+        * 13.;
+    // Code text starts after card padding + line-number gutter.
+    let fraction = ((rel_x - 42.).max(0.) / est.clamp(1., width)).clamp(0., 1.);
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let at = (fraction * chars.len() as f32).round() as usize;
+    line_start + chars.get(at).map_or(line.len(), |(byte, _)| *byte)
 }
 
 /// Which segment of a just-split edit holds the caret, and the
@@ -380,6 +450,7 @@ pub(super) fn block_content(
     resolver: ImageResolver,
     table_row_h: f32,
     table_selected: bool,
+    table_cell: Option<(usize, usize)>,
     image_selected: bool,
     callouts: &[(String, String, String)],
 ) -> gpui::AnyElement {
@@ -422,12 +493,17 @@ pub(super) fn block_content(
                 .into_any_element()
         }
 
-        BlockKind::Callout(id, body) => {
+        BlockKind::Callout(id, body, explicit_title) => {
             let (title, color_hex) = callouts
                 .iter()
                 .find(|(held, _, _)| held == id)
                 .map(|(_, title, color)| (title.clone(), color.clone()))
                 .unwrap_or_else(|| (id.clone(), "#57606a".to_owned()));
+            let title = if explicit_title.is_empty() {
+                title
+            } else {
+                explicit_title.clone()
+            };
             let color = gpui::rgb(
                 u32::from_str_radix(color_hex.trim_start_matches('#'), 16).unwrap_or(0x57606a),
             );
@@ -468,7 +544,15 @@ pub(super) fn block_content(
                 })
                 .into_any_element()
         }
-        BlockKind::Table => table_element(trimmed, theme, table_row_h, table_selected),
+        BlockKind::Table => table_element(
+            trimmed,
+            index,
+            weak,
+            theme,
+            table_row_h,
+            table_selected,
+            table_cell,
+        ),
         BlockKind::Image(alt, src, percent) => {
             let uri = gpui::SharedUri::from(src.clone());
             let source = resolver(&uri);
@@ -478,8 +562,11 @@ pub(super) fn block_content(
                 .py_1()
                 .child(
                     div()
+                        // No max_w_full cap: 125%..200% must
+                        // visibly grow past the column (the cap
+                        // made the slider's top half a no-op).
                         .w(gpui::relative(*percent as f32 / 100.))
-                        .max_w_full()
+                        .flex_none()
                         .when(image_selected, |this| {
                             this.rounded(px(design::radius::CARD))
                                 .border_1()
@@ -535,7 +622,15 @@ pub(super) fn block_content(
 /// rows breathe; selected state draws the accent frame the
 /// toolbar then acts on. Cell text shows display form (inline
 /// markers folded), matching click-edit.
-fn table_element(trimmed: &str, theme: &Theme, row_h: f32, selected: bool) -> gpui::AnyElement {
+fn table_element(
+    trimmed: &str,
+    index: usize,
+    weak: WeakEntity<EditorView>,
+    theme: &Theme,
+    row_h: f32,
+    selected: bool,
+    selected_cell: Option<(usize, usize)>,
+) -> gpui::AnyElement {
     let Some(table) = parse_table(trimmed) else {
         return div().into_any_element();
     };
@@ -563,8 +658,29 @@ fn table_element(trimmed: &str, theme: &Theme, row_h: f32, selected: bool) -> gp
                 .display()
                 .to_owned();
             let align = table.aligns.get(col).copied().unwrap_or(ColumnAlign::None);
+            let cell_selected = selected && selected_cell == Some((row_at, col));
+            let weak = weak.clone();
             let mut cell_el = div()
+                .id(("preview-table-cell", index * 10000 + row_at * 100 + col))
                 .flex_1()
+                .when(cell_selected, |this| this.bg(theme.primary.opacity(0.22)))
+                .on_click(move |_, window, cx| {
+                    // First click selects table+cell (toolbar
+                    // target); clicking the selected cell again
+                    // falls through to block edit.
+                    if !cell_selected {
+                        cx.stop_propagation();
+                        if let Some(view) = weak.upgrade() {
+                            view.update(cx, |this, cx| {
+                                this.dispatch(
+                                    Command::SelectTableCell(index, row_at, col),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }
+                    }
+                })
                 .min_w_0()
                 .min_h(px(row_h))
                 .px_3()
@@ -620,7 +736,13 @@ pub(super) fn table_toolbar(
     let mut row = h_flex()
         .id(("table-toolbar", index))
         .gap_1()
-        .pt_1()
+        .px_2()
+        .py_1()
+        .rounded(px(design::radius::CARD))
+        .border_1()
+        .border_color(theme.border.opacity(design::hairline::SHELL))
+        .bg(theme.popover)
+        .shadow_md()
         .items_center()
         // Toolbar clicks operate on the table; they must not fall
         // through to the paragraph's click-to-write.
@@ -660,13 +782,13 @@ pub(super) fn image_toolbar(
     theme: &Theme,
 ) -> gpui::AnyElement {
     let ratio_weak = weak.clone();
-    let mut slider = h_flex().gap_0p5().items_center();
+    let mut slider = h_flex().gap_0p5().items_center().flex_wrap();
     for step in (5..=200u16).step_by(5) {
         let weak = weak.clone();
         slider = slider.child(
             div()
                 .id(("image-size-seg", index * 1000 + step as usize))
-                .w(px(7.))
+                .w(px(6.))
                 .h(px(14.))
                 .rounded_full()
                 .cursor_pointer()
@@ -675,9 +797,21 @@ pub(super) fn image_toolbar(
                 } else {
                     theme.muted.opacity(0.6)
                 })
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(view) = weak.upgrade() {
+                .on_mouse_down(MouseButton::Left, {
+                    let weak = weak.clone();
+                    move |_, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(view) = weak.upgrade() {
+                            view.update(cx, |this, cx| {
+                                this.dispatch(Command::ImageResize(index, step), window, cx);
+                            });
+                        }
+                    }
+                })
+                .on_mouse_move(move |event: &gpui::MouseMoveEvent, window, cx| {
+                    if event.pressed_button == Some(MouseButton::Left)
+                        && let Some(view) = weak.upgrade()
+                    {
                         view.update(cx, |this, cx| {
                             this.dispatch(Command::ImageResize(index, step), window, cx);
                         });
@@ -688,7 +822,13 @@ pub(super) fn image_toolbar(
     h_flex()
         .id(("image-toolbar", index))
         .gap_2()
-        .pt_1()
+        .px_2()
+        .py_1()
+        .rounded(px(design::radius::CARD))
+        .border_1()
+        .border_color(theme.border.opacity(design::hairline::SHELL))
+        .bg(theme.popover)
+        .shadow_md()
         .items_center()
         .flex_wrap()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1334,12 +1474,20 @@ mod tests {
     fn callout_parse() {
         assert_eq!(
             parse_callout("> [!warning]\n> 小心\n> 第二行"),
-            Some(("warning".to_owned(), "小心\n第二行".to_owned()))
+            Some((
+                "warning".to_owned(),
+                "小心\n第二行".to_owned(),
+                String::new()
+            ))
         );
         assert_eq!(parse_callout("> 普通引用"), None);
         assert_eq!(
+            parse_callout("> [!note] 我的标题\n> 内容"),
+            Some(("note".to_owned(), "内容".to_owned(), "我的标题".to_owned()))
+        );
+        assert_eq!(
             parse_callout("> [!note]"),
-            Some(("note".to_owned(), String::new()))
+            Some(("note".to_owned(), String::new(), String::new()))
         );
     }
 
@@ -1354,6 +1502,14 @@ mod tests {
             Some(("图".to_owned(), "assets/a.png".to_owned(), 100))
         );
         assert_eq!(parse_image_block("文字 ![图](a.png)"), None);
+        assert_eq!(
+            parse_image_block("![图](<my pic.png>)"),
+            Some(("图".to_owned(), "my pic.png".to_owned(), 100))
+        );
+        assert_eq!(
+            parse_image_block("![图|50%](a.png \"标题\")"),
+            Some(("图".to_owned(), "a.png".to_owned(), 50))
+        );
         assert_eq!(
             set_image_percent("![图](assets/a.png)", 25).as_deref(),
             Some("![图|25%](assets/a.png)")
@@ -1378,15 +1534,19 @@ mod tests {
 
         let h2 = focus_style("## 标题");
         assert!(h2.semibold && !h2.mono);
-        assert!((h2.size_scale - 4. / 3.).abs() < 0.001);
+        // Setext headings keep heading typography on click.
+        assert_eq!(focus_heading_level("标题\n==="), Some(1));
+        assert_eq!(focus_heading_level("标题\n---"), Some(2));
+        assert!(focus_style("标题\n===").semibold);
+        assert_eq!(focus_heading_level("标题\n\n正文"), None);
         // Heading plus a following paragraph is body text again
         // (focus will have moved to the new paragraph).
         let split = focus_style("## 标题\n\n正文");
-        assert!(!split.semibold && split.size_scale == 1.);
+        assert!(!split.semibold);
         assert!(focus_style("```rust\nlet x = 1;\n```").mono);
         assert!(focus_style("$$x^2$$").mono);
         let body = focus_style("普通段落 **加粗**");
-        assert!(!body.mono && !body.semibold && body.size_scale == 1.);
+        assert!(!body.mono && !body.semibold);
     }
 
     #[test]
@@ -1406,6 +1566,48 @@ mod tests {
         let at = click_offset(wrapped, 0., 30., 100., 44., 22., 14.);
         assert_eq!(at, 10);
         assert_eq!(click_offset("", 10., 10., 100., 22., 22., 14.), 0);
+    }
+
+    #[test]
+    fn classify_score_and_mermaid_fence_variants() {
+        assert!(matches!(
+            classify("~~~abc\nC D E\n~~~"),
+            BlockKind::Score(eirvan_score::ScoreKind::Abc, _)
+        ));
+        assert!(matches!(
+            classify("```guitar-tab\ne|---|\n```"),
+            BlockKind::Score(eirvan_score::ScoreKind::Tab, _)
+        ));
+        assert!(matches!(
+            classify("~~~mermaid\nflowchart TD\n~~~"),
+            BlockKind::Mermaid(_)
+        ));
+        assert!(matches!(
+            classify("```mermaid \nflowchart TD\n```"),
+            BlockKind::Mermaid(_)
+        ));
+        assert!(matches!(
+            classify("```rust\nlet x = 1;\n```"),
+            BlockKind::Plain
+        ));
+    }
+
+    #[test]
+    fn fenced_click_lands_on_the_clicked_line() {
+        let body = "let a = 1;\nlet b = 2;\nlet c = 3;";
+        // Below the pill bar, second code line, near its start.
+        let at = fenced_click_offset(body, 4., 38. + 20., 800., 120., 20., false);
+        assert_eq!(&body[at..at + 3], "let");
+        assert!(body[..at].contains("let a"));
+        // Clicking the pill bar area still enters at line one.
+        assert_eq!(
+            fenced_click_offset(body, 0., 10., 800., 120., 20., false),
+            0
+        );
+        // Drawn surface: bottom third -> last body line start.
+        let at = fenced_click_offset(body, 400., 110., 800., 120., 20., true);
+        assert_eq!(&body[at..], "let c = 3;");
+        assert_eq!(fenced_click_offset("", 10., 10., 800., 120., 20., false), 0);
     }
 
     #[test]

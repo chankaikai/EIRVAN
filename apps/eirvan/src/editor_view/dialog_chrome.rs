@@ -150,6 +150,8 @@ pub(super) fn tool_dialog_key(command: &Command) -> Option<&'static str> {
         | Command::OpenWordChart
         | Command::OpenPluginDocs => "protected",
         Command::OpenFindReplace => "find-replace",
+        Command::OpenThemeStore => "theme-store",
+        Command::OpenCollab => "collab",
         _ => return None,
     })
 }
@@ -190,6 +192,8 @@ pub(super) fn dialog_key_for_close(command: &Command) -> Option<&'static str> {
         Command::ClosePlusPanel => "plus",
         Command::CloseProtected => "protected",
         Command::CloseFindReplace => "find-replace",
+        Command::CloseThemeStore => "theme-store",
+        Command::CloseCollab => "collab",
         _ => return None,
     })
 }
@@ -229,7 +233,11 @@ impl EditorView {
     /// Close every tool dialog except `keep`. Direct field
     /// writes, not dispatch: this runs inside dispatch and must
     /// never recurse or be blocked by a feature switch.
-    pub(super) fn close_all_tool_dialogs(&mut self, keep: Option<&'static str>) {
+    pub(super) fn close_all_tool_dialogs(
+        &mut self,
+        keep: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
         // The selection translation card never stacks with a
         // tool dialog.
         self.translate_popup = None;
@@ -260,6 +268,18 @@ impl EditorView {
         }
         if !keep("pomodoro") {
             self.pomodoro_open = false;
+            self.pomodoro_floating = false;
+        }
+        if !keep("theme-store") && self.theme_store_open {
+            // Theme store was missing from exclusivity entirely:
+            // its backdrop dispatched CloseToolDialog("theme-store")
+            // which closed everything EXCEPT the store, Esc had
+            // no branch, and other dialogs stacked over it.
+            self.theme_store_open = false;
+            self.revert_theme_preview(cx);
+        }
+        if !keep("collab") {
+            self.collab.open = false;
         }
         if !keep("web-clip") {
             self.clip_open = false;
@@ -333,13 +353,13 @@ impl EditorView {
     }
 
     /// Click-outside / Esc close for one dialog key.
-    pub(super) fn close_tool_dialog(&mut self, key: &'static str) {
+    pub(super) fn close_tool_dialog(&mut self, key: &'static str, cx: &mut Context<Self>) {
         // Closing the kept one too: close all, keep none, but
         // only when that dialog is the one addressed — the
         // backdrop belongs to it, and exclusivity means it is
         // the only tool dialog up.
         let _ = key;
-        self.close_all_tool_dialogs(None);
+        self.close_all_tool_dialogs(None, cx);
     }
 
     pub(super) fn dialog_drag_begin(&mut self, key: &'static str, x: f32, y: f32) {
@@ -407,6 +427,12 @@ impl EditorView {
                                 cx.stop_propagation();
                                 this.dispatch(Command::CloseToolDialog(key), window, cx);
                             }),
+                        )
+                        // Right-click on a modal backdrop must not
+                        // bubble to the shell region menu behind it.
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
                         ),
                 )
                 .child(
@@ -530,6 +556,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab().session.text() != new_text {
+            self.doc_snapshot(true, cx);
+        }
         self.tab_mut().session.set_text(&new_text);
         let editor = self.tab().editor.clone();
         editor.update(cx, |editor, cx| {
@@ -685,24 +714,22 @@ impl EditorView {
                         .items_center()
                         .gap_2()
                         .child(div().w(px(52.)).flex_none().text_sm().child(t("查找")))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.find_input).cleanable(true).small()),
-                        ),
+                        .child(div().flex_1().min_w_0().child(self.input_menu_wrap(
+                            "find",
+                            Input::new(&self.find_input).cleanable(true).small(),
+                            cx,
+                        ))),
                 )
                 .child(
                     h_flex()
                         .items_center()
                         .gap_2()
                         .child(div().w(px(52.)).flex_none().text_sm().child(t("替换为")))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.replace_input).cleanable(true).small()),
-                        ),
+                        .child(div().flex_1().min_w_0().child(self.input_menu_wrap(
+                            "replace",
+                            Input::new(&self.replace_input).cleanable(true).small(),
+                            cx,
+                        ))),
                 )
                 .child(
                     h_flex()

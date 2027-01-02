@@ -152,7 +152,7 @@ pub enum InlineFormat {
 
 impl InlineFormat {
     /// `(open, close)` markers for this format.
-    fn markers(self) -> (&'static str, &'static str) {
+    pub fn markers(self) -> (&'static str, &'static str) {
         match self {
             InlineFormat::Bold => ("**", "**"),
             InlineFormat::Italic => ("*", "*"),
@@ -191,6 +191,38 @@ fn run_contains(format: InlineFormat, run: usize, needed: usize) -> bool {
     }
 }
 
+fn equivalent_markers(format: InlineFormat) -> &'static [(&'static str, &'static str)] {
+    match format {
+        InlineFormat::Bold => &[("<b>", "</b>"), ("<strong>", "</strong>"), ("__", "__")],
+        InlineFormat::Italic => &[("<i>", "</i>"), ("<em>", "</em>"), ("_", "_")],
+        InlineFormat::Strikethrough => &[("<s>", "</s>"), ("<del>", "</del>")],
+        InlineFormat::Highlight => &[("<mark>", "</mark>")],
+        InlineFormat::Underline => &[("<ins>", "</ins>")],
+        _ => &[],
+    }
+}
+
+/// Is `caret` strictly inside a span of `format` on its line?
+/// Marker parity before the caret plus a closer after it; good
+/// enough for the pending-format toggle (exact span parsing is
+/// the wysiwyg model's job in preview).
+fn caret_inside_span(text: &str, caret: usize, format: InlineFormat) -> bool {
+    let line_start = text[..caret].rfind('\n').map_or(0, |at| at + 1);
+    let line_end = text[caret..].find('\n').map_or(text.len(), |at| caret + at);
+    let before = &text[line_start..caret];
+    let after = &text[caret..line_end];
+    let (open, close) = format.markers();
+    let mut pairs: Vec<(&str, &str)> = vec![(open, close)];
+    pairs.extend_from_slice(equivalent_markers(format));
+    pairs.iter().any(|(open, close)| {
+        if open == close {
+            before.matches(open).count() % 2 == 1 && after.contains(close)
+        } else {
+            before.matches(open).count() > before.matches(close).count() && after.contains(close)
+        }
+    })
+}
+
 /// Toggles an inline mark over `range`.
 ///
 /// - Selection already marked (markers inside the selection or hugging it
@@ -221,6 +253,36 @@ pub fn toggle_inline(
             InlineFormat::Highlight => ("<mark>", "</mark>"),
             _ => (open, close),
         };
+        // Caret between a close and a reopen (`**ab**|**cd**`,
+        // the pending-off state below): toggle back on by
+        // removing both markers.
+        if text[..range.start].ends_with(close)
+            && text[range.end..].starts_with(open)
+            && close != open
+        {
+            let mut out = String::with_capacity(text.len() - open.len() - close.len());
+            out.push_str(&text[..range.start - close.len()]);
+            out.push_str(&text[range.end + open.len()..]);
+            let at = range.start - close.len();
+            return (out, at..at);
+        }
+        if close == open
+            && text[..range.start].ends_with(close)
+            && text[range.end..].starts_with(open)
+            && !text[..range.start - close.len()].ends_with(close)
+        {
+            // `**ab**|**cd**`: pending-off for symmetric markers.
+            // (Guard above keeps `****` empty-pair handling below.)
+            let before = &text[..range.start - close.len()];
+            let after = &text[range.end + open.len()..];
+            if before.contains(open) && after.contains(close) {
+                let mut out = String::with_capacity(text.len() - open.len() * 2);
+                out.push_str(before);
+                out.push_str(after);
+                let at = before.len();
+                return (out, at..at);
+            }
+        }
         // Caret already inside an empty pair: toggle it away
         // instead of nesting another one.
         for (held_open, held_close) in [(open, close), (empty_open, empty_close)] {
@@ -234,12 +296,44 @@ pub fn toggle_inline(
                 return (out, at..at);
             }
         }
+        // Caret inside an existing span of this format: Word
+        // turns the format OFF for the next typed text. Split
+        // the span (`**ab**|**cd**`) instead of nesting an empty
+        // pair inside it (which stayed bold).
+        if caret_inside_span(text, range.start, format) {
+            let inserted = format!("{close}{open}");
+            let at = range.start + close.len();
+            return (replace_range(text, range, &inserted), at..at);
+        }
         let inserted = format!("{empty_open}{empty_close}");
         let at = range.start + empty_open.len();
         return (replace_range(text, range, &inserted), at..at);
     }
 
     let selected = &text[range.clone()];
+
+    // Equivalent marker forms remove too: selection inside
+    // <b>…</b> toggles Bold off, <mark> toggles Highlight, etc.
+    // (The no-selection path inserts the HTML forms, so without
+    // this a selection over them could never toggle off.)
+    for (held_open, held_close) in equivalent_markers(format) {
+        if selected.len() > held_open.len() + held_close.len()
+            && selected.starts_with(held_open)
+            && selected.ends_with(held_close)
+        {
+            let inner = &selected[held_open.len()..selected.len() - held_close.len()];
+            let selection = range.start..range.start + inner.len();
+            return (replace_range(text, range, inner), selection);
+        }
+        if text[..range.start].ends_with(held_open) && text[range.end..].starts_with(held_close) {
+            let mut out = String::with_capacity(text.len() - held_open.len() - held_close.len());
+            out.push_str(&text[..range.start - held_open.len()]);
+            out.push_str(selected);
+            out.push_str(&text[range.end + held_close.len()..]);
+            let selection = range.start - held_open.len()..range.end - held_open.len();
+            return (out, selection);
+        }
+    }
 
     if let Some((marker, needed)) = format.symmetric() {
         // Markers inside the selection?
@@ -3255,5 +3349,27 @@ mod tests {
             mermaid_diagnostics("pie title 占比")[0].kind,
             MermaidProblem::UnknownHeader
         );
+    }
+
+    #[test]
+    fn toggle_inline_equivalent_markers_and_pending_off() {
+        // Selection hugged by <b> toggles Bold off, not nesting.
+        let (text, _) = toggle_inline("<b>粗</b>尾", 3..6, InlineFormat::Bold);
+        assert_eq!(text, "粗尾");
+        let (text, _) = toggle_inline("<mark>亮</mark>", 6..9, InlineFormat::Highlight);
+        assert_eq!(text, "亮");
+        // Caret inside a span: Word turns format off for next
+        // typed text (split span), pressing again turns it back.
+        let (text, sel) = toggle_inline("**abcd**", 4..4, InlineFormat::Bold);
+        assert_eq!(text, "**ab****cd**");
+        assert_eq!(sel, 6..6);
+        let (text, sel) = toggle_inline(&text, sel, InlineFormat::Bold);
+        assert_eq!(text, "**abcd**");
+        assert_eq!(sel, 4..4);
+        // Caret outside any span inserts the empty pair.
+        let (text, sel) = toggle_inline("abcd", 2..2, InlineFormat::Bold);
+        assert_eq!(text, "ab<b></b>cd");
+        let (text, _) = toggle_inline(&text, sel, InlineFormat::Bold);
+        assert_eq!(text, "abcd");
     }
 }

@@ -25,7 +25,7 @@ use eirvan_audio::music::{
     BUILTIN_TRACKS, COVER_PRESETS, ExtractedPlaylist, Library, MusicPlayer, PlayMode,
     PlaybackStatus, Playlist, PlaylistService, SLEEP_PRESETS, Track, TrackSource, builtin_track,
     export_m3u8, import_m3u8, is_audio_path, match_local_files, next_index, parse_extracted,
-    parse_playlist_link, prev_index, probe_duration, title_artist_from_path,
+    parse_playlist_link, prev_index, probe_duration, resolve_redirect_url, title_artist_from_path,
 };
 
 /// Shared music state: one library + one player per app, so
@@ -839,6 +839,8 @@ impl EditorView {
             return;
         };
         if self.music_ui.extracting {
+            self.music_ui.note = t("正在提取上一条链接，等它完成再点。").to_owned();
+            cx.notify();
             return;
         }
         self.music_ui.extracting = true;
@@ -865,6 +867,11 @@ impl EditorView {
                         this.music_ui.extract_picker = None;
                     }
                     Err(error) => {
+                        // Clear the previous list: leaving it up
+                        // let the user add tracks from a stale
+                        // extraction thinking it was the new one.
+                        this.music_ui.extracted = None;
+                        this.music_ui.extract_picker = None;
                         this.music_ui.note = tf(
                             "没提取到歌单（{error}）：换公开歌单的分享链接再试。",
                             &[("error", error)],
@@ -896,7 +903,14 @@ impl EditorView {
         if picked.is_empty() {
             return;
         }
-        let (playlist_id, playlist_name) = {
+        if let Some(id) = target
+            && self.shared.music.borrow().library.playlist(id).is_none()
+        {
+            self.music_ui.note = t("这个歌单已经不在了，重新选一个歌单加入。").to_owned();
+            cx.notify();
+            return;
+        }
+        let (playlist_id, playlist_name, added, skipped) = {
             let mut shared = self.shared.music.borrow_mut();
             let id = match target {
                 Some(id) => id,
@@ -911,37 +925,68 @@ impl EditorView {
                     shared.library.new_playlist(&name, cover)
                 }
             };
+            let mut added = 0usize;
+            let mut skipped = 0usize;
             for track in &picked {
-                shared.library.add_track(
-                    id,
-                    Track {
-                        id: 0,
-                        title: track.title.clone(),
-                        artist: track.artist.clone(),
-                        source: TrackSource::Remote {
-                            service: service.id().to_owned(),
-                            matched: None,
+                if shared
+                    .library
+                    .contains_track(id, &track.title, &track.artist)
+                {
+                    skipped += 1;
+                    continue;
+                }
+                if shared
+                    .library
+                    .add_track(
+                        id,
+                        Track {
+                            id: 0,
+                            title: track.title.clone(),
+                            artist: track.artist.clone(),
+                            source: TrackSource::Remote {
+                                service: service.id().to_owned(),
+                                matched: None,
+                            },
+                            duration: None,
+                            album: track.album.clone(),
+                            cover_url: track.cover_url.clone(),
                         },
-                        duration: None,
-                        album: track.album.clone(),
-                        cover_url: track.cover_url.clone(),
-                    },
-                );
+                    )
+                    .is_some()
+                {
+                    added += 1;
+                }
             }
             let name = shared
                 .library
                 .playlist(id)
                 .map(|playlist| playlist.name.clone())
                 .unwrap_or_default();
-            (id, name)
+            (id, name, added, skipped)
         };
         self.save_music_library();
         self.music_ui.selected = Some(playlist_id);
         self.music_ui.extract_picker = None;
-        self.music_ui.note = tf(
-            "已加入「{name}」{count} 首。",
-            &[("name", playlist_name), ("count", picked.len().to_string())],
-        );
+        self.music_ui.note = if added == 0 && skipped > 0 {
+            tf(
+                "这些歌已经都在「{name}」里了，没有重复加入。",
+                &[("name", playlist_name)],
+            )
+        } else if skipped > 0 {
+            tf(
+                "已加入「{name}」{count} 首，{skipped} 首已在歌单里跳过。",
+                &[
+                    ("name", playlist_name),
+                    ("count", added.to_string()),
+                    ("skipped", skipped.to_string()),
+                ],
+            )
+        } else {
+            tf(
+                "已加入「{name}」{count} 首。",
+                &[("name", playlist_name), ("count", added.to_string())],
+            )
+        };
         cx.notify();
     }
 
@@ -1169,7 +1214,10 @@ impl EditorView {
         if picker == Some(usize::MAX) {
             section = section.child(self.extract_picker_row(&user_playlists, cx));
         }
-        for (index, track) in list.tracks.iter().enumerate() {
+        // Cap rendered rows: a 1000-track extraction built 1000
+        // rows (with cover images) on every frame. Add-all still
+        // adds every track.
+        for (index, track) in list.tracks.iter().enumerate().take(200) {
             let cover = if track.cover_url.is_empty() {
                 self.frosted_art(0.6, "music", 44., cx)
             } else {
@@ -1241,6 +1289,17 @@ impl EditorView {
             if picker == Some(index) {
                 section = section.child(self.extract_picker_row(&user_playlists, cx));
             }
+        }
+        if list.tracks.len() > 200 {
+            section = section.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tf(
+                        "只显示前 200 首（共 {count} 首），「全部加入歌单」会加入全部。",
+                        &[("count", list.tracks.len().to_string())],
+                    )),
+            );
         }
         Some(section.into_any_element())
     }
@@ -1320,19 +1379,12 @@ impl EditorView {
             .find(|track| track.id == snapshot.track_id && snapshot.track_id != 0);
         let playing = snapshot.status == PlaybackStatus::Playing;
 
-        let mut page = v_flex()
-            .id("music-page")
-            .size_full()
-            .min_h_0()
-            .min_w_0()
-            .overflow_y_scroll()
-            .gap_3()
-            .p_3()
-            .rounded(px(design::radius::DIALOG))
-            .border_1()
-            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
-            .bg(cx.theme().popover)
-            .text_color(cx.theme().popover_foreground);
+        // Inner flex_none column inside the scroll container:
+        // sections as direct children of the scroll flex were
+        // shrunk to fit the viewport, so there was nothing to
+        // scroll and the wheel did nothing (same root cause
+        // the settings drawer already documented).
+        let mut page = v_flex().flex_none().w_full().gap_3();
 
         // ---- Now playing ----
         let mut now = v_flex()
@@ -2063,12 +2115,11 @@ impl EditorView {
                     h_flex()
                         .items_center()
                         .gap_1()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.music_link_input).cleanable(true).small()),
-                        )
+                        .child(div().flex_1().min_w_0().child(self.input_menu_wrap(
+                            "music-link",
+                            Input::new(&self.music_link_input).cleanable(true).small(),
+                            cx,
+                        )))
                         .child(
                             Button::new("music-extract-link")
                                 .primary()
@@ -2101,7 +2152,20 @@ impl EditorView {
         }
         let _ = current_playlist;
         let _ = BUILTIN_TRACKS;
-        page.into_any_element()
+        v_flex()
+            .id("music-page")
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll()
+            .p_3()
+            .rounded(px(design::radius::DIALOG))
+            .border_1()
+            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
+            .bg(cx.theme().popover)
+            .text_color(cx.theme().popover_foreground)
+            .child(page)
+            .into_any_element()
     }
 }
 
@@ -2150,11 +2214,9 @@ fn fetch_extracted_playlist(
             .reader()
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        Ok((
-            status,
-            location,
-            String::from_utf8_lossy(&bytes).into_owned(),
-        ))
+        // GBK pages (Kugou/Kuwo) mojibake under lossy UTF-8;
+        // share the clipper's charset-aware decoder.
+        Ok((status, location, eirvan_sync::decode_html_bytes(&bytes)))
     };
     if link.resolve_first {
         let mut url = link.fetch_url.clone();
@@ -2162,13 +2224,7 @@ fn fetch_extracted_playlist(
             let (status, location, _) = get(&url, None)?;
             if (300..400).contains(&status) {
                 let Some(next) = location else { break };
-                url = if next.starts_with("http") {
-                    next
-                } else if let Some(rest) = next.strip_prefix("//") {
-                    format!("https://{rest}")
-                } else {
-                    break;
-                };
+                url = resolve_redirect_url(&url, &next);
                 if let Some(parsed) = parse_playlist_link(&url)
                     && !parsed.resolve_first
                     && parsed.service != PlaylistService::Unknown
@@ -2194,13 +2250,7 @@ fn fetch_extracted_playlist(
             let Some(next) = location else {
                 return Err(format!("HTTP {status}"));
             };
-            url = if next.starts_with("http") {
-                next
-            } else if let Some(rest) = next.strip_prefix("//") {
-                format!("https://{rest}")
-            } else {
-                return Err(format!("HTTP {status}"));
-            };
+            url = resolve_redirect_url(&url, &next);
             continue;
         }
         if !(200..=299).contains(&status) {

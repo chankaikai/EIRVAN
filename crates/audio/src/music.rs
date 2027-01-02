@@ -637,18 +637,36 @@ impl Library {
     /// a library whose built-in playlist was deleted in an old
     /// version gets a fresh seeded one at the front.
     pub fn ensure_builtin_playlist(&mut self) {
-        if self.playlists.iter().any(|playlist| playlist.builtin) {
-            return;
-        }
+        // Exactly one built-in playlist: a corrupt/merged library
+        // with several flags used to make every one of them
+        // undeletable and hidden from the user-playlist picker.
         let holder = self.playlists.iter().position(|playlist| {
             playlist
                 .tracks
                 .iter()
                 .any(|track| track.source.is_builtin())
         });
+        let flagged: Vec<usize> = self
+            .playlists
+            .iter()
+            .enumerate()
+            .filter(|(_, playlist)| playlist.builtin)
+            .map(|(index, _)| index)
+            .collect();
+        if !flagged.is_empty() {
+            let keep = holder
+                .filter(|index| flagged.contains(index))
+                .unwrap_or(flagged[0]);
+            for (index, playlist) in self.playlists.iter_mut().enumerate() {
+                playlist.builtin = index == keep;
+            }
+            return;
+        }
         match holder {
             Some(index) => self.playlists[index].builtin = true,
-            None if !self.playlists.is_empty() => self.playlists[0].builtin = true,
+            // No playlist holds built-in tracks: seed a fresh
+            // default instead of stamping the flag on the user's
+            // first playlist, which made THEIR list undeletable.
             None => self.seed_builtin_playlist(),
         }
     }
@@ -701,10 +719,29 @@ impl Library {
     }
 
     pub fn add_track(&mut self, playlist_id: u64, mut track: Track) -> Option<u64> {
+        // Resolve the playlist BEFORE allocating an id / mutating:
+        // a stale id must report failure, not burn an id and let
+        // the caller claim success.
+        self.playlist(playlist_id)?;
         track.id = self.alloc_id();
         let id = track.id;
         self.playlist_mut(playlist_id)?.tracks.push(track);
         Some(id)
+    }
+
+    /// Same title+artist already in the playlist (normalised),
+    /// so re-adding an extracted list does not duplicate it.
+    pub fn contains_track(&self, playlist_id: u64, title: &str, artist: &str) -> bool {
+        let title = normalize_title(title);
+        let artist = normalize_title(artist);
+        self.playlist(playlist_id).is_some_and(|playlist| {
+            playlist.tracks.iter().any(|track| {
+                normalize_title(&track.title) == title
+                    && (artist.is_empty()
+                        || track.artist.is_empty()
+                        || normalize_title(&track.artist) == artist)
+            })
+        })
     }
 
     pub fn clamped_volume(&self) -> f32 {
@@ -1072,10 +1109,34 @@ pub struct PlaylistLink {
 /// sentence punctuation and closing brackets are trimmed.
 pub fn extract_url_from_text(raw: &str) -> Option<String> {
     let lower = raw.to_ascii_lowercase();
-    let start = ["https://", "http://"]
+    let Some(start) = ["https://", "http://"]
         .iter()
         .filter_map(|scheme| lower.find(scheme))
-        .min()?;
+        .min()
+    else {
+        // Schemeless share (`163cn.tv/abc`, `music.163.com/...`)
+        // copied without the scheme still resolves.
+        const HOSTS: &[&str] = &[
+            "163cn.tv/",
+            "music.163.com/",
+            "c6.y.qq.com/",
+            "y.qq.com/",
+            "open.spotify.com/",
+            "spotify.link/",
+            "music.apple.com/",
+            "apple.co/",
+            "kugou.com/",
+            "kuwo.cn/",
+        ];
+        let at = HOSTS.iter().filter_map(|host| lower.find(host)).min()?;
+        let rest = &raw[at..];
+        let end = rest
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '。' | '，' | '）' | '】' | '"' | '\'')
+            })
+            .unwrap_or(rest.len());
+        return Some(format!("https://{}", &rest[..end]));
+    };
     let rest = &raw[start..];
     let end = rest
         .find(|c: char| {
@@ -1118,24 +1179,34 @@ pub fn extract_url_from_text(raw: &str) -> Option<String> {
 }
 
 fn query_param(url: &str, key: &str) -> Option<String> {
-    let query = url.split(['?', '#']).nth(1)?;
-    for part in query.split('&') {
-        if let Some((name, value)) = part.split_once('=')
-            && name == key
-            && !value.is_empty()
-        {
-            return Some(value.trim_end_matches('/').to_owned());
+    // Search every ?/# segment: hash-routed links carry the id
+    // after `#/playlist?id=123`, mixed links after both.
+    for segment in url.split(['?', '#']).skip(1) {
+        for part in segment.split('&') {
+            if let Some((name, value)) = part.split_once('=')
+                && name == key
+                && !value.is_empty()
+            {
+                let value = value.split(['/', '#']).next().unwrap_or(value);
+                if !value.is_empty() {
+                    return Some(value.to_owned());
+                }
+            }
         }
-    }
-    // Hash-routed links: music.163.com/#/playlist?id=123
-    if let Some(hash) = url.split('#').nth(1) {
-        return query_param(&format!("?{}", hash.split('?').nth(1)?), key);
     }
     None
 }
 
 fn path_segment_after(url: &str, marker: &str) -> Option<String> {
-    let rest = url.split(marker).nth(1)?;
+    // Path only (plus hash-route path): a marker inside the query
+    // (`?next=playlist/123`) must not be taken as the playlist id.
+    let after_host = url
+        .split("://")
+        .nth(1)
+        .and_then(|rest| rest.split_once('/').map(|(_, path)| path))
+        .unwrap_or(url);
+    let path = after_host.split('?').next().unwrap_or(after_host);
+    let rest = path.split(marker).nth(1)?;
     let segment = rest
         .split(['/', '?', '#', '&'])
         .next()?
@@ -1157,7 +1228,22 @@ pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
         .split(['/', '?', '#'])
         .next()
         .unwrap_or_default()
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default()
         .to_owned();
+    // Host equality/suffix only: `evil.example/music.163.com/x`
+    // or `music.163.com.evil.example` must not classify as the
+    // real service (the old substring check did both).
+    let host_is = |domain: &str| {
+        host == domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    };
     // Short share links carry no playlist id; they redirect to
     // the real playlist page. The fetcher resolves them first.
     let short_service = match host.as_str() {
@@ -1176,7 +1262,7 @@ pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
             resolve_first: true,
         });
     }
-    if lower.contains("music.163.com") {
+    if host_is("music.163.com") {
         let id = query_param(&url, "id").or_else(|| path_segment_after(&url, "playlist/"))?;
         return Some(PlaylistLink {
             service: PlaylistService::NetEase,
@@ -1186,7 +1272,7 @@ pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
             resolve_first: false,
         });
     }
-    if lower.contains("y.qq.com") {
+    if host_is("y.qq.com") {
         let id = path_segment_after(&url, "playlist/")
             .or_else(|| query_param(&url, "id"))
             .or_else(|| query_param(&url, "disstid"))?;
@@ -1203,7 +1289,7 @@ pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
             resolve_first: false,
         });
     }
-    if lower.contains("kugou.com") {
+    if host_is("kugou.com") {
         let id = path_segment_after(&url, "special/single/")
             .or_else(|| path_segment_after(&url, "songlist/"))
             .or_else(|| query_param(&url, "id"))
@@ -1216,7 +1302,7 @@ pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
             resolve_first: false,
         });
     }
-    if lower.contains("kuwo.cn") {
+    if host_is("kuwo.cn") {
         let id = path_segment_after(&url, "playlist_detail/")
             .or_else(|| query_param(&url, "pid"))
             .unwrap_or_default();
@@ -1233,7 +1319,7 @@ pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
             resolve_first: false,
         });
     }
-    if lower.contains("open.spotify.com") {
+    if host_is("open.spotify.com") {
         let id = path_segment_after(&url, "playlist/")?;
         return Some(PlaylistLink {
             service: PlaylistService::Spotify,
@@ -1243,7 +1329,7 @@ pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
             resolve_first: false,
         });
     }
-    if lower.contains("music.apple.com") {
+    if host_is("music.apple.com") {
         let id = url.rsplit('/').next().unwrap_or_default().to_owned();
         return Some(PlaylistLink {
             service: PlaylistService::AppleMusic,
@@ -1260,6 +1346,56 @@ pub fn parse_playlist_link(raw: &str) -> Option<PlaylistLink> {
         referer: None,
         resolve_first: false,
     })
+}
+
+/// Resolves a redirect `Location` against the URL that produced
+/// it: absolute, protocol-relative, root-relative, path-relative
+/// and query-only forms. Short-link chains commonly answer with
+/// a relative Location; treating it as a fetchable URL failed
+/// the whole extraction.
+pub fn resolve_redirect_url(base: &str, location: &str) -> String {
+    let location = location.trim();
+    let lower = location.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return location.to_owned();
+    }
+    let Some(scheme_end) = base.find("://") else {
+        return location.to_owned();
+    };
+    let scheme = &base[..scheme_end];
+    if let Some(rest) = location.strip_prefix("//") {
+        return format!("{scheme}://{rest}");
+    }
+    let after_scheme = &base[scheme_end + 3..];
+    let host_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let origin = format!("{scheme}://{}", &after_scheme[..host_end]);
+    if location.starts_with('/') {
+        return format!("{origin}{location}");
+    }
+    let path = after_scheme[host_end..]
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default();
+    if let Some(query) = location.strip_prefix('?') {
+        return format!("{origin}{path}?{query}");
+    }
+    let dir = match path.rfind('/') {
+        Some(at) => &path[..=at],
+        None => "/",
+    };
+    let mut segments: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    for part in location.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    format!("{origin}/{}", segments.join("/"))
 }
 
 /// One extracted track: what the share page itself lists.
@@ -1383,10 +1519,19 @@ fn parse_netease(body: &str) -> Option<ExtractedPlaylist> {
 
 fn parse_qq(body: &str) -> Option<ExtractedPlaylist> {
     // The endpoint sometimes wraps JSON in a callback.
-    let json = body
-        .trim()
-        .trim_start_matches("callback(")
-        .trim_end_matches([')', ';']);
+    let trimmed = body.trim().trim_end_matches(';').trim();
+    let json = match trimmed.split_once('(') {
+        Some((name, rest))
+            if !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'))
+                && rest.trim_end().ends_with(')') =>
+        {
+            rest.trim_end().trim_end_matches(')').trim()
+        }
+        _ => trimmed,
+    };
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let cd = value.get("cdlist")?.as_array()?.first()?;
     let name = json_str(cd, &["dissname", "name"]);
@@ -1469,7 +1614,11 @@ fn parse_spotify(body: &str) -> Option<ExtractedPlaylist> {
             .find("\"subtitle\":\"")
             .and_then(|at| read_json_string(&window[at + 12..]))
             .unwrap_or_default();
-        if !title.is_empty() && !tracks.iter().any(|held| held.title == title) {
+        if !title.is_empty()
+            && !tracks
+                .iter()
+                .any(|held| held.title == title && held.artist == artist)
+        {
             tracks.push(ExtractedTrack {
                 title,
                 artist,
@@ -1506,7 +1655,9 @@ fn parse_page_tracks(body: &str) -> Option<ExtractedPlaylist> {
         if let Some(name_at) = before[window_start..].rfind("\"name\":\"")
             && let Some(title) = read_json_string(&before[window_start + name_at + 8..])
             && !title.is_empty()
-            && !tracks.iter().any(|held| held.title == title)
+            && !tracks
+                .iter()
+                .any(|held| held.title == title && held.artist == artist)
         {
             let window = &rest[..rest.len().min(400)];
             let album = window
@@ -1548,7 +1699,11 @@ fn parse_page_tracks(body: &str) -> Option<ExtractedPlaylist> {
                     .find(album_key)
                     .and_then(|at| read_json_string(&window[at + album_key.len()..]))
                     .unwrap_or_default();
-                if !title.is_empty() && !tracks.iter().any(|held| held.title == title) {
+                if !title.is_empty()
+                    && !tracks
+                        .iter()
+                        .any(|held| held.title == title && held.artist == artist)
+                {
                     tracks.push(ExtractedTrack {
                         title,
                         artist,
@@ -2439,5 +2594,80 @@ mod tests {
         .unwrap();
         assert_eq!(kuwo.tracks[0].album, "哥哥的歌");
         assert_eq!(kuwo.tracks[0].cover_url, "https://p/k.jpg");
+    }
+
+    #[test]
+    fn playlist_link_hosts_and_schemeless_share_text() {
+        let link = parse_playlist_link("分享歌单 163cn.tv/abc123 快来听").unwrap();
+        assert!(link.resolve_first);
+        let link = parse_playlist_link("music.163.com/#/playlist?id=42").unwrap();
+        assert_eq!(link.service, PlaylistService::NetEase);
+        assert_eq!(link.id, "42");
+        // Look-alike hosts must not classify as the real service.
+        let link =
+            parse_playlist_link("https://music.163.com.evil.example/playlist?id=42").unwrap();
+        assert_ne!(link.service, PlaylistService::NetEase);
+        let link =
+            parse_playlist_link("https://evil.example/music.163.com/playlist?id=42").unwrap();
+        assert_ne!(link.service, PlaylistService::NetEase);
+        // Query spoofing: playlist/123 inside a query value is
+        // not the path id.
+        let link =
+            parse_playlist_link("https://open.spotify.com/playlist/realid?next=playlist/fake")
+                .unwrap();
+        assert_eq!(link.id, "realid");
+    }
+
+    #[test]
+    fn redirect_resolution_forms() {
+        assert_eq!(
+            resolve_redirect_url("https://163cn.tv/a", "https://music.163.com/playlist?id=1"),
+            "https://music.163.com/playlist?id=1"
+        );
+        assert_eq!(
+            resolve_redirect_url("https://163cn.tv/a", "//music.163.com/playlist?id=1"),
+            "https://music.163.com/playlist?id=1"
+        );
+        assert_eq!(
+            resolve_redirect_url("https://a.example/x/y", "/z"),
+            "https://a.example/z"
+        );
+        assert_eq!(
+            resolve_redirect_url("https://a.example/x/y", "../z"),
+            "https://a.example/z"
+        );
+        assert_eq!(
+            resolve_redirect_url("https://a.example/x/y", "?id=9"),
+            "https://a.example/x/y?id=9"
+        );
+    }
+
+    #[test]
+    fn builtin_playlist_exactly_one_and_undeletable() {
+        // Legacy library: only user playlists, no builtin flag.
+        // Seeding must not stamp the user's first playlist.
+        let mut library = Library {
+            schema: 1,
+            playlists: Vec::new(),
+            mode: PlayMode::RepeatAll,
+            volume: 0.8,
+            sleep_minutes: 0,
+            next_id: 1,
+        };
+        let mine = library.new_playlist("我的", 0);
+        library.ensure_builtin_playlist();
+        assert_eq!(library.playlists.iter().filter(|p| p.builtin).count(), 1);
+        assert!(!library.playlist(mine).unwrap().builtin);
+        assert!(library.delete_playlist(mine));
+        let builtin_id = library.playlists.iter().find(|p| p.builtin).unwrap().id;
+        assert!(!library.delete_playlist(builtin_id));
+        // Corrupt double flag: normalized back to one.
+        let other = library.new_playlist("另一个", 0);
+        for playlist in &mut library.playlists {
+            playlist.builtin = true;
+        }
+        library.ensure_builtin_playlist();
+        assert_eq!(library.playlists.iter().filter(|p| p.builtin).count(), 1);
+        assert!(library.delete_playlist(other) || library.playlist(other).unwrap().builtin);
     }
 }

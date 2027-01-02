@@ -47,6 +47,11 @@ pub(super) enum FormatOp {
     /// Raw block body inserted verbatim (score templates,
     /// MusicXML import, gongche/tab conversion).
     RawBlock(String),
+    /// Callout card by id: wraps the selection (each line
+    /// quoted) or inserts an empty card with the caret in the
+    /// body — never selects the whole card, so typing cannot
+    /// overwrite it.
+    Callout(String),
     Toc,
     Table(usize, usize),
 }
@@ -60,6 +65,22 @@ fn transform(text: &str, range: Range<usize>, op: &FormatOp) -> (String, Range<u
         FormatOp::Align(align) => set_align(text, range, *align),
         FormatOp::Template(template) => insert_block_template(text, range, template),
         FormatOp::RawBlock(body) => insert_block(text, range, body),
+        FormatOp::Callout(id) => {
+            let selected = &text[range.clone()];
+            if selected.trim().is_empty() {
+                let body = format!("> [!{id}]\n> ");
+                let caret = body.len();
+                insert_block_caret(text, range, &body, caret)
+            } else {
+                let mut body = format!("> [!{id}]");
+                for line in selected.lines() {
+                    body.push_str("\n> ");
+                    body.push_str(line);
+                }
+                let caret = body.len();
+                insert_block_caret(text, range, &body, caret)
+            }
+        }
         FormatOp::Toc => {
             let directory = toc(text);
             let body = if directory.is_empty() {
@@ -87,6 +108,17 @@ fn transform(text: &str, range: Range<usize>, op: &FormatOp) -> (String, Range<u
 /// Inserts a block body at `range` with blank lines around it as
 /// needed (same spacing rule as the document crate templates) and
 /// selects the inserted body.
+fn insert_block_caret(
+    text: &str,
+    range: Range<usize>,
+    body: &str,
+    caret_offset: usize,
+) -> (String, Range<usize>) {
+    let (out, selection) = insert_block(text, range, body);
+    let at = selection.start + caret_offset.min(body.len());
+    (out, at..at)
+}
+
 fn insert_block(text: &str, range: Range<usize>, body: &str) -> (String, Range<usize>) {
     let start = range.start.min(text.len());
     let end = range.end.min(text.len()).max(start);
@@ -119,30 +151,76 @@ impl EditorView {
     /// surface (the preview focus paragraph while it holds the
     /// caret, else the source editor) and restores focus +
     /// selection.
+    /// Ribbon toggle state: is `format` active at the caret /
+    /// selection (Word-style pressed button)? Preview: the
+    /// markup model's styled spans; source: marker scan.
+    pub(super) fn inline_format_active(
+        &self,
+        format: InlineFormat,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.folder_active {
+            return false;
+        }
+        if self.tab().preview_editing.is_some() {
+            let Some(markup) = self.preview_markup.as_ref() else {
+                return false;
+            };
+            let selection = self.block_editor.read(cx).selected_range();
+            return markup.styled_spans().iter().any(|(range, style)| {
+                let on = match format {
+                    InlineFormat::Bold => style.bold,
+                    InlineFormat::Italic => style.italic,
+                    InlineFormat::Underline => style.underline,
+                    InlineFormat::Strikethrough => style.strike,
+                    InlineFormat::Highlight => style.highlight,
+                    InlineFormat::Superscript => style.sup,
+                    InlineFormat::Subscript => style.sub,
+                    InlineFormat::InlineCode => style.code,
+                    _ => false,
+                };
+                on && range.start <= selection.end && selection.start <= range.end
+            });
+        }
+        let editor = self.tab().editor.clone();
+        let text = editor.read(cx).value().to_string();
+        let range = editor.read(cx).selected_range();
+        let (open, close) = format.markers();
+        // Selection hugged by / containing the markers, or caret
+        // inside a span (marker parity on the line).
+        if text[..range.start].ends_with(open) && text[range.end..].starts_with(close) {
+            return true;
+        }
+        let line_start = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+        let before = &text[line_start..range.start];
+        if open == close {
+            before.matches(open).count() % 2 == 1
+        } else {
+            before.matches(open).count() > before.matches(close).count()
+        }
+    }
+
     pub(super) fn apply_format(
         &mut self,
         op: FormatOp,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.doc_snapshot(true, cx);
+        if self.folder_active {
+            self.report(t("先打开一个文档再使用格式功能"), cx);
+            return;
+        }
         // Click feedback for the invisible-state case: no
         // selection + inline format toggles the format of the
         // NEXT typed text (Word logic); say so, or it looks
-        // like nothing happened.
+        // like nothing happened. Only when the transform
+        // actually changed something (below).
         let empty_inline = matches!(op, FormatOp::Inline(_))
             && if self.tab().preview_editing.is_some() {
                 self.block_editor.read(cx).selected_range().is_empty()
             } else {
                 self.tab().editor.read(cx).selected_range().is_empty()
             };
-        if empty_inline {
-            self.report(t("已切换后续输入格式，直接打字即可，再点一次取消"), cx);
-        }
-        if self.folder_active {
-            self.report(t("先打开一个文档再使用格式功能"), cx);
-            return;
-        }
         // Block inserts (code/mindmap/mermaid/score/table/rule/
         // toc) while a preview paragraph holds the caret must
         // become their OWN block in the document (Typora logic),
@@ -161,6 +239,7 @@ impl EditorView {
                     | BlockTemplate::HorizontalRule
                     | BlockTemplate::MathBlock
             ) | FormatOp::RawBlock(_)
+                | FormatOp::Callout(_)
                 | FormatOp::Table(..)
                 | FormatOp::Toc
         );
@@ -198,6 +277,10 @@ impl EditorView {
             let range = markup.display_range_to_source(display_range);
             let (new_text, selection) = transform(&text, range, &op);
             if new_text != text {
+                self.doc_snapshot(true, cx);
+                if empty_inline {
+                    self.report(t("已切换后续输入格式，直接打字即可，再点一次取消"), cx);
+                }
                 let markup = super::wysiwyg::HiddenMarkup::parse(&new_text);
                 let display = markup.display().to_owned();
                 let display_selection = markup.source_to_display(selection.start)
@@ -228,9 +311,14 @@ impl EditorView {
                     | BlockTemplate::MermaidFlowchart
                     | BlockTemplate::MermaidSequence
             ) | FormatOp::RawBlock(_)
+                | FormatOp::Callout(_)
                 | FormatOp::Table(..)
         ) && (self.tab().mode == Mode::Preview || was_preview_editing);
         if new_text != text {
+            self.doc_snapshot(true, cx);
+            if empty_inline {
+                self.report(t("已切换后续输入格式，直接打字即可，再点一次取消"), cx);
+            }
             editor.update(cx, |editor, cx| {
                 editor.set_value(new_text.clone(), window, cx);
                 editor.set_selected_range(selection.clone(), cx);
@@ -294,6 +382,7 @@ impl EditorView {
         if text == self.tab().session.text() {
             return;
         }
+        self.doc_snapshot(true, cx);
         self.tab_mut().session.set_text(&text);
         let editor = self.tab().editor.clone();
         let selection = editor.read(cx).selected_range();
@@ -324,26 +413,50 @@ impl EditorView {
         };
         let rows = table.rows();
         let cols = table.cols();
+        // Clicked cell targets the operation (Word logic): add
+        // below/right of it, delete its row/column, align its
+        // column. No cell clicked: append/delete at the end and
+        // align every column so the change is visible.
+        let cell = if self.selected_table == Some(index) {
+            self.selected_table_cell
+        } else {
+            None
+        };
         let next = match op {
-            TableOpKind::AddRow => table_add_row(&table, rows),
-            TableOpKind::AddCol => table_add_col(&table, cols),
-            TableOpKind::DeleteRow => table_delete_row(&table, rows.saturating_sub(1)),
-            TableOpKind::DeleteCol => table_delete_col(&table, cols.saturating_sub(1)),
-            TableOpKind::AlignCol(align) => {
-                // Cycle alignment across every column when the
-                // toolbar button is used without a column target:
-                // apply to all columns so the preview visibly
-                // changes; per-column alignment stays available in
-                // source ( :---: etc.) and is preserved by parse.
-                let mut next = table.clone();
-                for col in 0..cols {
-                    next = table_set_align_col(&next, col, align);
-                }
-                next
+            TableOpKind::AddRow => {
+                table_add_row(&table, cell.map_or(rows, |(row, _)| (row + 1).min(rows)))
             }
+            TableOpKind::AddCol => {
+                table_add_col(&table, cell.map_or(cols, |(_, col)| (col + 1).min(cols)))
+            }
+            TableOpKind::DeleteRow => table_delete_row(
+                &table,
+                cell.map_or(rows.saturating_sub(1), |(row, _)| row.min(rows - 1)),
+            ),
+            TableOpKind::DeleteCol => table_delete_col(
+                &table,
+                cell.map_or(cols.saturating_sub(1), |(_, col)| col.min(cols - 1)),
+            ),
+            TableOpKind::AlignCol(align) => match cell {
+                Some((_, col)) => table_set_align_col(&table, col.min(cols - 1), align),
+                None => {
+                    let mut next = table.clone();
+                    for col in 0..cols {
+                        next = table_set_align_col(&next, col, align);
+                    }
+                    next
+                }
+            },
         };
         if next == table {
-            self.report(t("表格已经是最小了，不能再删"), cx);
+            self.report(
+                if matches!(op, TableOpKind::DeleteRow) && cell.is_some_and(|(row, _)| row == 0) {
+                    t("表头行不能删，先点一个内容行再删")
+                } else {
+                    t("表格已经是最小了，不能再删")
+                },
+                cx,
+            );
             return;
         }
         self.replace_block(index, &render_table(&next), window, cx);
@@ -389,7 +502,7 @@ impl EditorView {
         // the whole document twice and scan it on every render
         // (22ms/frame at 100k lines — every animation and
         // workspace-resize frame paid it).
-        let (_, total_words) = self.tab().word_count();
+        let (total_words, _) = self.tab().word_count();
         let (range, in_preview) = if self.tab().preview_editing.is_some() {
             (self.block_editor.read(cx).selected_range(), true)
         } else {
@@ -398,7 +511,7 @@ impl EditorView {
         if range.is_empty() {
             Some(tf("共 {total} 字", &[("total", total_words.to_string())]))
         } else {
-            let (_, selected_words) = if in_preview {
+            let (selected_words, _) = if in_preview {
                 word_count_range(&self.block_editor.read(cx).value(), range)
             } else {
                 self.tab().session.word_count_range(range)
@@ -445,12 +558,20 @@ impl EditorView {
                     } else {
                         theme.muted.opacity(0.5)
                     })
+                    .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             this.dispatch(Command::TableRowHeight(value), window, cx);
                         }),
-                    ),
+                    )
+                    .on_mouse_move(cx.listener(
+                        move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                            if event.pressed_button == Some(MouseButton::Left) {
+                                this.dispatch(Command::TableRowHeight(value), window, cx);
+                            }
+                        },
+                    )),
             );
         }
         let sample_row = |label: &'static str, header: bool| {
@@ -491,7 +612,7 @@ impl EditorView {
                     .child(
                         v_flex()
                             .flex_1()
-                            .min_w(px(220.))
+                            .min_w(px(160.))
                             .child(div().text_sm().child(t("表格行高")))
                             .child(div().text_xs().text_color(theme.muted_foreground).child(tf(
                                 "当前 {height}px，预览表格每行高度，点滑杆试",
@@ -518,14 +639,24 @@ impl EditorView {
 
     pub(super) fn table_picker_overlay(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (rows, cols) = self.table_picker.unwrap_or((3, 3));
-        let mut grid = v_flex().gap_0p5();
+        // Releasing the drag anywhere on the grid (gaps
+        // included) inserts the hovered size; before, only a
+        // release exactly on a cell inserted.
+        let mut grid = v_flex().gap_0p5().on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                if let Some((rows, cols)) = this.table_picker {
+                    this.dispatch(Command::InsertTable(rows, cols), window, cx);
+                }
+            }),
+        );
         for row in 1..=8usize {
             let mut line = h_flex().gap_0p5();
             for col in 1..=8usize {
                 let lit = row <= rows && col <= cols;
                 line = line.child(
                     div()
-                        .id(("table-cell", row * 16 + col))
+                        .id(("table-picker-cell", row * 16 + col))
                         .flex_none()
                         .w(px(26.))
                         .h(px(20.))

@@ -440,7 +440,12 @@ impl EditorView {
     pub(super) fn todo_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let state = self.todo_panel.as_ref()?;
         let today = eirvan_document::productivity::format_date(self.today());
-        let mut list = v_flex().id("todo-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("todo-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         let mut shown = 0usize;
         for (index, row) in state.rows.iter().enumerate() {
             if row.item.done && !state.show_done {
@@ -773,7 +778,12 @@ impl EditorView {
         // the cited list for every one of up to 300 rows.
         let cited: std::collections::HashSet<&str> =
             state.cited.iter().map(String::as_str).collect();
-        let mut list = v_flex().id("cite-list").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("cite-list")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, entry) in state.entries.iter().take(300).enumerate() {
             let used = cited.contains(entry.key.as_str());
             let title = if entry.title.is_empty() {

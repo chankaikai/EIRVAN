@@ -21,8 +21,8 @@ use super::*;
 use eirvan_document::productivity::{
     ClippedPage, Pomodoro, PomodoroConfig, PomodoroEvent, PomodoroPhase, WritingStats,
     civil_from_days, clip_blocked_reason, clip_file_name, clip_from_pasted, clip_note, format_date,
-    has_tag, heat_level, heatmap_columns, html_to_markdown, local_day, month_grid, normalize_tag,
-    parse_tags, tag_counts, validate_clip_url,
+    has_tag, heat_level, heatmap_cell_px, heatmap_columns, html_to_markdown, local_day, month_grid,
+    normalize_tag, parse_tags, tag_counts, validate_clip_url,
 };
 use std::collections::BTreeMap;
 
@@ -105,7 +105,7 @@ impl EditorView {
     /// Baseline per tab id (shared, so a migrated tab keeps its
     /// baseline); deletions never subtract — this measures writing
     /// volume, and the guide says so.
-    pub(super) fn record_writing(&mut self, tab_id: u64, cx: &App) {
+    pub(super) fn record_writing(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         if !self.feature("calendar_heatmap", cx) && !self.feature("word_count_chart", cx) {
             return;
         }
@@ -126,12 +126,28 @@ impl EditorView {
                 .writing_stats
                 .borrow_mut()
                 .record_words(self.today(), delta);
-            // Throttle disk writes while typing.
+            // Throttle disk writes while typing, but always
+            // schedule the trailing flush: without it, closing
+            // the app inside the 5s window lost the last words.
             let now = std::time::Instant::now();
             let last = self.shared.stats_saved_at.get();
             if last.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(5)) {
                 self.shared.stats_saved_at.set(Some(now));
                 self.save_writing_stats();
+            } else if !self.shared.stats_flush_pending.get() {
+                self.shared.stats_flush_pending.set(true);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                    this.update(cx, |this, _| {
+                        this.shared.stats_flush_pending.set(false);
+                        this.shared
+                            .stats_saved_at
+                            .set(Some(std::time::Instant::now()));
+                        this.save_writing_stats();
+                    })
+                    .ok();
+                })
+                .detach();
             }
         } else {
             *baseline = words;
@@ -144,8 +160,23 @@ impl EditorView {
     /// shows the same card as an overlay instead. The entry
     /// toggles whichever surface is current.
     pub(super) fn open_pomodoro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Invariant: exactly one surface — floating overlay XOR
+        // workspace panel. Every transition below maintains it;
+        // the old code could show both, or keep `floating` set
+        // with the overlay closed so the next entry reopened the
+        // overlay instead of the workspace.
         if self.pomodoro_floating || !self.dock_enabled(cx) {
+            self.pomodoro_floating = true;
             self.pomodoro_open = !self.pomodoro_open;
+            if self.pomodoro_open
+                && self.panel_displayed(PanelKind::Pomodoro, cx)
+                && !self.is_minimized(PanelKind::Pomodoro)
+            {
+                self.minimize_panel(PanelKind::Pomodoro, cx);
+            }
+            if !self.pomodoro_open {
+                self.pomodoro_floating = false;
+            }
             self.pomodoro_float_seq += 1;
             cx.notify();
         } else if self.panel_displayed(PanelKind::Pomodoro, cx)
@@ -153,6 +184,7 @@ impl EditorView {
         {
             self.minimize_panel(PanelKind::Pomodoro, cx);
         } else {
+            self.pomodoro_open = false;
             self.expand_workspace(PanelKind::Pomodoro, window, cx);
         }
     }
@@ -171,6 +203,11 @@ impl EditorView {
         } else {
             self.pomodoro_floating = true;
             self.pomodoro_open = true;
+            if self.panel_displayed(PanelKind::Pomodoro, cx)
+                && !self.is_minimized(PanelKind::Pomodoro)
+            {
+                self.minimize_panel(PanelKind::Pomodoro, cx);
+            }
         }
         cx.notify();
     }
@@ -308,13 +345,21 @@ impl EditorView {
         if !self.pomodoro_open {
             return None;
         }
+        // No modal backdrop (see render): the card floats over
+        // the editor and the editor stays usable underneath.
+        // Drag offset from the card header still applies.
+        let (dx, dy) = self
+            .dialog_offsets
+            .get("pomodoro")
+            .copied()
+            .unwrap_or((0., 0.));
         Some(
             self.slide_motion(
                 ("pomodoro-float", self.pomodoro_float_seq as usize),
                 div()
                     .absolute()
-                    .top(px(64.))
-                    .right(px(16.))
+                    .top(px(64. + dy))
+                    .right(px(16. - dx))
                     .w(px(320.))
                     .child(self.pomodoro_card(true, cx)),
                 cx,
@@ -396,13 +441,83 @@ impl EditorView {
                             }))
                     })),
             )
-            .child(
+            .child({
+                // Ring progress (14px stroke) around the countdown:
+                // the old 6px bar was nearly invisible, especially
+                // floating over the document.
+                let progress = pomo.progress().clamp(0., 1.);
+                let track = cx.theme().muted;
+                let arc = cx.theme().primary;
                 div()
-                    .text_center()
-                    .text_size(px(40.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(pomo.remaining_label()),
-            )
+                    .relative()
+                    .w(px(176.))
+                    .h(px(176.))
+                    .mx_auto()
+                    .child(
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                let centre = gpui::point(
+                                    bounds.origin.x + bounds.size.width / 2.,
+                                    bounds.origin.y + bounds.size.height / 2.,
+                                );
+                                let radius = bounds.size.width.as_f32() / 2. - 10.;
+                                let ring =
+                                    |window: &mut gpui::Window,
+                                     fraction: f32,
+                                     color: gpui::Hsla| {
+                                        if fraction <= 0. {
+                                            return;
+                                        }
+                                        let steps = ((fraction * 96.) as usize).max(2);
+                                        let mut builder = gpui::PathBuilder::stroke(px(14.));
+                                        for step in 0..=steps {
+                                            let angle = -std::f32::consts::FRAC_PI_2
+                                                + fraction * std::f32::consts::TAU * step as f32
+                                                    / steps as f32;
+                                            let point = gpui::point(
+                                                centre.x + px(radius * angle.cos()),
+                                                centre.y + px(radius * angle.sin()),
+                                            );
+                                            if step == 0 {
+                                                builder.move_to(point);
+                                            } else {
+                                                builder.line_to(point);
+                                            }
+                                        }
+                                        if let Ok(path) = builder.build() {
+                                            window.paint_path(path, color);
+                                        }
+                                    };
+                                ring(window, 1., track);
+                                ring(window, progress, arc);
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .text_size(px(40.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(pomo.remaining_label()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(Self::pomodoro_phase_label(pomo.phase)),
+                            ),
+                    )
+            })
             .child(
                 div()
                     .text_center()
@@ -418,10 +533,12 @@ impl EditorView {
                     )),
             )
             .child(
-                div().h(px(6.)).rounded_full().bg(cx.theme().muted).child(
+                // Thick linear bar under the ring too: readable at
+                // a glance from across the desk.
+                div().h(px(12.)).rounded_full().bg(cx.theme().muted).child(
                     div()
                         .h_full()
-                        .w(gpui::relative(pomo.progress().clamp(0., 1.)))
+                        .w(gpui::relative(pomo.progress().clamp(0.02, 1.)))
                         .rounded_full()
                         .bg(cx.theme().primary),
                 ),
@@ -568,7 +685,9 @@ impl EditorView {
         }
         let raw = self.clip_url_input.read(cx).value().to_string();
         let Some(url) = validate_clip_url(&raw) else {
-            self.clip_note = t("剪藏地址要以 https:// 或 http:// 开头").to_owned();
+            self.clip_note =
+                t("没找到可剪藏的网址：粘贴 https://… 链接、分享文本，或直接粘贴域名开头的地址")
+                    .to_owned();
             cx.notify();
             return;
         };
@@ -583,8 +702,10 @@ impl EditorView {
             let fetched = cx
                 .background_executor()
                 .spawn(async move {
-                    let html = eirvan_sync::fetch_web_page(&url).map_err(|e| e.to_string())?;
-                    let page = html_to_markdown(&html, &url);
+                    let (final_url, html) =
+                        eirvan_sync::fetch_web_page_final(&url).map_err(|e| e.to_string())?;
+                    let page = html_to_markdown(&html, &final_url);
+                    let url = final_url;
                     let blocked = clip_blocked_reason(&html, &page.markdown);
                     Ok::<(String, ClippedPage, Option<&'static str>), String>((
                         url.clone(),
@@ -595,6 +716,11 @@ impl EditorView {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.clip_running = false;
+                if !this.clip_open {
+                    // Dialog closed while fetching: do not save
+                    // and pop the clip open out of nowhere.
+                    return;
+                }
                 match fetched {
                     Ok((url, page, blocked)) => {
                         if let Some(reason) = blocked {
@@ -689,6 +815,12 @@ impl EditorView {
             })
             .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
             .unwrap_or_default();
+        if directory.as_os_str().is_empty() {
+            self.clip_mode = 1;
+            self.clip_note = t("找不到保存位置：先打开一个仓库或一篇笔记，再剪藏。").to_owned();
+            cx.notify();
+            return None;
+        }
         if let Err(error) = std::fs::create_dir_all(&directory) {
             self.report(
                 tf("剪藏保存失败：{error}", &[("error", error.to_string())]),
@@ -697,14 +829,14 @@ impl EditorView {
             return None;
         }
         let today = self.today();
-        let mut path = directory.join(clip_file_name(&page.title, url, today));
+        let base_name = clip_file_name(&page.title, url, today);
+        let base_stem = base_name.trim_end_matches(".md").to_owned();
+        let mut path = directory.join(&base_name);
         let mut suffix = 2;
         while path.exists() {
-            let stem = path
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            path = directory.join(format!("{stem}-{suffix}.md"));
+            // Keep the original stem: re-deriving it from the
+            // suffixed path produced `title-2-3-4.md`.
+            path = directory.join(format!("{base_stem}-{suffix}.md"));
             suffix += 1;
         }
         match std::fs::write(&path, clip_note(page, url, today)) {
@@ -764,30 +896,34 @@ impl EditorView {
                             ),
                     )
                     .when(!paste, |this| {
-                        this.child(Input::new(&self.clip_url_input).cleanable(true))
+                        this.child(self.input_menu_wrap(
+                            "clip-url",
+                            Input::new(&self.clip_url_input).cleanable(true),
+                            cx,
+                        ))
                     })
                     .when(paste, |this| {
-                        this.child(Input::new(&self.clip_url_input).cleanable(true))
-                            .child(
-                                div()
-                                    .h(px(160.))
-                                    .child(Textarea::new(&self.clip_paste_input).h_full()),
-                            )
-                            .child(
-                                h_flex().child(
-                                    Button::new("clip-paste-clipboard")
-                                        .small()
-                                        .flex_none()
-                                        .label(t("从剪贴板填入"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.dispatch(
-                                                Command::WebClipPasteClipboard,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                ),
-                            )
+                        this.child(self.input_menu_wrap(
+                            "clip-url",
+                            Input::new(&self.clip_url_input).cleanable(true),
+                            cx,
+                        ))
+                        .child(div().h(px(160.)).child(self.input_menu_wrap(
+                            "clip-paste",
+                            Textarea::new(&self.clip_paste_input).h_full(),
+                            cx,
+                        )))
+                        .child(
+                            h_flex().child(
+                                Button::new("clip-paste-clipboard")
+                                    .small()
+                                    .flex_none()
+                                    .label(t("从剪贴板填入"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dispatch(Command::WebClipPasteClipboard, window, cx);
+                                    })),
+                            ),
+                        )
                     })
                     .when(!self.clip_note.is_empty(), |this| {
                         this.child(div().text_sm().child(self.clip_note.clone()))
@@ -879,11 +1015,13 @@ impl EditorView {
         let today = self.today();
         let focus_day = state.hover.unwrap_or(state.selected);
         let focus_stat = state.stats.stat(focus_day);
+        let today_key = format_date(today);
         let max_words = state
             .stats
             .days
-            .values()
-            .map(|day| day.words)
+            .iter()
+            .filter(|(date, _)| date.as_str() <= today_key.as_str())
+            .map(|(_, day)| day.words)
             .max()
             .unwrap_or(0);
         let heat_color = |level: u8, cx: &mut Context<Self>| match level {
@@ -895,9 +1033,12 @@ impl EditorView {
         };
         // Card + heatmap geometry: the heatmap spans the full
         // card width, cells sized to fill it (53 week columns).
-        let card_w = (self.viewport_w - 32.).clamp(360., 1080.);
+        let card_w = (self.viewport_w - 32.).clamp(300., 1080.);
         let heat_gap = 3.;
-        let cell = (((card_w - 32. - 30. - 52. * heat_gap) / 53.).floor()).clamp(9., 17.);
+        // Cell shrinks to fit (see heatmap_cell_px): the old
+        // 9px floor needed ~663px inside a 360px-minimum card.
+        let cell = heatmap_cell_px(card_w - 32.);
+        let month_cell = ((card_w - 32. - 24.) / 7.).clamp(32., 46.);
         // Month calendar (left, roomy cells).
         let mut month_rows = v_flex().gap_1();
         month_rows = month_rows.child(
@@ -914,7 +1055,7 @@ impl EditorView {
                 .into_iter()
                 .map(|label| {
                     div()
-                        .w(px(46.))
+                        .w(px(month_cell))
                         .text_center()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
@@ -926,7 +1067,7 @@ impl EditorView {
             let mut row = h_flex().gap_1();
             for cell_day in week {
                 row = match cell_day {
-                    None => row.child(div().w(px(46.)).h(px(40.))),
+                    None => row.child(div().w(px(month_cell)).h(px(40.))),
                     Some(day) => {
                         let (_, _, day_no) = civil_from_days(day);
                         let stat = state.stats.stat(day);
@@ -935,7 +1076,7 @@ impl EditorView {
                         row.child(
                             div()
                                 .id(("calendar-day", day as usize))
-                                .w(px(46.))
+                                .w(px(month_cell))
                                 .h(px(40.))
                                 .rounded(px(design::radius::ROW))
                                 .flex()
@@ -988,8 +1129,8 @@ impl EditorView {
         }
         // Stats tiles (right of the month, filling the space the
         // old layout left blank).
-        let (year, month, _) = civil_from_days(today);
-        let month_prefix = format!("{year:04}-{month:02}-");
+        // Tiles follow the month on screen, not always today.
+        let month_prefix = format!("{:04}-{:02}-", state.year, state.month);
         let month_words: u64 = state
             .stats
             .days
@@ -1000,8 +1141,8 @@ impl EditorView {
         let active_days = state
             .stats
             .days
-            .values()
-            .filter(|day| day.words > 0)
+            .iter()
+            .filter(|(date, day)| date.as_str() <= today_key.as_str() && day.words > 0)
             .count();
         let recorded = self.shared.writing_stats.borrow();
         let tiles: Vec<(String, String)> = vec![
@@ -1018,7 +1159,10 @@ impl EditorView {
                 recorded.stat(today).pomodoros.to_string(),
                 t("今天番茄").to_owned(),
             ),
-            (month_words.to_string(), t("本月字数").to_owned()),
+            (
+                month_words.to_string(),
+                tf("{month}月字数", &[("month", state.month.to_string())]),
+            ),
             (active_days.to_string(), t("写作天数").to_owned()),
             (max_words.to_string(), t("单日最高").to_owned()),
         ];
@@ -1151,6 +1295,12 @@ impl EditorView {
                 .items_center()
                 .justify_center()
                 .bg(gpui::black().opacity(0.35))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.dispatch(Command::CloseCalendar, window, cx);
+                    }),
+                )
                 .child(
                     v_flex()
                         .id("calendar-card")
@@ -1255,6 +1405,7 @@ impl EditorView {
                         )
                         .child(
                             h_flex()
+                                .flex_wrap()
                                 .gap_4()
                                 .items_start()
                                 .child(month_rows)
@@ -1447,7 +1598,12 @@ impl EditorView {
                     ),
             );
         }
-        let mut list = v_flex().id("tag-notes").gap_1().overflow_y_scroll();
+        let mut list = v_flex()
+            .id("tag-notes")
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, (path, label)) in state.notes.iter().enumerate() {
             let target = path.clone();
             list = list.child(

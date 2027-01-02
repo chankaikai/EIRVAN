@@ -28,10 +28,14 @@ pub enum ExportBlock {
         text: String,
     },
     Quote(String),
-    /// Callout card `> [!note]` + body lines.
-    Callout(String, String),
+    /// Callout card `> [!note]` + body lines. Third field is
+    /// an explicit title after the marker (`> [!note] 标题`),
+    /// empty when the card's configured title applies.
+    Callout(String, String, String),
     Code(String),
-    Table(Vec<Vec<String>>),
+    /// Rows (header first) + per-column alignment from the
+    /// separator row, matching the preview table.
+    Table(Vec<Vec<String>>, Vec<crate::format::ColumnAlign>),
     Rule,
 }
 
@@ -78,20 +82,34 @@ pub fn parse_blocks(markdown: &str) -> Vec<ExportBlock> {
     let mut para: Vec<String> = Vec::new();
     let mut code: Option<Vec<String>> = None;
     let mut table: Vec<Vec<String>> = Vec::new();
+    let mut table_aligns: Vec<crate::format::ColumnAlign> = Vec::new();
+    let mut table_raw: Vec<String> = Vec::new();
     let flush_para = |para: &mut Vec<String>, blocks: &mut Vec<ExportBlock>| {
         if !para.is_empty() {
-            blocks.push(ExportBlock::Paragraph(para.join(" ")));
+            blocks.push(ExportBlock::Paragraph(join_paragraph_lines(para)));
             para.clear();
         }
     };
-    let flush_table = |table: &mut Vec<Vec<String>>, blocks: &mut Vec<ExportBlock>| {
+    // A lone pipe row is not a table (no separator seen): keep
+    // it as paragraph text instead of dropping it silently.
+    let flush_table = |table: &mut Vec<Vec<String>>,
+                       aligns: &mut Vec<crate::format::ColumnAlign>,
+                       raw: &mut Vec<String>,
+                       blocks: &mut Vec<ExportBlock>| {
         if table.len() > 1 {
-            blocks.push(ExportBlock::Table(std::mem::take(table)));
-        } else {
+            blocks.push(ExportBlock::Table(
+                std::mem::take(table),
+                std::mem::take(aligns),
+            ));
+        } else if table.len() == 1 {
+            blocks.push(ExportBlock::Paragraph(raw.join(" ")));
             table.clear();
+            aligns.clear();
         }
+        raw.clear();
     };
-    for raw in markdown.lines() {
+    let lines: Vec<&str> = markdown.lines().collect();
+    for (line_index, raw) in lines.iter().enumerate() {
         let line = raw.trim_end();
         if let Some(buf) = &mut code {
             if line.trim_start().starts_with("```") {
@@ -105,30 +123,70 @@ pub fn parse_blocks(markdown: &str) -> Vec<ExportBlock> {
         let trimmed = line.trim();
         if trimmed.starts_with("```") {
             flush_para(&mut para, &mut blocks);
-            flush_table(&mut table, &mut blocks);
+            flush_table(&mut table, &mut table_aligns, &mut table_raw, &mut blocks);
             code = Some(Vec::new());
             continue;
         }
         if trimmed.is_empty() {
             flush_para(&mut para, &mut blocks);
-            flush_table(&mut table, &mut blocks);
+            flush_table(&mut table, &mut table_aligns, &mut table_raw, &mut blocks);
             continue;
         }
-        if trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.len() > 2 {
-            let cells: Vec<String> = trimmed[1..trimmed.len() - 1]
-                .split('|')
-                .map(|c| c.trim().to_owned())
-                .collect();
-            let separator = cells
-                .iter()
-                .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')));
-            if !separator {
-                flush_para(&mut para, &mut blocks);
-                table.push(cells);
+        if trimmed.contains('|') {
+            // Pipe row, with or without outer pipes (the
+            // preview parser accepts both; export used to drop
+            // `a | b` tables into raw paragraph text). Escaped
+            // `\|` inside a cell is not a separator.
+            let cells = split_export_table_row(trimmed);
+            let separator = cells.len() > 1
+                && cells.iter().all(|c| {
+                    !c.is_empty()
+                        && c.contains('-')
+                        && c.chars().all(|ch| matches!(ch, '-' | ':' | ' '))
+                });
+            if separator && !table.is_empty() {
+                table_aligns = cells
+                    .iter()
+                    .map(|c| {
+                        let c = c.trim();
+                        match (c.starts_with(':'), c.ends_with(':')) {
+                            (true, true) => crate::format::ColumnAlign::Center,
+                            (false, true) => crate::format::ColumnAlign::Right,
+                            (true, false) => crate::format::ColumnAlign::Left,
+                            _ => crate::format::ColumnAlign::None,
+                        }
+                    })
+                    .collect();
+                continue;
             }
-            continue;
+            // Header row without outer pipes counts when the
+            // next line is its separator row (lookahead), so
+            // prose containing a pipe stays prose.
+            let next_is_separator = lines.get(line_index + 1).is_some_and(|next| {
+                let cells = split_export_table_row(next.trim());
+                cells.len() > 1
+                    && cells.iter().all(|c| {
+                        !c.is_empty()
+                            && c.contains('-')
+                            && c.chars().all(|ch| matches!(ch, '-' | ':' | ' '))
+                    })
+            });
+            if cells.len() > 1
+                && (trimmed.starts_with('|') || !table.is_empty() || next_is_separator)
+            {
+                flush_para(&mut para, &mut blocks);
+                table_raw.push(trimmed.to_owned());
+                table.push(cells);
+                continue;
+            }
+            if cells.len() > 1 && separator {
+                // Separator with no header above: not a table.
+                flush_table(&mut table, &mut table_aligns, &mut table_raw, &mut blocks);
+                para.push(trimmed.to_owned());
+                continue;
+            }
         }
-        flush_table(&mut table, &mut blocks);
+        flush_table(&mut table, &mut table_aligns, &mut table_raw, &mut blocks);
         if let Some(rest) = heading_text(trimmed) {
             flush_para(&mut para, &mut blocks);
             blocks.push(ExportBlock::Heading(rest.0, rest.1));
@@ -147,19 +205,9 @@ pub fn parse_blocks(markdown: &str) -> Vec<ExportBlock> {
         if let Some(rest) = trimmed.strip_prefix('>') {
             flush_para(&mut para, &mut blocks);
             let rest = rest.trim();
-            if let Some(id) = rest
-                .strip_prefix("[!")
-                .and_then(|r| r.strip_suffix(']'))
-                .map(|r| r.trim().to_lowercase())
-                .filter(|id| {
-                    !id.is_empty()
-                        && id
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                })
-            {
-                blocks.push(ExportBlock::Callout(id, String::new()));
-            } else if let Some(ExportBlock::Callout(_, body)) = blocks.last_mut()
+            if let Some((id, title)) = parse_callout_marker(rest) {
+                blocks.push(ExportBlock::Callout(id, String::new(), title));
+            } else if let Some(ExportBlock::Callout(_, body, _)) = blocks.last_mut()
                 && !rest.is_empty()
             {
                 if !body.is_empty() {
@@ -177,8 +225,68 @@ pub fn parse_blocks(markdown: &str) -> Vec<ExportBlock> {
         blocks.push(ExportBlock::Code(buf.join("\n")));
     }
     flush_para(&mut para, &mut blocks);
-    flush_table(&mut table, &mut blocks);
+    flush_table(&mut table, &mut table_aligns, &mut table_raw, &mut blocks);
     blocks
+}
+
+/// `> [!note]` / `> [!note] 自定义标题` marker: (id, title).
+fn parse_callout_marker(rest: &str) -> Option<(String, String)> {
+    let inner = rest.strip_prefix("[!")?;
+    let close = inner.find(']')?;
+    let id = inner[..close].trim().to_lowercase();
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    Some((id, inner[close + 1..].trim().to_owned()))
+}
+
+/// Split a pipe-table row honouring `\|` escapes, with or
+/// without outer pipes.
+fn split_export_table_row(trimmed: &str) -> Vec<String> {
+    let mut body = trimmed;
+    if let Some(rest) = body.strip_prefix('|') {
+        body = rest;
+    }
+    if body.ends_with('|') && !body.ends_with("\\|") {
+        body = &body[..body.len() - 1];
+    }
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if chars.peek() == Some(&'|') => {
+                cell.push('|');
+                chars.next();
+            }
+            '|' => cells.push(std::mem::take(&mut cell).trim().to_owned()),
+            _ => cell.push(ch),
+        }
+    }
+    cells.push(cell.trim().to_owned());
+    cells
+}
+
+/// Join wrapped paragraph lines: a space between Latin words,
+/// none between CJK characters (joining with a space inserted
+/// visible gaps into Chinese paragraphs in PDF/DOCX).
+fn join_paragraph_lines(lines: &[String]) -> String {
+    let mut out = String::new();
+    for line in lines {
+        if !out.is_empty() {
+            let prev_cjk = out.chars().last().is_some_and(|c| (c as u32) >= 0x1100);
+            let next_cjk = line.chars().next().is_some_and(|c| (c as u32) >= 0x1100);
+            if !prev_cjk && !next_cjk {
+                out.push(' ');
+            }
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 fn heading_text(trimmed: &str) -> Option<(u8, String)> {
@@ -305,6 +413,13 @@ pub fn parse_runs(text: &str) -> Vec<Run> {
             i += end + 2;
             continue;
         }
+        if rest.to_ascii_lowercase().starts_with("<br")
+            && let Some(end) = rest.find('>')
+        {
+            plain.push(' ');
+            i += end + 1;
+            continue;
+        }
         if rest.starts_with('<')
             && let Some(end) = rest.find('>')
         {
@@ -394,7 +509,7 @@ pub fn split_slides(doc_title: &str, markdown: &str) -> Vec<Slide> {
             ExportBlock::Heading(_, text) => current.lines.push(plain_text(&text)),
             ExportBlock::Paragraph(text)
             | ExportBlock::Quote(text)
-            | ExportBlock::Callout(_, text) => current.lines.push(plain_text(&text)),
+            | ExportBlock::Callout(_, text, _) => current.lines.push(plain_text(&text)),
             ExportBlock::ListItem { checked, text, .. } => {
                 let mark = match checked {
                     Some(true) => "☑ ",
@@ -408,7 +523,7 @@ pub fn split_slides(doc_title: &str, markdown: &str) -> Vec<Slide> {
                     current.lines.push(line.to_owned());
                 }
             }
-            ExportBlock::Table(rows) => {
+            ExportBlock::Table(rows, _) => {
                 for row in rows {
                     current.lines.push(
                         row.iter()
@@ -422,7 +537,31 @@ pub fn split_slides(doc_title: &str, markdown: &str) -> Vec<Slide> {
         }
     }
     slides.push(current);
-    slides
+    // Paginate long slides: the overlay used to take(24) and
+    // silently drop the rest (and 24 large lines overflowed
+    // the window anyway). Continuation slides keep the title.
+    const LINES_PER_SLIDE: usize = 14;
+    let mut paged = Vec::new();
+    for slide in slides {
+        if slide.lines.len() <= LINES_PER_SLIDE {
+            paged.push(slide);
+            continue;
+        }
+        let chunks = slide.lines.chunks(LINES_PER_SLIDE);
+        let mut first = true;
+        for chunk in chunks {
+            paged.push(Slide {
+                title: if first {
+                    slide.title.clone()
+                } else {
+                    format!("{}（续）", slide.title)
+                },
+                lines: chunk.to_vec(),
+            });
+            first = false;
+        }
+    }
+    paged
 }
 
 // ---------- word goal / quick capture ----------
@@ -501,6 +640,21 @@ fn docx_paragraph(style: Option<&str>, text: &str, indent_twips: usize) -> Strin
     format!("<w:p><w:pPr>{ppr}</w:pPr>{}</w:p>", docx_runs(text))
 }
 
+/// Whether the document already opens with a heading equal to
+/// the export title (file stem): printing both duplicated the
+/// title at the top of every PDF/DOCX whose H1 matched the
+/// file name.
+fn title_duplicates_first_heading(title: &str, markdown: &str) -> bool {
+    let title = title.trim();
+    if title.is_empty() {
+        return false;
+    }
+    matches!(
+        parse_blocks(markdown).first(),
+        Some(ExportBlock::Heading(_, text)) if plain_text(text).trim() == title
+    )
+}
+
 /// Build a .docx (OOXML zip) from Markdown. Headings use Heading1-6
 /// styles, lists are bulleted/numbered paragraphs with indent,
 /// tables are real Word tables, code is monospace shaded paragraphs.
@@ -517,7 +671,7 @@ pub fn export_docx_with_watermark(
 ) -> Result<Vec<u8>, String> {
     let watermark = watermark.and_then(|w| w.normalized());
     let mut body = String::new();
-    if !title.trim().is_empty() {
+    if !title.trim().is_empty() && !title_duplicates_first_heading(title, markdown) {
         body.push_str(&docx_paragraph(Some("Title"), title, 0));
     }
     let mut ordered_counter = 0usize;
@@ -531,10 +685,11 @@ pub fn export_docx_with_watermark(
                 ordered_counter = 0;
                 body.push_str(&docx_paragraph(None, &text, 0));
             }
-            ExportBlock::Callout(id, text) => {
+            ExportBlock::Callout(id, text, title) => {
+                let shown = if title.is_empty() { id } else { title };
                 body.push_str(&docx_paragraph(
                     Some("Quote"),
-                    &format!("[{id}] {text}"),
+                    &format!("{shown}：{text}"),
                     360,
                 ));
             }
@@ -570,7 +725,7 @@ pub fn export_docx_with_watermark(
                     ));
                 }
             }
-            ExportBlock::Table(rows) => {
+            ExportBlock::Table(rows, _) => {
                 body.push_str("<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/></w:tblPr>");
                 for (r, row) in rows.iter().enumerate() {
                     body.push_str("<w:tr>");
@@ -699,29 +854,94 @@ const PAGE_H: f32 = 842.0;
 const MARGIN: f32 = 56.0;
 
 fn char_width(ch: char, size: f32) -> f32 {
-    if ch.is_ascii() {
-        size * 0.52
-    } else {
-        size // CJK full width approximation
-    }
+    char_width_styled(ch, size, false, false)
 }
 
-fn wrap_text(text: &str, size: f32, max_w: f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    let mut width = 0.0;
-    for ch in text.chars() {
-        let w = char_width(ch, size);
-        if width + w > max_w && !line.is_empty() {
-            lines.push(line.trim_end().to_owned());
-            line = String::new();
-            width = 0.0;
-            if ch == ' ' {
+/// Glyph advance approximation. ASCII uses Helvetica AFM widths
+/// (a uniform 0.52em made mixed CJK/Latin runs overlap or gap,
+/// and Courier code at 0.52em wrapped too late and overflowed
+/// the page: Courier is 0.6em). Bold is a touch wider.
+fn char_width_styled(ch: char, size: f32, bold: bool, code: bool) -> f32 {
+    if !ch.is_ascii() {
+        return size; // CJK full width approximation
+    }
+    if code {
+        return size * 0.6;
+    }
+    let units = match ch {
+        ' ' | '!' | '\'' | ',' | '.' | ':' | ';' | 'i' | 'j' | 'l' | 'I' | '|' => 278.,
+        '(' | ')' | '[' | ']' | 'f' | 'r' | 't' | '-' => 333.,
+        '{' | '}' => 334.,
+        '"' => 355.,
+        '*' => 389.,
+        '/' | '\\' => 278.,
+        '0'..='9' => 556.,
+        '@' => 1015.,
+        '%' => 889.,
+        'm' => 833.,
+        'w' => 944.,
+        'M' => 833.,
+        'W' => 944.,
+        'A'..='Z' => 722.,
+        _ => 556.,
+    };
+    size * units / 1000. * if bold { 1.04 } else { 1. }
+}
+
+fn run_width(run: &Run, size: f32, line_bold: bool, line_code: bool) -> f32 {
+    run.0
+        .chars()
+        .map(|c| char_width_styled(c, size, line_bold || run.1, line_code || run.3))
+        .sum()
+}
+
+/// Wrap styled runs into lines, preserving bold/italic/code
+/// per segment (PDF used to flatten everything to plain text,
+/// so **bold** in the preview printed regular).
+fn wrap_runs(
+    runs: &[Run],
+    size: f32,
+    max_w: f32,
+    line_bold: bool,
+    line_code: bool,
+) -> Vec<Vec<Run>> {
+    let mut lines: Vec<Vec<Run>> = Vec::new();
+    let mut line: Vec<Run> = Vec::new();
+    let mut width = 0.0f32;
+    for run in runs {
+        let mut rest = run.0.as_str();
+        while !rest.is_empty() {
+            let mut take = 0usize;
+            let mut take_w = 0.0f32;
+            for (at, ch) in rest.char_indices() {
+                let w = char_width_styled(ch, size, line_bold || run.1, line_code || run.3);
+                if width + take_w + w > max_w && (width > 0. || take > 0) {
+                    break;
+                }
+                take = at + ch.len_utf8();
+                take_w += w;
+            }
+            if take == 0 {
+                // Line full: flush and retry on a fresh line.
+                lines.push(std::mem::take(&mut line));
+                width = 0.0;
+                if rest.starts_with(' ') {
+                    rest = &rest[1..];
+                }
                 continue;
             }
+            let (head, tail) = rest.split_at(take);
+            line.push((head.to_owned(), run.1, run.2, run.3));
+            width += take_w;
+            rest = tail;
+            if !rest.is_empty() {
+                lines.push(std::mem::take(&mut line));
+                width = 0.0;
+                if rest.starts_with(' ') {
+                    rest = &rest[1..];
+                }
+            }
         }
-        line.push(ch);
-        width += w;
     }
     if !line.is_empty() || lines.is_empty() {
         lines.push(line);
@@ -731,7 +951,7 @@ fn wrap_text(text: &str, size: f32, max_w: f32) -> Vec<String> {
 
 #[derive(Clone)]
 struct PdfLine {
-    text: String,
+    runs: Vec<Run>,
     size: f32,
     bold: bool,
     code: bool,
@@ -745,6 +965,32 @@ struct PdfLine {
     bar: Option<(f32, f32, f32)>,
     /// H1/H2 get a short accent rule under the line.
     accent_rule: bool,
+}
+
+/// Draw styled runs left to right; returns nothing, x advances
+/// by the same widths wrap_runs measured with.
+fn pdf_runs_op(
+    runs: &[Run],
+    size: f32,
+    line_bold: bool,
+    line_code: bool,
+    x: f32,
+    y: f32,
+) -> String {
+    let mut out = String::new();
+    let mut cx = x;
+    for run in runs {
+        out.push_str(&pdf_text_op(
+            &run.0,
+            size,
+            line_bold || run.1,
+            line_code || run.3,
+            cx,
+            y,
+        ));
+        cx += run_width(run, size, line_bold, line_code);
+    }
+    out
 }
 
 /// Escape a string for a PDF literal (ASCII) or hex UTF-16BE (CJK font).
@@ -787,7 +1033,10 @@ fn pdf_text_op(text: &str, size: f32, bold: bool, code: bool, x: f32, y: f32) ->
                 "BT /{font} {size:.1} Tf {cx:.1} {y:.1} Td <{hex}> Tj ET\n"
             ));
         }
-        *cx += run.chars().map(|c| char_width(c, size)).sum::<f32>();
+        *cx += run
+            .chars()
+            .map(|c| char_width_styled(c, size, bold, code))
+            .sum::<f32>();
         run.clear();
     };
     for ch in text.chars() {
@@ -1034,7 +1283,7 @@ pub fn export_pdf_themed(
     // Flatten to drawable items: text lines, table rows, rules, code bg.
     enum Item {
         Line(PdfLine),
-        TableRow(Vec<String>, bool),
+        TableRow(Vec<String>, bool, Vec<crate::format::ColumnAlign>),
         Rule,
     }
     let mut items: Vec<Item> = Vec::new();
@@ -1047,12 +1296,12 @@ pub fn export_pdf_themed(
                         space: f32,
                         color: (f32, f32, f32),
                         accent_rule: bool| {
-        for (i, line) in wrap_text(text, size, content_w - indent)
+        for (i, line) in wrap_runs(&parse_runs(text), size, content_w - indent, bold, false)
             .into_iter()
             .enumerate()
         {
             items.push(Item::Line(PdfLine {
-                text: line,
+                runs: line,
                 size,
                 bold,
                 code: false,
@@ -1065,7 +1314,7 @@ pub fn export_pdf_themed(
             }));
         }
     };
-    if !title.trim().is_empty() {
+    if !title.trim().is_empty() && !title_duplicates_first_heading(title, markdown) {
         push_wrapped(
             &mut items,
             title.trim(),
@@ -1085,7 +1334,7 @@ pub fn export_pdf_themed(
                 let size = base * [1.82, 1.55, 1.36, 1.23, 1.14, 1.09][(level - 1) as usize];
                 push_wrapped(
                     &mut items,
-                    &plain_text(&text),
+                    &text,
                     size,
                     true,
                     0.0,
@@ -1098,7 +1347,7 @@ pub fn export_pdf_themed(
                 ordered_counter = 0;
                 push_wrapped(
                     &mut items,
-                    &plain_text(&text),
+                    &text,
                     base,
                     false,
                     0.0,
@@ -1107,7 +1356,7 @@ pub fn export_pdf_themed(
                     false,
                 );
             }
-            ExportBlock::Callout(id, body) => {
+            ExportBlock::Callout(id, body, explicit_title) => {
                 ordered_counter = 0;
                 let (title, hex) = theme
                     .callouts
@@ -1127,6 +1376,11 @@ pub fn export_pdf_themed(
                         };
                         (title.to_owned(), hex.to_owned())
                     });
+                let title = if explicit_title.is_empty() {
+                    title
+                } else {
+                    explicit_title
+                };
                 let color = {
                     let h = hex.trim_start_matches('#');
                     let byte = |i: usize| {
@@ -1136,7 +1390,7 @@ pub fn export_pdf_themed(
                     (byte(0), byte(2), byte(4))
                 };
                 items.push(Item::Line(PdfLine {
-                    text: title,
+                    runs: vec![(title, true, false, false)],
                     size: base,
                     bold: true,
                     code: false,
@@ -1148,9 +1402,9 @@ pub fn export_pdf_themed(
                     accent_rule: false,
                 }));
                 for raw in body.lines() {
-                    for line in wrap_text(&plain_text(raw), base, content_w - 18.0) {
+                    for line in wrap_runs(&parse_runs(raw), base, content_w - 18.0, false, false) {
                         items.push(Item::Line(PdfLine {
-                            text: line,
+                            runs: line,
                             size: base,
                             bold: false,
                             code: false,
@@ -1165,12 +1419,12 @@ pub fn export_pdf_themed(
                 }
             }
             ExportBlock::Quote(text) => {
-                for (i, line) in wrap_text(&plain_text(&text), base, content_w - 18.0)
+                for (i, line) in wrap_runs(&parse_runs(&text), base, content_w - 18.0, false, false)
                     .into_iter()
                     .enumerate()
                 {
                     items.push(Item::Line(PdfLine {
-                        text: line,
+                        runs: line,
                         size: base,
                         bold: false,
                         code: false,
@@ -1201,7 +1455,7 @@ pub fn export_pdf_themed(
                 let indent = 14.0 + depth as f32 * 16.0;
                 push_wrapped(
                     &mut items,
-                    &format!("{prefix}{}", plain_text(&text)),
+                    &format!("{prefix}{text}"),
                     base,
                     false,
                     indent,
@@ -1212,9 +1466,15 @@ pub fn export_pdf_themed(
             }
             ExportBlock::Code(code) => {
                 for line in code.lines() {
-                    for wrapped in wrap_text(line, base * 0.86, content_w - 16.0) {
+                    for wrapped in wrap_runs(
+                        &[(line.to_owned(), false, false, true)],
+                        base * 0.86,
+                        content_w - 16.0,
+                        false,
+                        true,
+                    ) {
                         items.push(Item::Line(PdfLine {
-                            text: wrapped,
+                            runs: wrapped,
                             size: base * 0.86,
                             bold: false,
                             code: true,
@@ -1228,12 +1488,9 @@ pub fn export_pdf_themed(
                     }
                 }
             }
-            ExportBlock::Table(rows) => {
+            ExportBlock::Table(rows, aligns) => {
                 for (r, row) in rows.into_iter().enumerate() {
-                    items.push(Item::TableRow(
-                        row.iter().map(|c| plain_text(c)).collect(),
-                        r == 0,
-                    ));
+                    items.push(Item::TableRow(row, r == 0, aligns.clone()));
                 }
             }
             ExportBlock::Rule => items.push(Item::Rule),
@@ -1292,8 +1549,8 @@ pub fn export_pdf_themed(
                     ));
                 }
                 stream.push_str(&pdf_color(line.color, false));
-                stream.push_str(&pdf_text_op(
-                    &line.text,
+                stream.push_str(&pdf_runs_op(
+                    &line.runs,
                     line.size,
                     line.bold,
                     line.code,
@@ -1323,13 +1580,13 @@ pub fn export_pdf_themed(
                 ));
                 y -= 6.0;
             }
-            Item::TableRow(cells, header) => {
+            Item::TableRow(cells, header, aligns) => {
                 let cols = cells.len().max(1);
                 let col_w = content_w / cols as f32;
                 let cell_size = base * 0.91;
-                let wrapped: Vec<Vec<String>> = cells
+                let wrapped: Vec<Vec<Vec<Run>>> = cells
                     .iter()
-                    .map(|c| wrap_text(c, cell_size, col_w - 8.0))
+                    .map(|c| wrap_runs(&parse_runs(c), cell_size, col_w - 8.0, header, false))
                     .collect();
                 let row_lines = wrapped.iter().map(|w| w.len()).max().unwrap_or(1);
                 let row_h = row_lines as f32 * (cell_size * 1.45) + 6.0;
@@ -1365,12 +1622,28 @@ pub fn export_pdf_themed(
                 ));
                 for (c, cell_lines) in wrapped.iter().enumerate() {
                     for (i, line) in cell_lines.iter().enumerate() {
-                        stream.push_str(&pdf_text_op(
+                        // Column alignment from the separator
+                        // row, same as the preview table.
+                        let line_w: f32 = line
+                            .iter()
+                            .map(|run| run_width(run, cell_size, header, false))
+                            .sum();
+                        let cell_x = MARGIN + col_w * c as f32;
+                        let x = match aligns.get(c).copied().unwrap_or_default() {
+                            crate::format::ColumnAlign::Center => {
+                                cell_x + ((col_w - line_w) / 2.).max(4.)
+                            }
+                            crate::format::ColumnAlign::Right => {
+                                cell_x + (col_w - line_w - 4.).max(4.)
+                            }
+                            _ => cell_x + 4.,
+                        };
+                        stream.push_str(&pdf_runs_op(
                             line,
                             cell_size,
                             header,
                             false,
-                            MARGIN + col_w * c as f32 + 4.0,
+                            x,
                             top - 16.0 - i as f32 * (cell_size * 1.45),
                         ));
                     }
@@ -1504,7 +1777,7 @@ mod tests {
         assert!(
             blocks
                 .iter()
-                .any(|b| matches!(b, ExportBlock::Table(rows) if rows.len() == 2))
+                .any(|b| matches!(b, ExportBlock::Table(rows, _) if rows.len() == 2))
         );
         assert!(
             blocks
@@ -1528,7 +1801,7 @@ mod tests {
         );
         assert!(matches!(&blocks[0], ExportBlock::Heading(1, t) if t == "标题"));
         assert!(
-            matches!(&blocks[1], ExportBlock::Callout(id, body) if id == "warning" && body.contains("小心"))
+            matches!(&blocks[1], ExportBlock::Callout(id, body, _) if id == "warning" && body.contains("小心"))
         );
         assert_eq!(
             plain_text("[[笔记|别名]] ![图|50%](a.png) <u>下划</u> [^1]"),
@@ -1699,6 +1972,62 @@ mod tests {
         assert_eq!(slides[1].title, "第一章");
         assert!(slides[1].lines.iter().any(|l| l.contains("要点一")));
         assert_eq!(split_slides("无标题", "只有正文").len(), 1);
+    }
+
+    #[test]
+    fn export_parity_table_callout_title_and_cjk_join() {
+        // Table without outer pipes + alignment + escaped pipe.
+        let blocks = parse_blocks("名称 | 值\n:--- | ---:\n甲\\|乙 | 1\n");
+        match &blocks[0] {
+            ExportBlock::Table(rows, aligns) => {
+                assert_eq!(rows[1][0], "甲|乙");
+                assert_eq!(aligns[0], crate::format::ColumnAlign::Left);
+                assert_eq!(aligns[1], crate::format::ColumnAlign::Right);
+            }
+            other => panic!("expected table, got {other:?}"),
+        }
+        // Lone pipe row is kept as text, not dropped.
+        let blocks = parse_blocks("| 只有一行 |\n\n正文");
+        assert!(matches!(&blocks[0], ExportBlock::Paragraph(t) if t.contains("只有一行")));
+        // Prose with a pipe is not a table.
+        let blocks = parse_blocks("选项 A | B 都可以\n第二行继续");
+        assert!(matches!(&blocks[0], ExportBlock::Paragraph(_)));
+        // Callout explicit title.
+        let blocks = parse_blocks("> [!note] 我的标题\n> 内容");
+        assert!(matches!(
+            &blocks[0],
+            ExportBlock::Callout(id, body, title)
+                if id == "note" && body == "内容" && title == "我的标题"
+        ));
+        // CJK paragraph lines join without a space; Latin with.
+        let blocks = parse_blocks("第一行中文\n第二行中文\n\nhello\nworld");
+        assert!(matches!(&blocks[0], ExportBlock::Paragraph(t) if t == "第一行中文第二行中文"));
+        assert!(matches!(&blocks[1], ExportBlock::Paragraph(t) if t == "hello world"));
+        // Title duplicated by first heading prints once.
+        let pdf = export_pdf("我的文档", "# 我的文档\n\n正文");
+        let text = String::from_utf8_lossy(&pdf);
+        // 我 = U+6211 appears in the heading run only once as a
+        // title-size line: count occurrences of the hex pair in
+        // content streams stays small (heading + page furniture).
+        assert!(
+            text.matches("6211").count() <= 2,
+            "{}",
+            text.matches("6211").count()
+        );
+        // Bold runs use the bold font in PDF.
+        let pdf = export_pdf("", "正文 **boldword** 结尾");
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/F2"), "bold font used: {text:.200}");
+        assert!(text.contains("(boldword)"));
+        // Long slide paginates instead of truncating.
+        let md = (0..30)
+            .map(|i| format!("- 要点{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let slides = split_slides("长页", &md);
+        assert_eq!(slides.len(), 3);
+        assert_eq!(slides.iter().map(|s| s.lines.len()).sum::<usize>(), 30);
+        assert!(slides[1].title.contains("续"));
     }
 
     #[test]

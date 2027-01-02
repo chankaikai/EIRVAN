@@ -80,7 +80,7 @@ pub(super) fn panel_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
     // movement; off = end state.
     match mode {
         AnimationMode::Full => (
-            (1. - design::ease_out_strong(t)) * 18.,
+            (1. - design::ease_out_strong(t)) * 28.,
             design::ease_out_strong((t * 1.6).min(1.)),
         ),
         AnimationMode::Reduced => (
@@ -96,7 +96,7 @@ pub(super) fn panel_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
 pub(super) fn menu_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
     match mode {
         AnimationMode::Full => (
-            (1. - design::ease_out_strong(t)) * 12.,
+            (1. - design::ease_out_strong(t)) * 16.,
             design::ease_out_strong((t * 1.8).min(1.)),
         ),
         AnimationMode::Reduced => (0., design::ease_out_strong(t)),
@@ -104,17 +104,51 @@ pub(super) fn menu_pose(t: f32, mode: AnimationMode) -> (f32, f32) {
     }
 }
 
-/// Drawer entrance pose: slides from its edge on the drawer
-/// curve; `distance` is the travel in px (sign by side).
-pub(super) fn drawer_pose(t: f32, mode: AnimationMode, distance: f32) -> (f32, f32) {
-    match mode {
-        AnimationMode::Full => (
-            (1. - design::ease_drawer(t)) * distance,
-            design::ease_out_strong((t * 1.8).min(1.)),
-        ),
-        AnimationMode::Reduced => (0., design::ease_out_strong(t)),
-        AnimationMode::Off => (0., 1.),
-    }
+/// Drawer pose from a mid-flight shown-factor, for paired
+/// enter/exit (settings drawer): closing retraces the entrance
+/// path back to its edge instead of unmounting instantly.
+pub(super) fn drawer_pose_from(
+    t: f32,
+    mode: AnimationMode,
+    distance: f32,
+    from: f32,
+    closing: bool,
+) -> (f32, f32) {
+    let factor = match mode {
+        AnimationMode::Off => {
+            if closing {
+                0.
+            } else {
+                1.
+            }
+        }
+        _ => {
+            let eased = design::ease_drawer(t);
+            if closing {
+                from * (1. - eased)
+            } else {
+                from + (1. - from) * eased
+            }
+        }
+    };
+    let offset = match mode {
+        AnimationMode::Full => (1. - factor) * distance,
+        _ => 0.,
+    };
+    (offset, factor.clamp(0., 1.))
+}
+
+/// Sidebar veil opacity at shown-factor `factor`. The veil
+/// is a curtain over the real dock content (which stays
+/// mounted through the exit): opening it slides toward its
+/// edge while fading out, revealing the panels; closing it
+/// slides back in covering them, then the dock hides. Both
+/// directions the sheet is most opaque when the sidebar is
+/// least shown. It must be panel-coloured, never popover
+/// white — a blank white rectangle flashing over the
+/// document was the reported defect.
+pub(super) fn sidebar_veil_opacity(factor: f32, _closing: bool) -> f32 {
+    (1. - factor.clamp(0., 1.)) * 0.96
 }
 
 /// Horizontal slide-in pose (toast / update popup from the right
@@ -253,7 +287,7 @@ pub(super) fn progress_fraction(downloaded: u64, total: u64) -> f32 {
 pub(super) fn ribbon_tab_pose(t: f32, mode: AnimationMode, dir: f32) -> (f32, f32) {
     match mode {
         AnimationMode::Full => (
-            dir * (1. - design::ease_out_strong(t)) * 14.,
+            dir * (1. - design::ease_out_strong(t)) * 22.,
             design::ease_out_strong((t * 1.8).min(1.)),
         ),
         AnimationMode::Reduced => (0., design::ease_out_strong(t)),
@@ -382,7 +416,7 @@ pub(super) fn chrome_pose_from(
         }
     };
     let dy = match mode {
-        AnimationMode::Full => -(1. - factor) * 12.,
+        AnimationMode::Full => -(1. - factor) * 20.,
         _ => 0.,
     };
     (dy, factor.clamp(0., 1.))
@@ -514,7 +548,7 @@ impl EditorView {
             id,
             gpui::Animation::new(self.motion_duration(design::duration::TOAST, cx)),
             move |element, t| {
-                let (dx, opacity) = slide_pose(t, mode, 40.);
+                let (dx, opacity) = slide_pose(t, mode, 56.);
                 element.ml(px(dx)).opacity(opacity)
             },
         )
@@ -541,24 +575,31 @@ impl EditorView {
         )
     }
 
-    /// Drawer entrance wrapper: 260ms slide from the edge the
-    /// drawer lives on (negative distance = from the left).
-    pub(super) fn drawer_motion<E>(
+    /// Paired drawer enter/exit: closing retraces the entrance
+    /// path (faster, EXIT tier) from the present factor.
+    pub(super) fn drawer_motion_from<E>(
         &self,
         id: impl Into<gpui::ElementId>,
         element: E,
         distance: f32,
+        from: f32,
+        closing: bool,
         cx: &App,
     ) -> gpui::AnimationElement<E>
     where
         E: IntoElement + gpui::Styled + 'static,
     {
         let mode = self.motion_mode(cx);
+        let designed = if closing {
+            design::duration::EXIT
+        } else {
+            design::duration::DRAWER
+        };
         element.with_animation(
             id,
-            gpui::Animation::new(self.motion_duration(design::duration::DRAWER, cx)),
+            gpui::Animation::new(self.motion_duration(designed, cx)),
             move |element, t| {
-                let (dx, opacity) = drawer_pose(t, mode, distance);
+                let (dx, opacity) = drawer_pose_from(t, mode, distance, from, closing);
                 element.ml(px(dx)).opacity(opacity)
             },
         )
@@ -828,21 +869,27 @@ impl EditorView {
         // lands; close: it slides back out over the document).
         let width = if left { LEFT_WIDTH } else { RIGHT_WIDTH };
         let mode = self.motion_mode(cx);
+        // Match the chrome actually on screen: ribbon expanded
+        // pushes the workspace down (same tops the announcement
+        // panel uses); a fixed 112px left a floating gap or
+        // covered the ribbon depending on state.
+        let ribbon_expanded = self.shared.settings().ribbon_pinned || self.ribbon_peek;
+        let top = if ribbon_expanded { 196. } else { 96. };
+        // Panel surface colour (background→popover mix, the
+        // same the real panels paint), opaque: popover alone
+        // is near-white in light themes and read as a blank
+        // white box flashing over the document.
+        let surface = super::fan_glass::opaque_mix(cx.theme().background, cx.theme().popover, 0.72);
         let strip = div()
             .absolute()
-            .top(px(112.))
+            .top(px(top))
             .bottom(px(40.))
             .w(px(width))
             .rounded(px(design::radius::PANEL))
             .border_1()
             .border_color(cx.theme().border.opacity(design::hairline::SHELL))
-            .bg(cx.theme().popover.opacity(0.97))
+            .bg(surface)
             .shadow_lg();
-        let strip = if left {
-            strip.left(px(44.))
-        } else {
-            strip.right(px(44.))
-        };
         Some(
             strip
                 .with_animation(
@@ -856,12 +903,21 @@ impl EditorView {
                     ),
                     gpui::Animation::new(anim),
                     move |element, t| {
-                        let (factor, opacity, _) = sidebar_pose_from(t, mode, from, closing);
-                        let offset = (1. - factor) * width;
+                        let (factor, _, _) = sidebar_pose_from(t, mode, from, closing);
+                        let opacity = sidebar_veil_opacity(factor, closing);
+                        // Curtain: animate the absolute
+                        // position itself (margin on an
+                        // absolutely-positioned sheet did not
+                        // move it on a real machine — only the
+                        // fade showed, as a white flash).
+                        // Opening: sheet slides toward its
+                        // edge revealing the panels. Closing:
+                        // it slides back covering them.
+                        let offset = factor * width;
                         if left {
-                            element.ml(px(-offset)).opacity(opacity)
+                            element.left(px(44. - offset)).opacity(opacity)
                         } else {
-                            element.mr(px(-offset)).opacity(opacity)
+                            element.right(px(44. - offset)).opacity(opacity)
                         }
                     },
                 )
@@ -1628,7 +1684,7 @@ mod tests {
                 previous = dy;
             }
             assert_eq!(menu_pose(1., mode), (0., 1.));
-            assert_eq!(drawer_pose(1., mode, -320.), (0., 1.));
+            assert_eq!(drawer_pose_from(1., mode, -320., 0., false), (0., 1.));
         }
         assert_eq!(menu_pose(0.5, AnimationMode::Off), (0., 1.));
     }
@@ -1697,6 +1753,33 @@ mod tests {
         // No motion started: factor is the rest state.
         assert_eq!(current_factor(None, 0.5, false, designed), 1.);
         assert_eq!(current_factor(None, 0.5, true, designed), 0.);
+    }
+
+    #[test]
+    fn motion_amplitude_is_visible_on_a_real_machine() {
+        // Regression: 18px/12px rises with a pow-3.2 ease over
+        // ~280ms finished 90% of travel in the first frames and
+        // read as "no animation" on the user's machine.
+        assert_eq!(panel_pose(0., AnimationMode::Full).0, 28.);
+        assert_eq!(menu_pose(0., AnimationMode::Full).0, 16.);
+        // Half-way through the duration a visible share of the
+        // travel must remain (not the old ~11%).
+        let remaining = panel_pose(0.5, AnimationMode::Full).0 / 28.;
+        assert!(remaining > 0.15, "remaining {remaining}");
+        // Drawer exit retraces to its edge and fades out.
+        assert_eq!(
+            drawer_pose_from(1., AnimationMode::Full, -960., 1., true),
+            (-960., 0.)
+        );
+        assert_eq!(
+            drawer_pose_from(1., AnimationMode::Full, -960., 0., false),
+            (0., 1.)
+        );
+        // Veil: opening reveals (fades out), closing carries.
+        assert!(sidebar_veil_opacity(0., false) > 0.9);
+        assert_eq!(sidebar_veil_opacity(1., false), 0.);
+        assert_eq!(sidebar_veil_opacity(1., true), 0.);
+        assert!(sidebar_veil_opacity(0., true) > 0.9);
     }
 
     #[test]

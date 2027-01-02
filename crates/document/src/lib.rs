@@ -13,6 +13,7 @@ pub mod polish;
 pub mod print;
 pub mod productivity;
 mod text;
+pub mod undo;
 pub mod writing;
 
 pub use blocks::{Block, BlockId, reconcile, split};

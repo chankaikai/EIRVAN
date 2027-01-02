@@ -55,6 +55,9 @@ pub(super) struct CodeCompletion {
     /// Prefix range in the edited text (whole block / document).
     pub prefix_start: usize,
     pub cursor: usize,
+    /// The prefix the list is filtered by (Esc dismisses at
+    /// this prefix; typing a different one reopens).
+    pub prefix: String,
     pub items: Vec<Completion>,
     pub selected: usize,
     pub closing: bool,
@@ -72,6 +75,12 @@ pub(super) struct CodeUi {
     /// the list over its own result. Typing a different prefix
     /// clears it.
     pub dismissed_prefix: Option<String>,
+    /// Last known caret (x, top, bottom) in window coords,
+    /// captured on typing/cursor moves. The overlay renders
+    /// before the input's prepaint, so fresh geometry can be
+    /// missing on the frame completion opens; the cache keeps
+    /// the panel at the caret instead of a fallback corner.
+    pub caret_cache: Option<(f32, f32, f32)>,
 }
 
 impl CodeUi {
@@ -169,6 +178,108 @@ where
     }
 }
 
+/// Display name for a fence info string, including the score
+/// kinds the language registry does not carry (abc/tab/gongche
+/// used to fall back to 纯文本 on the pill, and could never be
+/// picked back once changed away).
+pub(super) fn fence_lang_name(info: &str) -> String {
+    match info.trim().to_ascii_lowercase().as_str() {
+        "abc" => t("ABC 乐谱").to_owned(),
+        "tab" | "guitar-tab" | "guitartab" | "guitar" => t("吉他六线谱").to_owned(),
+        "gongche" | "gong-chi" | "工尺谱" | "工尺" => t("工尺谱").to_owned(),
+        _ => language(info).name.to_owned(),
+    }
+}
+
+/// One row of the language dropdown.
+pub(super) struct LangChoice {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+    pub tag: String,
+}
+
+/// Dropdown rows for `query`: the whole registry plus the score
+/// kinds, so a score block's language can be changed away and
+/// back. Empty query keeps registry order with the score kinds
+/// right after the diagram family; a query that names a score
+/// kind (abc / tab / 工尺 / 乐谱…) puts it first.
+pub(super) fn lang_choices(query: &str) -> Vec<LangChoice> {
+    let score: [(&str, &str, &str); 3] = [
+        ("abc", "ABC 乐谱", "abc · 乐谱"),
+        ("tab", "吉他六线谱", "tab · guitar-tab · 乐谱"),
+        ("gongche", "工尺谱", "gongche · 工尺 · 乐谱"),
+    ];
+    let mut rows: Vec<LangChoice> = search_languages(query)
+        .into_iter()
+        .map(|lang| {
+            let mut parts = vec![lang.id.to_owned()];
+            if !lang.aliases.is_empty() {
+                parts.push(lang.aliases.join(" / "));
+            }
+            if !lang.extensions.is_empty() {
+                parts.push(
+                    lang.extensions
+                        .iter()
+                        .map(|e| format!(".{e}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
+            LangChoice {
+                id: lang.id.to_owned(),
+                name: lang.name.to_owned(),
+                detail: parts.join(" · "),
+                tag: t(kind_tag(lang.kind)).to_owned(),
+            }
+        })
+        .collect();
+    let query = query.trim().to_ascii_lowercase();
+    let matched: Vec<LangChoice> = score
+        .iter()
+        .filter(|(id, name, detail)| {
+            query.is_empty()
+                || id.contains(&query)
+                || name.contains(&query)
+                || detail.contains(&query)
+        })
+        .map(|(id, name, detail)| LangChoice {
+            id: (*id).to_owned(),
+            name: t(name).to_owned(),
+            detail: (*detail).to_owned(),
+            tag: t("乐谱").to_owned(),
+        })
+        .collect();
+    if query.is_empty() {
+        let at = rows
+            .iter()
+            .position(|row| row.id == "graphviz")
+            .map_or(rows.len(), |index| index + 1);
+        for (offset, row) in matched.into_iter().enumerate() {
+            rows.insert(at + offset, row);
+        }
+    } else {
+        // A named score kind leads; other matches trail.
+        let (lead, rest): (Vec<_>, Vec<_>) = matched
+            .into_iter()
+            .partition(|row| row.id == query || row.name.contains(&query));
+        let mut out = lead;
+        out.extend(rows);
+        out.extend(rest);
+        rows = out;
+    }
+    rows
+}
+
+/// Whether editing this fence shows a rendered result under the
+/// textarea (diagram/mindmap/mermaid). PlantUML and friends are
+/// Diagram-kind in the registry but have no native renderer —
+/// they used to duplicate the highlighted source below the box.
+pub(super) fn has_live_render(info: &str) -> bool {
+    let lang = language(info);
+    lang.id == "mermaid" || diagram_for(lang, "").is_some()
+}
+
 impl EditorView {
     // ---- Language picker ----
 
@@ -187,7 +298,7 @@ impl EditorView {
             .as_ref()
             .is_some_and(|p| p.block == block && !p.closing)
         {
-            self.code_lang_close(cx);
+            self.code_lang_close(Some(window), cx);
             return;
         }
         let seq = self.code_ui.next_seq();
@@ -209,7 +320,11 @@ impl EditorView {
         cx.notify();
     }
 
-    pub(super) fn code_lang_close(&mut self, cx: &mut Context<Self>) {
+    /// Close the picker and hand focus back to the block being
+    /// edited. The search box owned focus while open; without
+    /// this, Esc / toggle-close / pick left focus on an
+    /// unmounted input and typing went nowhere.
+    pub(super) fn code_lang_close(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(picker) = &mut self.code_ui.picker else {
             return;
         };
@@ -218,6 +333,12 @@ impl EditorView {
         }
         picker.closing = true;
         let seq = picker.seq;
+        if let Some(window) = window
+            && self.tab().preview_editing.is_some()
+        {
+            let editor = self.block_editor.clone();
+            editor.update(cx, |editor, cx| editor.focus(window, cx));
+        }
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -248,25 +369,48 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let Some(current) = self.tab().session.blocks().get(block).cloned() else {
-            self.code_lang_close(cx);
+            self.code_lang_close(Some(window), cx);
             return;
         };
         if let Some(next) = set_fence_language(current.text.trim_end(), &language_id) {
             self.replace_block(block, &next, window, cx);
+            // If this block is being edited, the markup model
+            // still holds the OLD language: the next keystroke
+            // rebuilt the source from it and silently reverted
+            // the pick. Resync markup + highlighter + editor
+            // value (body may lose trailing blank lines in the
+            // rewrite), keeping the caret.
+            if self.tab().preview_editing == Some(block) {
+                let markup = super::wysiwyg::HiddenMarkup::parse(&next);
+                let display = markup.display().to_owned();
+                self.preview_markup = Some(markup);
+                self.code_completion_close(cx);
+                let editor = self.block_editor.clone();
+                let selection = editor.read(cx).selected_range();
+                let lang_id = language(&language_id).id.to_owned();
+                editor.update(cx, |editor, cx| {
+                    if editor.value().as_ref() != display.as_str() {
+                        editor.set_value(display.clone(), window, cx);
+                    }
+                    let end = display.len();
+                    editor.set_selected_range(selection.start.min(end)..selection.end.min(end), cx);
+                    editor.set_highlighter(&lang_id, cx);
+                });
+            }
             self.report(
                 tf(
                     "代码块语言已改为 {name}",
-                    &[("name", language(&language_id).name.to_owned())],
+                    &[("name", fence_lang_name(&language_id))],
                 ),
                 cx,
             );
         }
-        self.code_lang_close(cx);
+        self.code_lang_close(Some(window), cx);
     }
 
     fn code_lang_move(&mut self, delta: i32, cx: &mut Context<Self>) {
         let query = self.code_lang_search.read(cx).value().to_string();
-        let count = search_languages(&query).len();
+        let count = lang_choices(&query).len();
         if count == 0 {
             return;
         }
@@ -283,9 +427,9 @@ impl EditorView {
             return;
         };
         let query = self.code_lang_search.read(cx).value().to_string();
-        let results = search_languages(&query);
+        let results = lang_choices(&query);
         if let Some(lang) = results.get(picker.selected.min(results.len().saturating_sub(1))) {
-            let id = lang.id.to_owned();
+            let id = lang.id.clone();
             self.dispatch(Command::CodeLangPick(picker.block, id), window, cx);
         }
     }
@@ -393,6 +537,13 @@ impl EditorView {
     /// Called on every block-editor change; only fires inside a
     /// fenced code block.
     pub(super) fn update_code_completion_preview(&mut self, cx: &mut Context<Self>) {
+        self.capture_caret_cache(cx);
+        // IME composition: the prefix is pinyin, not code, and
+        // Enter/number keys belong to the candidate window.
+        if self.block_editor.read(cx).is_composing() {
+            self.code_completion_close(cx);
+            return;
+        }
         if !self.feature("code_blocks", cx) {
             self.code_completion_close(cx);
             return;
@@ -431,6 +582,11 @@ impl EditorView {
     /// Refresh completion from the source editor (caret inside
     /// a fence in the whole document).
     pub(super) fn update_code_completion_source(&mut self, cx: &mut Context<Self>) {
+        self.capture_caret_cache(cx);
+        if self.tab().editor.read(cx).is_composing() {
+            self.code_completion_close(cx);
+            return;
+        }
         if !self.feature("code_blocks", cx) {
             self.code_completion_close(cx);
             return;
@@ -460,6 +616,7 @@ impl EditorView {
 
     /// Ctrl+Space: force completion open at the caret.
     pub(super) fn code_completion_force(&mut self, cx: &mut Context<Self>) {
+        self.capture_caret_cache(cx);
         if self.tab().preview_editing.is_some() {
             let value = self.block_editor.read(cx).value().to_string();
             let cursor = self.block_editor.read(cx).selected_range().end;
@@ -539,6 +696,7 @@ impl EditorView {
                 current.lang_id = lang.id.to_owned();
                 current.prefix_start = prefix_start;
                 current.cursor = cursor;
+                current.prefix = prefix;
                 current.items = items;
                 current.selected = 0;
                 current.closing = false;
@@ -550,6 +708,7 @@ impl EditorView {
                     lang_id: lang.id.to_owned(),
                     prefix_start,
                     cursor,
+                    prefix,
                     items,
                     selected: 0,
                     closing: false,
@@ -558,6 +717,15 @@ impl EditorView {
             }
         }
         cx.notify();
+    }
+
+    /// Esc: close and stay closed at this prefix (the next
+    /// keystroke used to reopen the list immediately).
+    pub(super) fn code_completion_dismiss(&mut self, cx: &mut Context<Self>) {
+        if let Some(current) = &self.code_ui.completion {
+            self.code_ui.dismissed_prefix = Some(current.prefix.clone());
+        }
+        self.code_completion_close(cx);
     }
 
     pub(super) fn code_completion_close(&mut self, cx: &mut Context<Self>) {
@@ -615,8 +783,6 @@ impl EditorView {
         // Close first (exit animation) so the edit's change
         // event does not immediately reopen over the result;
         // typing again reopens fresh.
-        let (_, inserted_prefix) = completion_prefix(&item.insert, item.insert.len());
-        self.code_ui.dismissed_prefix = Some(inserted_prefix);
         self.code_completion_close(cx);
         match source {
             CompletionSurface::PreviewBlock => {
@@ -640,14 +806,68 @@ impl EditorView {
                 });
             }
         }
+        // The set_value change event may have refreshed the list
+        // from the pre-pick caret; close again and suppress
+        // reopening at the prefix the pick landed on.
+        let (value, caret) = match source {
+            CompletionSurface::PreviewBlock => (
+                self.block_editor.read(cx).value().to_string(),
+                self.block_editor.read(cx).selected_range().end,
+            ),
+            CompletionSurface::Source => {
+                let editor = self.tab().editor.clone();
+                (
+                    editor.read(cx).value().to_string(),
+                    editor.read(cx).selected_range().end,
+                )
+            }
+        };
+        let (_, landed_prefix) = completion_prefix(&value, caret);
+        self.code_ui.dismissed_prefix = Some(landed_prefix);
+        self.code_completion_close(cx);
         cx.notify();
     }
 
-    /// Capture-phase key handling for the two dropdowns. Runs
-    /// before the focused editor/input (root capture listener),
-    /// returns true when the key was consumed. Typing keys are
-    /// never consumed, so search/completion filtering keeps
-    /// working; only navigation/confirm/dismiss are taken.
+    /// After inserting a code/diagram/score template in the
+    /// preview, select its body so the first keystroke replaces
+    /// the template (the template selection the insert computed
+    /// was collapsed to a caret at its start, so typing
+    /// prepended garbage to the flowchart/score). Empty code
+    /// blocks just keep the caret inside.
+    pub(super) fn select_inserted_block_body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab().preview_editing else {
+            return;
+        };
+        let Some(block) = self.tab().session.blocks().get(index).cloned() else {
+            return;
+        };
+        if parse_fence(block.text.trim_end()).is_none() {
+            return;
+        }
+        let editor = self.block_editor.clone();
+        let end = editor.read(cx).value().len();
+        editor.update(cx, |editor, cx| {
+            editor.set_selected_range(0..end, cx);
+            editor.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Key handling for the two dropdowns. NOTE: GPUI dispatches
+    /// key *bindings* (the input's Enter/MoveUp/MoveDown/
+    /// IndentInline actions) BEFORE key-down listeners, capture
+    /// or bubble — a capture_key_down listener alone never sees
+    /// those keys while an input is focused (that was the
+    /// "completion list shows but Enter makes a newline, arrows
+    /// move the caret" bug). The root therefore also intercepts
+    /// those four actions in the capture phase and routes them
+    /// here; this function stays the single decision point.
+    /// Typing keys are never consumed, so search/completion
+    /// filtering keeps working.
     pub(super) fn code_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -675,7 +895,7 @@ impl EditorView {
                     self.code_lang_move(-1, cx);
                     return true;
                 }
-                "enter" => {
+                "enter" | "tab" => {
                     self.code_lang_confirm(window, cx);
                     return true;
                 }
@@ -1092,8 +1312,8 @@ fn language_dropdown(
     weak: WeakEntity<EditorView>,
     theme: &Theme,
 ) -> gpui::AnyElement {
-    let results = search_languages(query);
-    let total = eirvan_document::code::LANGUAGES.len();
+    let results = lang_choices(query);
+    let total = lang_choices("").len();
     let mut list = v_flex()
         .id(("code-lang-list", picker.block))
         .max_h(px(300.))
@@ -1113,26 +1333,13 @@ fn language_dropdown(
     }
     for (index, lang) in results.iter().enumerate() {
         let selected = index == picker.selected;
-        let is_current = lang.id == current_id;
+        let is_current = lang.id == current_id
+            || (lang.id == "tab" && matches!(current_id, "guitar-tab" | "guitartab" | "guitar"))
+            || (lang.id == "gongche" && matches!(current_id, "gong-chi" | "工尺谱" | "工尺"));
         let weak = weak.clone();
         let block = picker.block;
-        let lang_id = lang.id.to_owned();
-        let detail = {
-            let mut parts = vec![lang.id.to_owned()];
-            if !lang.aliases.is_empty() {
-                parts.push(lang.aliases.join(" / "));
-            }
-            if !lang.extensions.is_empty() {
-                parts.push(
-                    lang.extensions
-                        .iter()
-                        .map(|e| format!(".{e}"))
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                );
-            }
-            parts.join(" · ")
-        };
+        let lang_id = lang.id.clone();
+        let detail = lang.detail.clone();
         list = list.child(
             h_flex()
                 .id(("code-lang-row", index))
@@ -1167,7 +1374,7 @@ fn language_dropdown(
                             h_flex()
                                 .gap_1()
                                 .items_center()
-                                .child(div().text_sm().child(lang.name.to_owned()))
+                                .child(div().text_sm().child(lang.name.clone()))
                                 .when(is_current, |this| {
                                     this.child(
                                         div().text_xs().text_color(theme.primary).child(t("当前")),
@@ -1190,7 +1397,7 @@ fn language_dropdown(
                         .bg(theme.muted.opacity(0.7))
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(t(kind_tag(lang.kind))),
+                        .child(lang.tag.clone()),
                 ),
         );
     }
@@ -1257,7 +1464,6 @@ pub(super) fn code_pill_bar(
     weak: WeakEntity<EditorView>,
     theme: &Theme,
 ) -> gpui::AnyElement {
-    let lang = language(&parsed.info);
     // Left pill: current language, opens the picker.
     let left_pill = h_flex()
         .id(("code-lang-pill", index))
@@ -1270,7 +1476,7 @@ pub(super) fn code_pill_bar(
         .overflow_hidden()
         .child(pill_button(
             ("code-lang-open", index),
-            format!("{} ▾", lang.name),
+            format!("{} ▾", fence_lang_name(&parsed.info)),
             theme,
             weak.clone(),
             Command::CodeLangToggle(index),
@@ -1319,7 +1525,7 @@ pub(super) fn code_pill_bar(
             motion,
             picker,
             search_query,
-            lang.id,
+            &parsed.info,
             search_input,
             weak,
             theme,
@@ -1398,9 +1604,64 @@ fn code_problems(parsed: &FencedCode) -> Vec<eirvan_document::code::CodeDiagnost
     problems.into_iter().take(3).collect()
 }
 
+/// Place a caret-anchored popup (code/wiki completion) under
+/// the caret, clamped into the viewport; flips above the
+/// caret line when there is no room below. Pure so the
+/// geometry is regression-tested without a window.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn popup_position(
+    caret_x: f32,
+    caret_top: f32,
+    caret_bottom: f32,
+    panel_w: f32,
+    panel_h: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+) -> (f32, f32) {
+    let left = caret_x.clamp(8., (viewport_w - panel_w - 8.).max(8.));
+    let below = caret_bottom + 4.;
+    let top = if below + panel_h <= viewport_h - 8. {
+        below
+    } else {
+        (caret_top - panel_h - 4.).max(8.)
+    };
+    (left, top)
+}
+
+/// Token highlight ranges for the in-place code editor.
+/// `TextareaState::set_highlighter` is a no-op outside
+/// CodeEditor mode (gpui-base), so the editing block painted
+/// plain black; the focus paragraph instead overlays these
+/// ranges on the textarea, same mechanism as inline styles.
+pub(super) fn code_token_highlights(
+    body: &str,
+    info: &str,
+    theme: &Theme,
+) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+    let lang = language(info);
+    let mut offset = 0usize;
+    let mut ranges = Vec::new();
+    for token in tokenize(lang, body) {
+        let end = offset + token.text.len();
+        if end > offset {
+            ranges.push((
+                offset..end,
+                gpui::HighlightStyle {
+                    color: Some(token_color(token.kind, theme)),
+                    font_weight: (token.kind == TokenKind::Keyword)
+                        .then_some(gpui::FontWeight::SEMIBOLD),
+                    ..Default::default()
+                },
+            ));
+        }
+        offset = end;
+    }
+    ranges
+}
+
 impl EditorView {
-    /// Completion dropdown overlay (bottom-left, like the wiki
-    /// completion): keyword / snippet / symbol candidates with
+    /// Completion dropdown overlay anchored under the caret
+    /// (like the wiki completion): keyword / snippet / symbol candidates with
     /// the keyboard selection highlighted. Entrance rises,
     /// exit sinks back along the same path.
     pub(super) fn code_completion_overlay(
@@ -1409,11 +1670,18 @@ impl EditorView {
     ) -> Option<gpui::AnyElement> {
         let current = self.code_ui.completion.as_ref()?;
         let theme = cx.theme().clone();
+        // Compact panel (small text/rows, per real-machine
+        // feedback), still clamped so a narrow window cannot
+        // push it off-screen; height matches the actual row
+        // height so the flip-above decision is honest.
+        let width = 280_f32.min((self.viewport_w - 16.).max(220.));
+        let height = 30. + current.items.len() as f32 * 24.;
+        let (left, top) = self.caret_popup_anchor(width, height, cx);
         let mut panel = v_flex()
             .id("code-completion")
-            .w(px(360.))
-            .gap_0p5()
-            .p_2()
+            .w(px(width))
+            .gap_0()
+            .p_1()
             .rounded(px(design::radius::PANEL))
             .border_1()
             .border_color(theme.border.opacity(design::hairline::SHELL))
@@ -1424,7 +1692,7 @@ impl EditorView {
             .child(
                 div()
                     .px_1()
-                    .pb_1()
+                    .pb_0p5()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(tf(
@@ -1491,9 +1759,9 @@ impl EditorView {
                 h_flex()
                     .id(("code-complete-row", index))
                     .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
+                    .gap_1p5()
+                    .px_1p5()
+                    .py_0p5()
                     .rounded(px(design::radius::ROW))
                     .cursor_pointer()
                     .when(selected, |this| this.bg(theme.accent.opacity(0.55)))
@@ -1510,7 +1778,7 @@ impl EditorView {
                     .child(
                         div()
                             .flex_none()
-                            .size(px(22.))
+                            .size(px(16.))
                             .rounded(px(design::radius::CONTROL))
                             .bg(tint.opacity(0.16))
                             .flex()
@@ -1519,28 +1787,25 @@ impl EditorView {
                             .child(gpui_component::Icon::new(icon).xsmall().text_color(tint)),
                     )
                     .child(
-                        v_flex()
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .font_family(theme.mono_font_family.clone())
+                            .child(item.label.clone()),
+                    )
+                    .child(
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .gap_0()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_family(theme.mono_font_family.clone())
-                                    .child(item.label.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(detail),
-                            ),
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(detail),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .px_2()
-                            .py_0p5()
+                            .px_1p5()
                             .rounded_full()
                             .bg(tint.opacity(0.16))
                             .text_xs()
@@ -1552,8 +1817,8 @@ impl EditorView {
         Some(
             div()
                 .absolute()
-                .left(px(24.))
-                .bottom(px(56.))
+                .left(px(left))
+                .top(px(top))
                 .child(paired_motion(
                     self.code_motion_ctx(cx),
                     "code-completion-menu",
@@ -2167,6 +2432,61 @@ mod tests {
         assert_eq!(dropdown_pose(0.5, AnimationMode::Reduced).0, 0.);
         assert_eq!(dropdown_pose(0., AnimationMode::Off), (0., 1.));
         assert_eq!(completion_pose(0., AnimationMode::Off), (0., 1.));
+    }
+
+    #[test]
+    fn lang_choices_include_score_kinds() {
+        // Empty query: registry + abc/tab/gongche, score kinds
+        // right after the diagram family, not buried at the end.
+        let all = lang_choices("");
+        let ids: Vec<&str> = all.iter().map(|row| row.id.as_str()).collect();
+        for id in ["abc", "tab", "gongche", "rust", "mindmap", "mermaid"] {
+            assert!(ids.contains(&id), "missing {id}");
+        }
+        let graphviz = ids.iter().position(|id| *id == "graphviz").unwrap();
+        assert_eq!(ids[graphviz + 1], "abc");
+        // Naming a score kind puts it first (Enter picks it).
+        assert_eq!(lang_choices("abc")[0].id, "abc");
+        assert_eq!(lang_choices("tab")[0].id, "tab");
+        assert!(lang_choices("乐谱").iter().any(|row| row.id == "gongche"));
+        assert_eq!(lang_choices("rust")[0].id, "rust");
+        // Pill names for score fences are not 纯文本.
+        assert!(fence_lang_name("abc").contains("ABC"));
+        assert!(fence_lang_name("guitar-tab").contains("六线"));
+        assert!(fence_lang_name("gongche").contains("工尺"));
+        assert_eq!(fence_lang_name("rust"), language("rust").name);
+    }
+
+    #[test]
+    fn live_render_only_for_native_diagrams() {
+        assert!(has_live_render("mermaid"));
+        assert!(has_live_render("mindmap"));
+        assert!(has_live_render("graphviz"));
+        assert!(!has_live_render("plantuml"));
+        assert!(!has_live_render("rust"));
+        assert!(!has_live_render("abc"));
+    }
+
+    #[test]
+    fn popup_anchors_under_caret_and_flips() {
+        // Under the caret when there is room.
+        assert_eq!(
+            popup_position(200., 300., 322., 360., 200., 1280., 800.),
+            (200., 326.)
+        );
+        // Near the right edge: clamped inside.
+        assert_eq!(
+            popup_position(1200., 300., 322., 360., 200., 1280., 800.).0,
+            912.
+        );
+        // Near the bottom: flips above the caret line.
+        assert_eq!(
+            popup_position(200., 700., 722., 360., 200., 1280., 800.).1,
+            496.
+        );
+        // Tiny viewport: never off the top/left.
+        let (left, top) = popup_position(10., 30., 52., 360., 400., 380., 420.);
+        assert!(left >= 8. && top >= 8.);
     }
 
     #[test]

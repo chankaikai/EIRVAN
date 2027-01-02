@@ -38,6 +38,11 @@ pub enum TextTarget {
     Name,
     Annotation,
     Password(u8),
+    /// A named dialog field (clip URL, music link, theme-store
+    /// search, find/replace…): native menu is disabled on every
+    /// input, so without this right-click fell through to the
+    /// shell menu behind the dialog.
+    Field(&'static str),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -73,6 +78,10 @@ pub enum GlassMenuKind {
     Music,
     /// A side-workspace icon: open/minimize/close that panel.
     Workspace(PanelKind),
+    /// Inside a workspace panel (blank area / rows without
+    /// their own menu): minimize/close that panel, never the
+    /// generic shell menu.
+    Panel(PanelKind),
     Shell,
     /// 「更多标题」dropdown from the ribbon （四/五/六级标题）.
     MoreHeadings,
@@ -361,8 +370,15 @@ impl EditorView {
     where
         E: IntoElement + 'static,
     {
+        // size_full + min_h_0, not just w_full: with an auto
+        // height this wrapper grew to the music page's full
+        // content height, so its overflow_y_scroll container
+        // never actually overflowed — the panel was clipped by
+        // the dock and the wheel did nothing.
         div()
-            .w_full()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -370,6 +386,39 @@ impl EditorView {
                     this.dispatch(
                         Command::GlassMenuAt(
                             kind.clone(),
+                            event.position.x.as_f32(),
+                            event.position.y.as_f32(),
+                        ),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .child(element)
+            .into_any_element()
+    }
+
+    /// Wraps a dialog input so right-click opens the text menu
+    /// (cut/copy/paste/…) for that field.
+    pub(super) fn input_menu_wrap<E>(
+        &self,
+        name: &'static str,
+        element: E,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement
+    where
+        E: IntoElement + 'static,
+    {
+        div()
+            .w_full()
+            .min_w_0()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.dispatch(
+                        Command::GlassMenuAt(
+                            GlassMenuKind::Input(TextTarget::Field(name)),
                             event.position.x.as_f32(),
                             event.position.y.as_f32(),
                         ),
@@ -415,6 +464,21 @@ impl EditorView {
                     Command::AnnotateBlock(*index, AnnotateKind::Bookmark),
                 )
                 .shortcut("Ctrl+Alt+B"),
+                MenuEntry::Separator,
+                MenuEntry::item(
+                    "glass-preview-block-undo",
+                    t("撤销"),
+                    I::Undo,
+                    Command::UndoDoc,
+                )
+                .shortcut("Ctrl+Z"),
+                MenuEntry::item(
+                    "glass-preview-block-redo",
+                    t("重做"),
+                    I::Redo,
+                    Command::RedoDoc,
+                )
+                .shortcut("Ctrl+Y"),
                 MenuEntry::Separator,
                 MenuEntry::item(
                     "glass-preview-history",
@@ -1024,6 +1088,34 @@ impl EditorView {
                     Command::MusicRestoreBuiltin,
                 ),
             ],
+            GlassMenuKind::Panel(kind) => {
+                let kind = *kind;
+                let mut entries = vec![MenuEntry::item(
+                    "glass-panel-minimize",
+                    t("缩小工作区"),
+                    I::Minus,
+                    Command::MinimizePanel(kind),
+                )];
+                if kind == PanelKind::Pomodoro {
+                    entries.push(
+                        MenuEntry::item(
+                            "glass-panel-float",
+                            t("番茄钟悬浮"),
+                            I::PictureInPicture2,
+                            Command::PomodoroFloatToggle,
+                        )
+                        .checked(self.pomodoro_floating),
+                    );
+                }
+                entries.push(MenuEntry::Separator);
+                entries.push(MenuEntry::item(
+                    "glass-panel-close",
+                    t("关闭工作区"),
+                    I::Close,
+                    Command::ClosePanel(kind),
+                ));
+                entries
+            }
             GlassMenuKind::Workspace(kind) => {
                 let kind = *kind;
                 let mut entries = vec![
@@ -1210,6 +1302,17 @@ impl EditorView {
             TextTarget::Name => !self.name_input.read(cx).selected_value().is_empty(),
             TextTarget::Annotation => !self.annotation_input.read(cx).selected_value().is_empty(),
             TextTarget::Password(_) => false,
+            TextTarget::Field(name) => match name {
+                "clip-url" => !self.clip_url_input.read(cx).selected_value().is_empty(),
+                "clip-paste" => !self.clip_paste_input.read(cx).selected_value().is_empty(),
+                "music-link" => !self.music_link_input.read(cx).selected_value().is_empty(),
+                "theme-store-search" => {
+                    !self.theme_store_search.read(cx).selected_value().is_empty()
+                }
+                "find" => !self.find_input.read(cx).selected_value().is_empty(),
+                "replace" => !self.replace_input.read(cx).selected_value().is_empty(),
+                _ => false,
+            },
         };
         let masked = matches!(target, TextTarget::Password(_));
         let mut entries = vec![

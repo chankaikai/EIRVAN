@@ -40,22 +40,38 @@ pub fn server_proxy() -> Option<ureq::Proxy> {
     if let Some(proxy) = ureq::Proxy::try_from_env() {
         return Some(proxy);
     }
-    windows_system_proxy()
+    // Cached 60s: the registry lookup spawns reg.exe twice and
+    // this runs on every heartbeat/request — background process
+    // churn users perceive as a console flash. A proxy toggle
+    // still takes effect within a minute.
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Option<String>)>> =
+        std::sync::Mutex::new(None);
+    if let Ok(cache) = CACHE.lock()
+        && let Some((at, url)) = &*cache
+        && at.elapsed() < Duration::from_secs(60)
+    {
+        return url.as_deref().and_then(|url| ureq::Proxy::new(url).ok());
+    }
+    let url = windows_proxy_url();
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some((std::time::Instant::now(), url.clone()));
+    }
+    url.as_deref().and_then(|url| ureq::Proxy::new(url).ok())
 }
 
 #[cfg(windows)]
-fn windows_system_proxy() -> Option<ureq::Proxy> {
+fn windows_proxy_url() -> Option<String> {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     let enabled = reg_query(key, "ProxyEnable")?;
     if !enabled.trim_end().ends_with("0x1") {
         return None;
     }
     let server = reg_query(key, "ProxyServer")?;
-    ureq::Proxy::new(&proxy_server_to_url(&server)?).ok()
+    proxy_server_to_url(&server)
 }
 
 #[cfg(not(windows))]
-fn windows_system_proxy() -> Option<ureq::Proxy> {
+fn windows_proxy_url() -> Option<String> {
     None
 }
 

@@ -39,6 +39,7 @@ use std::time::Duration;
 
 use eirvan_i18n::{t, tf};
 use serde::{Deserialize, Serialize};
+use ureq::ResponseExt as _;
 
 /// Largest single file synced (streamed, not held in memory).
 pub const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
@@ -855,6 +856,14 @@ pub const MAX_CLIP_BYTES: u64 = 8 * 1024 * 1024;
 /// caller converts HTML to Markdown natively (no webview, no JS:
 /// JS-rendered pages clip to their static HTML, said in the guide).
 pub fn fetch_web_page(url: &str) -> Result<String, SyncError> {
+    fetch_web_page_final(url).map(|(_, html)| html)
+}
+
+/// Like [`fetch_web_page`] but also returns the final URL after
+/// redirects, so relative links/images and site rules resolve
+/// against where the page actually landed (short links, Sina
+/// redirects), not the pasted address.
+pub fn fetch_web_page_final(url: &str) -> Result<(String, String), SyncError> {
     let lower = url.to_ascii_lowercase();
     if !lower.starts_with("https://") && !lower.starts_with("http://") {
         return Err(config_err(t("剪藏地址要以 https:// 或 http:// 开头")));
@@ -900,52 +909,96 @@ pub fn fetch_web_page(url: &str) -> Result<String, SyncError> {
         .reader()
         .read_to_end(&mut bytes)
         .map_err(|e| remote_err(tf("读网页失败：{error}", &[("error", e.to_string())])))?;
-    Ok(decode_html_bytes(&bytes))
+    let final_url = response.get_uri().to_string();
+    Ok((final_url, decode_html_bytes(&bytes)))
 }
 
 /// System proxy (env, else Windows WinINET registry) so
 /// clipping works where direct connections are blocked.
+/// Cached for 60s: the registry lookup spawns `reg.exe` twice,
+/// and doing that on every fetch/heartbeat is exactly the kind
+/// of background process churn users see as a console flash.
 fn system_proxy() -> Option<ureq::Proxy> {
     if let Some(proxy) = ureq::Proxy::try_from_env() {
         return Some(proxy);
     }
-    #[cfg(windows)]
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Option<String>)>> =
+        std::sync::Mutex::new(None);
+    if let Ok(cache) = CACHE.lock()
+        && let Some((at, url)) = &*cache
+        && at.elapsed() < Duration::from_secs(60)
     {
-        use std::os::windows::process::CommandExt as _;
-        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-        let query = |value: &str| -> Option<String> {
-            let out = std::process::Command::new("reg")
-                .args(["query", key, "/v", value])
-                // CREATE_NO_WINDOW: never flash a console.
-                .creation_flags(0x0800_0000)
-                .output()
-                .ok()?;
-            let text = String::from_utf8_lossy(&out.stdout);
-            text.lines()
-                .find(|line| line.contains(value))
-                .and_then(|line| line.split_whitespace().last())
-                .map(str::to_owned)
-        };
-        if query("ProxyEnable")?.trim_end().ends_with("0x1") {
-            let server = query("ProxyServer")?;
-            let addr = server
-                .split(';')
-                .find_map(|part| {
-                    part.split_once('=')
-                        .filter(|(kind, _)| kind.eq_ignore_ascii_case("https"))
-                        .map(|(_, addr)| addr)
-                })
-                .unwrap_or(&server);
-            return ureq::Proxy::new(&format!("http://{}", addr.trim())).ok();
-        }
+        return url.as_deref().and_then(|url| ureq::Proxy::new(url).ok());
     }
+    let url = windows_proxy_url();
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some((std::time::Instant::now(), url.clone()));
+    }
+    url.as_deref().and_then(|url| ureq::Proxy::new(url).ok())
+}
+
+#[cfg(windows)]
+fn windows_proxy_url() -> Option<String> {
+    use std::os::windows::process::CommandExt as _;
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    let query = |value: &str| -> Option<String> {
+        let out = std::process::Command::new("reg")
+            .args(["query", key, "/v", value])
+            // CREATE_NO_WINDOW: never flash a console.
+            .creation_flags(0x0800_0000)
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        text.lines()
+            .find(|line| line.contains(value))
+            .and_then(|line| line.split_whitespace().last())
+            .map(str::to_owned)
+    };
+    if !query("ProxyEnable")?.trim_end().ends_with("0x1") {
+        return None;
+    }
+    proxy_server_to_url(&query("ProxyServer")?)
+}
+
+#[cfg(not(windows))]
+fn windows_proxy_url() -> Option<String> {
     None
 }
 
-/// HTML bytes to text: honour a declared `<meta charset>`
-/// (GBK pages whose bytes happen to parse as UTF-8 mojibake
-/// otherwise), else UTF-8 with GB18030 fallback.
-fn decode_html_bytes(bytes: &[u8]) -> String {
+/// `127.0.0.1:7890` or
+/// `http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891`.
+/// The old clipper copy only understood `https=` and otherwise
+/// fed the whole `http=...;socks=...` string to the proxy
+/// parser, which failed and silently went direct.
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn proxy_server_to_url(server: &str) -> Option<String> {
+    let server = server.trim();
+    if server.is_empty() {
+        return None;
+    }
+    if !server.contains('=') {
+        return Some(format!("http://{server}"));
+    }
+    let mut http = None;
+    let mut socks = None;
+    for part in server.split(';') {
+        let Some((kind, addr)) = part.split_once('=') else {
+            continue;
+        };
+        match kind.trim().to_ascii_lowercase().as_str() {
+            "https" => return Some(format!("http://{}", addr.trim())),
+            "http" => http = Some(addr.trim().to_owned()),
+            "socks" => socks = Some(addr.trim().to_owned()),
+            _ => {}
+        }
+    }
+    http.map(|addr| format!("http://{addr}"))
+        .or_else(|| socks.map(|addr| format!("socks5://{addr}")))
+}
+
+/// Charset-aware HTML decoding, shared with playlist extraction.
+pub fn decode_html_bytes(bytes: &[u8]) -> String {
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
     if let Some(at) = head.find("charset") {
         let rest = &head[at + 7..];
@@ -1662,5 +1715,25 @@ mod tests {
         let report = sync_vault(vault.path(), &config(&server), SyncMode::TwoWay, &state).unwrap();
         assert!(report.conflicts.is_empty(), "{report:?}");
         assert_eq!(report.unchanged, 1);
+    }
+    #[test]
+    fn proxy_server_forms() {
+        assert_eq!(
+            proxy_server_to_url("127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            proxy_server_to_url("http=127.0.0.1:7890;socks=127.0.0.1:7891").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            proxy_server_to_url("socks=127.0.0.1:7891").as_deref(),
+            Some("socks5://127.0.0.1:7891")
+        );
+        assert_eq!(
+            proxy_server_to_url("https=127.0.0.1:8443;http=127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:8443")
+        );
+        assert_eq!(proxy_server_to_url("  "), None);
     }
 }
