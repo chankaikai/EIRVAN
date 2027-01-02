@@ -11947,6 +11947,24 @@ impl EditorView {
         // block it does nothing. It used to fall through to the
         // paragraph merge and concatenate the raw fence onto the
         // previous paragraph, destroying both.
+        // Heading / quote / list: drop the format, keep the text.
+        if let Some(markup) = self.preview_markup.as_ref()
+            && !wysiwyg::is_empty_structural_block(markup.source())
+            && let Some(source) = wysiwyg::strip_block_prefix(markup.source())
+        {
+            self.doc_snapshot(true, cx);
+            let markup = wysiwyg::HiddenMarkup::parse(&source);
+            let display = markup.display().to_owned();
+            self.preview_markup = Some(markup);
+            let editor = self.block_editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_value(display, window, cx);
+                editor.set_selected_range(0..0, cx);
+                editor.focus(window, cx);
+            });
+            self.apply_block_source(&source, 0, window, cx);
+            return true;
+        }
         if let Some(markup) = self.preview_markup.as_ref()
             && wysiwyg::is_structural_block(markup.source())
         {
@@ -12211,6 +12229,11 @@ impl EditorView {
         // fresh Enter line while typing; only the stored block
         // is normalised.
         let value = &wysiwyg::strip_fence_trailing_blank_lines(value);
+        let closed = wysiwyg::close_typed_fence(value);
+        // The closer is for storage only: the caret paragraph
+        // keeps the opener as typed until Enter.
+        let closed_fence = matches!(closed, std::borrow::Cow::Owned(_));
+        let value = &*closed;
         let edited = if value.trim().is_empty() {
             String::new()
         } else {
@@ -12275,8 +12298,14 @@ impl EditorView {
             let (segment, local) = markdown_preview::segment_for_cursor(&segments, cursor);
             let focus = index + segment;
             if let Some(block) = self.tab().session.blocks().get(focus) {
-                let segment_text = block.text.trim_end().to_owned();
-                let markup = wysiwyg::HiddenMarkup::parse(&segment_text);
+                let mut segment_text = block.text.trim_end().to_owned();
+                if closed_fence
+                    && segment + 1 == segments.len()
+                    && let Some(at) = segment_text.rfind('\n')
+                {
+                    segment_text.truncate(at);
+                }
+                let markup = wysiwyg::HiddenMarkup::parse_typed(&segment_text);
                 let display = markup.display().to_owned();
                 let caret = markup.source_to_display(local.min(segment_text.len()));
                 self.preview_markup = Some(markup);

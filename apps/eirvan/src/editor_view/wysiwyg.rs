@@ -134,6 +134,9 @@ pub(super) struct HiddenMarkup {
     source: String,
     display: String,
     segs: Vec<Seg>,
+    /// `(display, source)` caret just past a closing marker the
+    /// user typed: the next characters stay outside the style.
+    outside: Option<(usize, usize)>,
 }
 
 /// Result of applying a display-text edit.
@@ -161,6 +164,8 @@ struct Builder<'a> {
     /// Block is a callout card: quote bars are card framing,
     /// not text — showing `│` while editing leaked structure.
     callout: bool,
+    /// Text is being typed: half-written syntax stays literal.
+    typing: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -177,6 +182,7 @@ impl<'a> Builder<'a> {
             fence_body: false,
             fence_lead: false,
             fence_trail: false,
+            typing: false,
             callout: source.lines().any(|line| {
                 let line = line.trim_start();
                 line.strip_prefix('>')
@@ -298,7 +304,20 @@ impl<'a> Builder<'a> {
 
 impl HiddenMarkup {
     pub(super) fn parse(source: &str) -> Self {
+        Self::parse_mode(source, false)
+    }
+
+    /// Parse for a block under the caret while typing. A marker
+    /// only takes effect once it is complete (Typora): `#`, `-`,
+    /// `>` wait for the space, a fence waits for Enter, `**` for
+    /// its closing pair.
+    pub(super) fn parse_typed(source: &str) -> Self {
+        Self::parse_mode(source, true)
+    }
+
+    fn parse_mode(source: &str, typing: bool) -> Self {
         let mut builder = Builder::new(source);
+        builder.typing = typing;
         parse_block(&mut builder, 0..source.len());
         // Safety net: segments must cover the source exactly, or
         // rebuilds would silently drop bytes. Any gap (a parser
@@ -337,7 +356,17 @@ impl HiddenMarkup {
             source: source.to_owned(),
             display,
             segs,
+            outside: None,
         }
+    }
+
+    /// An empty pair from a ribbon command must stay folded.
+    fn has_empty_pair(&self) -> bool {
+        self.segs.windows(2).any(|pair| {
+            pair[0].kind == SegKind::Open
+                && pair[1].kind == SegKind::Close
+                && pair[0].pair == pair[1].pair
+        })
     }
 
     pub(super) fn source(&self) -> &str {
@@ -532,6 +561,18 @@ impl HiddenMarkup {
         self.source.len()
     }
 
+    /// Records a caret that sits past a closing marker although
+    /// it shows at the end of the styled text.
+    fn remember_outside(&mut self, display_caret: usize, source_caret: usize) {
+        let past_close = self
+            .segs
+            .iter()
+            .any(|seg| seg.kind == SegKind::Close && seg.source.end == source_caret);
+        self.outside = (past_close
+            && self.display_to_source_insertion(display_caret) < source_caret)
+            .then_some((display_caret, source_caret));
+    }
+
     /// Applies an edited display text and rebuilds the source.
     /// `caret` is the caret in `new_display` after the edit.
     pub(super) fn apply_display_edit(&mut self, new_display: &str, caret: usize) -> DisplayEdit {
@@ -542,6 +583,45 @@ impl HiddenMarkup {
                 source: self.source.clone(),
                 display: self.display.clone(),
                 display_caret: caret,
+                source_caret,
+            };
+        }
+        // Just closed `**bold**`: keep typing after the marker.
+        if let Some((at, source_at)) = self.outside.take()
+            && new_display.len() > self.display.len()
+            && caret >= at
+            && new_display.get(..at) == self.display.get(..at)
+            && new_display.get(caret..) == self.display.get(at..)
+            && !new_display[at..caret].contains('\n')
+        {
+            let inserted = &new_display[at..caret];
+            let mut source = self.source.clone();
+            source.insert_str(source_at, inserted);
+            let source_caret = source_at + inserted.len();
+            *self = Self::parse_typed(&source);
+            let display_caret = self.source_to_display(source_caret);
+            self.remember_outside(display_caret, source_caret);
+            return DisplayEdit {
+                source,
+                display: self.display.clone(),
+                display_caret,
+                source_caret,
+            };
+        }
+        // Enter on a typed fence opener makes the code / math
+        // block, closed, with the caret inside.
+        if caret == new_display.len()
+            && new_display.strip_suffix('\n') == Some(self.display.as_str())
+            && self.display == self.source
+            && let Some(fence) = bare_fence(&self.source)
+        {
+            let source = format!("{}\n{fence}", self.source);
+            let source_caret = self.source.len() + 1;
+            *self = Self::parse(&source);
+            return DisplayEdit {
+                source,
+                display: self.display.clone(),
+                display_caret: 0,
                 source_caret,
             };
         }
@@ -795,7 +875,8 @@ impl HiddenMarkup {
         }
         let source: String = pieces.iter().map(|piece| piece.text.as_str()).collect();
         let source_caret = floor_boundary(&source, source_caret.min(source.len()));
-        *self = Self::parse(&source);
+        let typed = !inserted.is_empty() && !self.has_empty_pair();
+        *self = Self::parse_mode(&source, typed);
         // Caret in the reparsed display: typed Markdown folds, so
         // the raw display caret may no longer exist; the source
         // caret is the stable anchor. For ordinary typing both
@@ -805,6 +886,9 @@ impl HiddenMarkup {
         } else {
             self.source_to_display(source_caret)
         };
+        if typed {
+            self.remember_outside(display_caret, source_caret);
+        }
         DisplayEdit {
             source,
             display: self.display.clone(),
@@ -812,6 +896,85 @@ impl HiddenMarkup {
             source_caret,
         }
     }
+}
+
+/// An opening fence line with nothing after it yet.
+fn bare_fence(line: &str) -> Option<&'static str> {
+    let line = line.trim_start();
+    if line.contains('\n') {
+        None
+    } else if line == "$$" {
+        Some("$$")
+    } else if line.starts_with("```") && !line.trim_start_matches('`').contains('`') {
+        Some("```")
+    } else if line.starts_with("~~~") && !line.trim_start_matches('~').contains('~') {
+        Some("~~~")
+    } else {
+        None
+    }
+}
+
+/// A fence opener still being typed at the end of the block is
+/// stored closed, so it cannot swallow the paragraphs below.
+pub(super) fn close_typed_fence(source: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = source.trim_end();
+    let (before, last) = match trimmed.rfind('\n') {
+        Some(at) => (&trimmed[..at], &trimmed[at + 1..]),
+        None => ("", trimmed),
+    };
+    let new_paragraph = before.is_empty() || before.ends_with('\n');
+    let inside_fence = before
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            line.starts_with("```") || line.starts_with("~~~") || line == "$$"
+        })
+        .count()
+        % 2
+        == 1;
+    match bare_fence(last) {
+        Some(fence) if new_paragraph && !inside_fence => format!("{trimmed}\n{fence}").into(),
+        _ => source.into(),
+    }
+}
+
+/// Backspace at the start of a heading, quote or list item
+/// removes that block format and keeps the text (Typora). `None`
+/// when there is no such prefix.
+pub(super) fn strip_block_prefix(source: &str) -> Option<String> {
+    let (first, rest) = match source.split_once('\n') {
+        Some((first, rest)) => (first, Some(rest)),
+        None => (source, None),
+    };
+    let line = first.trim_start();
+    let hashes = line.bytes().take_while(|b| *b == b'#').count();
+    let digits = line.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let heading = (1..=6).contains(&hashes);
+    let body = if heading {
+        line[hashes..].trim_start()
+    } else if let Some(body) = line.strip_prefix('>') {
+        body.strip_prefix(' ').unwrap_or(body)
+    } else if let Some(body) = ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "]
+        .iter()
+        .find_map(|marker| line.strip_prefix(marker))
+    {
+        body
+    } else if digits > 0 {
+        line[digits..]
+            .strip_prefix(". ")
+            .or_else(|| line[digits..].strip_prefix(") "))?
+    } else {
+        return None;
+    };
+    // Callouts are cards, not a removable quote bar.
+    if body.starts_with("[!") {
+        return None;
+    }
+    Some(match rest {
+        // The remaining lines keep their own structure.
+        Some(rest) => format!("{body}\n\n{rest}"),
+        None => body.to_owned(),
+    })
 }
 
 /// Inserted text as it lands in the source of `seg`: Enter
@@ -1100,7 +1263,7 @@ fn parse_block(builder: &mut Builder, range: Range<usize>) {
     // Fenced code (```lang / ~~~): fences hidden, code is text.
     // Covers mermaid and any music/abc fence other lanes render.
     for fence in ["```", "~~~"] {
-        if first_trimmed.starts_with(fence) {
+        if first_trimmed.starts_with(fence) && !(builder.typing && bare_fence(text).is_some()) {
             let closing = lines
                 .iter()
                 .skip(1)
@@ -1382,7 +1545,7 @@ fn parse_line(builder: &mut Builder, line: Range<usize>) {
 
     // Quote bars (possibly nested), then the quoted line itself
     // may be a heading or list.
-    if rest.starts_with('>') {
+    if rest.starts_with('>') && !(builder.typing && text == ">") {
         let mut at = rest_at;
         let mut prefix = String::new();
         while source[at..line.end].starts_with('>') {
@@ -1420,6 +1583,16 @@ fn parse_line_content(builder: &mut Builder, range: Range<usize>, indent: usize)
     let quote_prefix = builder.line_prefix.clone().unwrap_or_default();
     if range.is_empty() {
         builder.empty_text(range.start);
+        return;
+    }
+
+    // `#`, `-`, `>` are plain characters until the space.
+    if builder.typing
+        && range.end == source.len()
+        && (matches!(text, "-" | "*" | "+" | ">")
+            || (text.len() <= 6 && text.bytes().all(|b| b == b'#')))
+    {
+        builder.text(range);
         return;
     }
 
@@ -1626,7 +1799,8 @@ fn match_code_span(
 ) -> Option<usize> {
     let source = builder.source;
     // Empty pair `` from the no-selection inline-code command.
-    if source[at..end].starts_with("``") && !source[at + 2..end].starts_with('`') {
+    if !builder.typing && source[at..end].starts_with("``") && !source[at + 2..end].starts_with('`')
+    {
         flush_plain(builder, *plain_start, at);
         let pair = builder.open(at..at + 1, "`", false);
         builder.close(at + 1..at + 2, pair, false);
@@ -1643,6 +1817,9 @@ fn match_code_span(
     }
     let inner = &source[inner_start..close];
     if inner.is_empty() {
+        if builder.typing {
+            return None;
+        }
         // Empty pair `` `` from the no-selection format command:
         // folds away, caret/typing lands inside.
         flush_plain(builder, *plain_start, at);
@@ -1691,6 +1868,9 @@ fn match_link(
         return None;
     };
     let _ = dest_end;
+    if builder.typing && !image && label_end == label_start {
+        return None;
+    }
     flush_plain(builder, *plain_start, at);
     let close_text = source[label_end..close_end].to_owned();
     let pair = builder.open(at..label_start, &close_text, image);
@@ -1781,6 +1961,9 @@ fn match_wiki(
         return None;
     }
     if inner.is_empty() {
+        if builder.typing {
+            return None;
+        }
         // `[[]]` just inserted: folds away, typing the note
         // name (with candidate menu) fills it.
         flush_plain(builder, *plain_start, at);
@@ -1959,7 +2142,7 @@ fn match_emphasis(
         let empty_pair = rest.starts_with(&format!("{marker}{marker}"))
             && (marker.len() > 1
                 || !rest[marker.len() * 2..].contains(&format!("{marker}{marker}")));
-        if empty_pair {
+        if empty_pair && !builder.typing {
             flush_plain(builder, *plain_start, at);
             let pair = builder.open(at..at + marker.len(), marker, false);
             builder.close(at + marker.len()..at + marker.len() * 2, pair, false);
@@ -1977,6 +2160,10 @@ fn match_emphasis(
                 .last()
                 .is_some_and(|c| c.is_alphanumeric())
         {
+            continue;
+        }
+        // `**word*` is a bold pair half typed, not italic.
+        if builder.typing && marker.len() == 1 && source[..at].ends_with(marker) {
             continue;
         }
         let inner_start = at + marker.len();
@@ -2658,5 +2845,82 @@ mod tests {
                 .iter()
                 .any(|(range, s)| s.link && range.contains(&alt_at))
         );
+    }
+
+    /// Types `keys` one at a time, as the block editor does.
+    fn typed(keys: &str) -> DisplayEdit {
+        let mut markup = HiddenMarkup::parse("");
+        let (mut shown, mut caret) = (String::new(), 0);
+        let mut last = None;
+        for key in keys.chars() {
+            let mut next = shown.clone();
+            next.insert(caret, key);
+            let out = markup.apply_display_edit(&next, caret + key.len_utf8());
+            shown = out.display.clone();
+            caret = out.display_caret;
+            last = Some(out);
+        }
+        last.expect("keys")
+    }
+
+    #[test]
+    fn markers_wait_until_they_are_complete() {
+        for half in [
+            "#", "##", "-", "*", ">", "**", "**粗", "**粗*", "``", "```", "```rust", "$$", "[]()",
+        ] {
+            assert_eq!(typed(half).display, half, "typed: {half}");
+        }
+    }
+
+    #[test]
+    fn typing_markdown_key_by_key() {
+        for (keys, source, shown) in [
+            ("# 标题", "# 标题", "标题"),
+            ("## 二级", "## 二级", "二级"),
+            ("- 项\n二", "- 项\n- 二", "• 项\n• 二"),
+            ("> 引", "> 引", "│ 引"),
+            ("**粗**", "**粗**", "粗"),
+            ("*斜*", "*斜*", "斜"),
+            ("```rust\nx", "```rust\nx\n```", "x"),
+            ("$$\nx", "$$\nx\n$$", "x"),
+        ] {
+            let out = typed(keys);
+            assert_eq!(out.source, source, "keys: {keys:?}");
+            assert_eq!(out.display, shown, "keys: {keys:?}");
+        }
+    }
+
+    #[test]
+    fn typing_after_closing_marker_leaves_the_style() {
+        assert_eq!(typed("**粗**后面").source, "**粗**后面");
+        assert_eq!(typed("`码` x").source, "`码` x");
+        assert_eq!(typed("a ~~删~~b").source, "a ~~删~~b");
+    }
+
+    #[test]
+    fn half_typed_fence_is_stored_closed() {
+        assert_eq!(close_typed_fence("```"), "```\n```");
+        assert_eq!(close_typed_fence("a\n\n```rust"), "a\n\n```rust\n```");
+        assert_eq!(close_typed_fence("$$"), "$$\n$$");
+        assert_eq!(close_typed_fence("```\ncode\n```"), "```\ncode\n```");
+        assert_eq!(close_typed_fence("```\na\n\n```"), "```\na\n\n```");
+        assert_eq!(close_typed_fence("正文"), "正文");
+    }
+
+    #[test]
+    fn backspace_at_start_removes_block_format() {
+        for (source, plain) in [
+            ("## 标题", "标题"),
+            ("> 引用", "引用"),
+            ("- 项", "项"),
+            ("- [x] 办", "办"),
+            ("1. 一", "一"),
+            ("- a\n- b", "a\n\n- b"),
+        ] {
+            assert_eq!(strip_block_prefix(source).as_deref(), Some(plain));
+        }
+        assert_eq!(strip_block_prefix("正文"), None);
+        assert_eq!(strip_block_prefix("```\nx\n```"), None);
+        assert_eq!(strip_block_prefix("> [!note]\n> x"), None);
     }
 }
