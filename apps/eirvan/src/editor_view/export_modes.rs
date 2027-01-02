@@ -22,8 +22,8 @@ use eirvan_document::export::{
 };
 use eirvan_i18n::{t, tf};
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Styled as _,
-    Window, div, px,
+    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _,
@@ -33,7 +33,7 @@ use gpui_component::{
     v_flex,
 };
 
-use super::{Command, EditorView, Mode};
+use super::{Command, EditorView, Mode, code_block, markdown_preview, score};
 
 impl EditorView {
     // ---- Export PDF / DOCX ----
@@ -154,6 +154,54 @@ impl EditorView {
 
     // ---- Presentation mode ----
 
+    /// Prominent exit pill for immersive modes （专注/演示）:
+    /// fixed top-right, always visible (slightly translucent
+    /// until hovered, never hidden), Esc also exits but is
+    /// never the only way out.
+    pub(super) fn immersive_exit_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.theme().clone();
+        div()
+            .id(id)
+            .absolute()
+            .top(px(14.))
+            .right(px(16.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(gpui::Hsla {
+                a: 1.,
+                ..theme.popover
+            })
+            .text_color(theme.popover_foreground)
+            .text_sm()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .shadow_md()
+            .opacity(0.85)
+            .hover(|style| style.opacity(1.))
+            .cursor_pointer()
+            .child("✕")
+            .child(t(label))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.dispatch(command.clone(), window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn toggle_presentation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.presentation.is_some() {
             self.presentation = None;
@@ -235,6 +283,77 @@ impl EditorView {
                 },
             ),
         };
+        // Render the slide through the SAME preview pipeline
+        // as the editor (never plain text lines): code gets
+        // theme highlight + line numbers + card background,
+        // mermaid/mindmap/graphviz draw as diagrams, scores
+        // render as notation with playback. Long slides scroll.
+        let theme = cx.theme().clone();
+        let weak = cx.weak_entity();
+        let resolver = self.cached_image_resolver();
+        let score_feature = self.feature("score_notation", cx);
+        let code_blocks_on = self.feature("code_blocks", cx);
+        let mut body = v_flex().gap_3();
+        for (block_index, block) in eirvan_document::split(&slide.markdown)
+            .into_iter()
+            .enumerate()
+        {
+            let trimmed = block.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let kind = markdown_preview::classify(trimmed);
+            let element = match &kind {
+                markdown_preview::BlockKind::Score(score_kind, score_body) if score_feature => {
+                    score::score_block_element(
+                        score::score_key_raw({
+                            use std::hash::{Hash as _, Hasher as _};
+                            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                            slide.title.hash(&mut hasher);
+                            block_index.hash(&mut hasher);
+                            score_body.hash(&mut hasher);
+                            hasher.finish()
+                        }),
+                        *score_kind,
+                        score_body,
+                        trimmed,
+                        false,
+                        900.,
+                        &theme,
+                        &self.score_ui,
+                        &self.shared.score_player,
+                        &settings,
+                        self.motion_mode(cx),
+                        &weak,
+                        cx,
+                    )
+                }
+                _ => {
+                    let fenced = if code_blocks_on {
+                        eirvan_document::code::parse_fence(trimmed)
+                    } else {
+                        None
+                    };
+                    match &fenced {
+                        Some(parsed) => code_block::code_body_element(parsed, &theme),
+                        None => markdown_preview::block_content(
+                            &kind,
+                            trimmed,
+                            block_index,
+                            weak.clone(),
+                            &theme,
+                            resolver.clone(),
+                            settings.clamped_table_row_height(),
+                            false,
+                            None,
+                            false,
+                            &settings.callouts,
+                        ),
+                    }
+                }
+            };
+            body = body.child(element);
+        }
         Some(
             div()
                 .absolute()
@@ -282,21 +401,92 @@ impl EditorView {
                                 .child(slide.title.clone()),
                         )
                         .child(
-                            v_flex()
+                            // Overlong slides scroll; blocks are
+                            // never cut across pages.
+                            div()
+                                .id("presentation-scroll")
                                 .flex_1()
                                 .min_h_0()
-                                .gap_3()
-                                .overflow_hidden()
-                                .children(
-                                    // split_slides paginates
-                                    // long pages; no silent
-                                    // truncation here.
-                                    slide
-                                        .lines
-                                        .iter()
-                                        .map(|line| div().text_xl().child(line.clone())),
-                                ),
+                                .overflow_y_scroll()
+                                .child(body),
                         )
+                        .child({
+                            // Chapter progress: mint fill + one
+                            // tick per slide, click jumps there.
+                            let fraction = if total <= 1 {
+                                1.
+                            } else {
+                                index as f32 / (total - 1) as f32
+                            };
+                            let mut track = div()
+                                .id("presentation-progress")
+                                .relative()
+                                .h(px(12.))
+                                .cursor_pointer()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .top(px(4.5))
+                                        .h(px(3.))
+                                        .rounded_full()
+                                        .bg(fg.opacity(0.25))
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .rounded_full()
+                                                .bg(rgb(0x2f_bf_a5))
+                                                .w(gpui::relative(fraction)),
+                                        ),
+                                );
+                            for slide_ix in 0..total {
+                                let at = if total <= 1 {
+                                    0.
+                                } else {
+                                    slide_ix as f32 / (total - 1) as f32
+                                };
+                                let current = slide_ix == index;
+                                track = track.child(
+                                    div()
+                                        .id(("presentation-tick", slide_ix))
+                                        .absolute()
+                                        .top(px(if current { 1. } else { 2.5 }))
+                                        .left(gpui::relative(at))
+                                        .ml(px(if current { -4. } else { -2.5 }))
+                                        .w(px(if current { 8. } else { 5. }))
+                                        .h(px(if current { 10. } else { 7. }))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(rgb(0x2f_bf_a5))
+                                        .bg(if current {
+                                            rgb(0x2f_bf_a5).into()
+                                        } else {
+                                            bg
+                                        })
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(
+                                                move |this,
+                                                      _: &gpui::MouseDownEvent,
+                                                      window,
+                                                      cx| {
+                                                    cx.stop_propagation();
+                                                    this.dispatch(
+                                                        Command::PresentationNav(
+                                                            slide_ix as i32
+                                                                - index as i32,
+                                                        ),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            ),
+                                        ),
+                                );
+                            }
+                            track
+                        })
                         .child(
                             h_flex()
                                 .items_center()
@@ -380,6 +570,12 @@ impl EditorView {
                                 ),
                         ),
                 )
+                .child(self.immersive_exit_button(
+                    "presentation-exit",
+                    "退出演示",
+                    Command::ClosePresentation,
+                    cx,
+                ))
                 .into_any_element(),
         )
     }

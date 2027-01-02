@@ -155,6 +155,12 @@ fn hash_source(source: &str) -> u64 {
 }
 
 /// Stable per-block key from the document block id.
+/// Deterministic key for surfaces without a stable block id
+/// (presentation slides): same content, same playback state.
+pub(super) fn score_key_raw(raw: u64) -> u64 {
+    raw | 1
+}
+
 pub(super) fn score_key(block: BlockId) -> u64 {
     let raw = block.0.as_u128();
     ((raw >> 64) as u64) ^ (raw as u64) | 1

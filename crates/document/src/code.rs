@@ -1621,6 +1621,12 @@ pub fn parse_fence(block: &str) -> Option<FencedCode> {
         }
         body_lines.push(line);
     }
+    // No auto empty last line: trailing blank lines inside the
+    // fence are not code lines (rendered card / copied code /
+    // PNG must not show or carry one). Middle blanks stay.
+    while body_lines.last().is_some_and(|line| line.trim().is_empty()) {
+        body_lines.pop();
+    }
     Some(FencedCode {
         info,
         body: body_lines.join("\n"),
@@ -2195,6 +2201,8 @@ pub enum CompletionSource {
     LanguageKeyword,
     /// Built-in type of the selected language.
     BuiltinType,
+    /// Built-in / standard-library function of the language.
+    BuiltinFunction,
     /// Snippet template for the selected language.
     Snippet,
     /// Identifier defined earlier in this same code block
@@ -2806,6 +2814,25 @@ pub fn completions(
             CompletionSource::LanguageKeyword,
         );
     }
+    for name in crate::code_builtins::builtins_for(lang.id) {
+        // Plain/dotted identifiers and macros insert as a call;
+        // directives, properties and tags insert as-is.
+        let callable = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '!' | '$'));
+        let insert = if callable {
+            format!("{name}($0)")
+        } else {
+            (*name).to_owned()
+        };
+        consider(
+            name,
+            insert,
+            CompletionKind::Function,
+            CompletionSource::BuiltinFunction,
+        );
+    }
     for ty in lang.types {
         consider(
             ty,
@@ -2822,6 +2849,17 @@ pub fn completions(
             CompletionSource::Snippet,
         );
     }
+    // Same label from several sources (println! is both a
+    // snippet and a builtin): keep the richer entry — defined
+    // in block, then snippet/keyword/type — over the builtin.
+    let rich: std::collections::HashSet<String> = scored
+        .iter()
+        .filter(|(_, c)| c.source != CompletionSource::BuiltinFunction)
+        .map(|(_, c)| c.label.clone())
+        .collect();
+    scored.retain(|(_, c)| {
+        c.source != CompletionSource::BuiltinFunction || !rich.contains(c.label.as_str())
+    });
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.label.cmp(&b.1.label)));
     scored.dedup_by(|a, b| a.1.label == b.1.label && a.1.kind == b.1.kind);
     scored.truncate(limit);

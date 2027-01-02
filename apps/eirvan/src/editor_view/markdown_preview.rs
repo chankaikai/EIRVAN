@@ -153,10 +153,21 @@ pub(super) fn parse_callout(trimmed: &str) -> Option<(String, String, String)> {
 /// width share of the text column, clamped 5..=200; no suffix
 /// means 100. Returns (alt without suffix, src, percent).
 pub(super) fn parse_image_block(trimmed: &str) -> Option<(String, String, u16)> {
+    // Linked image [![alt](src)](href): render the image, never
+    // leak the raw nested syntax (clipped pages are full of it).
+    let trimmed = trimmed
+        .strip_prefix("[![")
+        .map(|_| &trimmed[1..])
+        .unwrap_or(trimmed);
     let rest = trimmed.strip_prefix("![")?;
     let close = rest.find("](")?;
     let alt_full = &rest[..close];
-    let inner = rest[close + 2..].strip_suffix(')')?.trim();
+    let tail = &rest[close + 2..];
+    let inner = match tail.find(")](") {
+        Some(at) => &tail[..at],
+        None => tail.strip_suffix(')')?,
+    }
+    .trim();
     // `![alt](<src with space>)` and `![alt](src "title")`.
     let src = if let Some(angle) = inner.strip_prefix('<') {
         angle.split('>').next()?.trim()
@@ -554,6 +565,36 @@ pub(super) fn block_content(
             table_cell,
         ),
         BlockKind::Image(alt, src, percent) => {
+            // Remote images cannot be fetched by GPUI; show a
+            // clean placeholder box with the alt text instead of
+            // a collapsed broken icon + scattered alt line.
+            // (Clipped pages download images locally, so this is
+            // for hand-written / older remote references.)
+            if src.starts_with("https://") || src.starts_with("http://") {
+                return v_flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .h(px(120.))
+                    .rounded(px(design::radius::CARD))
+                    .border_1()
+                    .border_color(theme.border.opacity(design::hairline::ROW))
+                    .bg(theme.muted.opacity(0.45))
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(
+                        if alt.is_empty() {
+                            t("远程图片（未下载）").to_owned()
+                        } else {
+                            alt.clone()
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground.opacity(0.7))
+                            .child(t("远程图片未下载，剪藏时会自动保存到本地")),
+                    )
+                    .into_any_element();
+            }
             let uri = gpui::SharedUri::from(src.clone());
             let source = resolver(&uri);
             v_flex()
@@ -1469,6 +1510,33 @@ fn _unused(_: &mut Context<EditorView>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presentation_blocks_classify_code_diagram_score() {
+        // Presentation renders slide.markdown via classify +
+        // the preview dispatch; each block kind must be
+        // recognised, never flattened to plain text.
+        let md = "# 演示\n\n```c\nint main() { return 0; }\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n```abc\nX:1\nK:C\nC D E F|\n```\n\n正文段落\n";
+        let slides = eirvan_document::export::split_slides("文档", md);
+        assert_eq!(slides.len(), 1);
+        let kinds: Vec<&str> = eirvan_document::split(&slides[0].markdown)
+            .into_iter()
+            .map(|block| block.trim())
+            .filter(|block| !block.is_empty())
+            .map(|block| match classify(block) {
+                BlockKind::Score(..) => "score",
+                BlockKind::Mermaid(_) => "mermaid",
+                _ if eirvan_document::code::parse_fence(block).is_some() => "code",
+                _ => "plain",
+            })
+            .collect();
+        assert_eq!(kinds, ["code", "mermaid", "score", "plain"]);
+        // Nested linked image renders as image, no syntax leak.
+        assert_eq!(
+            parse_image_block("[![Safaris](https://x.test/a.jpg)](https://x.test/page)"),
+            Some(("Safaris".to_owned(), "https://x.test/a.jpg".to_owned(), 100))
+        );
+    }
 
     #[test]
     fn callout_parse() {

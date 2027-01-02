@@ -850,6 +850,45 @@ fn common_affixes(old: &str, new: &str) -> (usize, usize) {
     (prefix, suffix)
 }
 
+/// Strip trailing blank lines inside a fenced (``` / ~~~) or
+/// $$ math block whose closing delimiter is the last line.
+/// The framing newline before the closing fence is structural,
+/// not a code line: a block must not gain an empty last line
+/// the user never typed (rendered card, saved Markdown and
+/// copied code all showed one). Blank lines in the middle and
+/// a trailing prose line after the fence are untouched. While
+/// typing, Enter still opens a fresh line in the editor; this
+/// only normalises what is written back / rendered.
+pub(super) fn strip_fence_trailing_blank_lines(source: &str) -> String {
+    let trimmed = source.trim_end();
+    let mut lines: Vec<&str> = trimmed.lines().collect();
+    if lines.len() < 2 {
+        return source.to_owned();
+    }
+    let first = lines[0].trim_start();
+    let fence = if first.starts_with("```") {
+        Some("```")
+    } else if first.starts_with("~~~") {
+        Some("~~~")
+    } else if first.starts_with("$$") {
+        Some("$$")
+    } else {
+        None
+    };
+    let Some(fence) = fence else {
+        return source.to_owned();
+    };
+    if !lines[lines.len() - 1].trim_start().starts_with(fence) {
+        return source.to_owned();
+    }
+    let close = lines.pop().unwrap();
+    while lines.len() > 1 && lines[lines.len() - 1].trim().is_empty() {
+        lines.pop();
+    }
+    lines.push(close);
+    lines.join("\n")
+}
+
 /// Whether a block carries structure Backspace-at-start must
 /// not merge into the previous paragraph (fence/math/heading/
 /// list/quote/table/rule/callout): merging concatenated the
@@ -909,6 +948,56 @@ pub(super) fn is_empty_fenced_block(source: &str) -> bool {
         _ => &rest[..],
     };
     body.iter().all(|line| line.trim().is_empty())
+}
+
+/// Empty structural block of any kind (fenced code/diagram/
+/// score/math, callout with no body, rule, empty heading):
+/// Backspace at its start deletes the whole block.
+pub(super) fn is_empty_structural_block(source: &str) -> bool {
+    if is_empty_fenced_block(source) {
+        return true;
+    }
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if is_horizontal_rule(trimmed) {
+        return true;
+    }
+    // Callout / quote: every line is just the marker or `>`.
+    if trimmed.starts_with('>') {
+        return trimmed.lines().all(|line| {
+            let body = line.trim_start().trim_start_matches('>').trim();
+            body.is_empty() || (body.starts_with("[!") && body.ends_with(']'))
+        });
+    }
+    // Empty heading (`#` / `## ` with nothing after).
+    let hashes = trimmed.bytes().take_while(|b| *b == b'#').count();
+    (1..=6).contains(&hashes) && trimmed[hashes..].trim().is_empty()
+}
+
+/// What Backspace at a block start should do, given the
+/// previous block. Pure so every block kind is testable.
+#[derive(Debug, PartialEq)]
+pub(super) enum BackspaceAtStart {
+    /// Merge into the previous plain paragraph.
+    Merge,
+    /// Move the caret to the end of the previous structural
+    /// block (code/callout/table/score/…) so further
+    /// Backspaces delete inside it. Never a dead key.
+    EnterPrevious,
+    /// First block: nothing before it.
+    Nothing,
+}
+
+pub(super) fn backspace_at_start(has_previous: bool, previous_is_plain: bool) -> BackspaceAtStart {
+    if !has_previous {
+        BackspaceAtStart::Nothing
+    } else if previous_is_plain {
+        BackspaceAtStart::Merge
+    } else {
+        BackspaceAtStart::EnterPrevious
+    }
 }
 
 pub(super) fn floor_boundary(text: &str, at: usize) -> usize {
@@ -1274,11 +1363,20 @@ fn parse_line_content(builder: &mut Builder, range: Range<usize>, indent: usize)
         && !rest[..close].trim().is_empty()
     {
         let marker_end = range.start + 2 + close + 1;
-        builder.fixed(
-            range.start..marker_end,
-            &format!("▸ {}", rest[..close].trim()),
-            false,
-        );
+        // Show the card's title （总结/提示/…), never the raw
+        // id (`summary` read as leaked syntax in the editor).
+        let id = rest[..close].trim();
+        let title = match id {
+            "note" => "提示",
+            "tip" => "技巧",
+            "important" => "重要",
+            "warning" => "警告",
+            "caution" => "注意",
+            "summary" => "总结",
+            "preface" => "前言",
+            other => other,
+        };
+        builder.fixed(range.start..marker_end, &format!("● {title}"), false);
         if marker_end < range.end {
             builder.text(marker_end..range.end);
         }
@@ -2225,6 +2323,65 @@ mod tests {
     }
 
     #[test]
+    fn fence_trailing_blank_lines_never_auto_left() {
+        // Typing sequence: empty C block, four lines, Enter at
+        // the end, then leave. Written-back source has no empty
+        // last line; Enter-then-type keeps the new line.
+        let mut sim = Sim::new("```c\n```");
+        sim.type_text("#include <stdio.h>");
+        sim.enter();
+        sim.type_text("int num=1;");
+        sim.enter();
+        sim.type_text("int b=2;");
+        sim.enter();
+        sim.type_text("printf(\"num+b\");");
+        assert_eq!(
+            sim.display,
+            "#include <stdio.h>\nint num=1;\nint b=2;\nprintf(\"num+b\");"
+        );
+        sim.enter();
+        // The fresh line is the user's Enter: typing lands on it.
+        sim.type_text("pri");
+        assert!(sim.display.ends_with("\npri"), "{}", sim.display);
+        assert_eq!(
+            strip_fence_trailing_blank_lines(sim.source()),
+            "```c\n#include <stdio.h>\nint num=1;\nint b=2;\nprintf(\"num+b\");\npri\n```"
+        );
+        // Enter then leave: no auto empty last line remains.
+        sim.enter();
+        assert_eq!(
+            strip_fence_trailing_blank_lines(sim.source()),
+            "```c\n#include <stdio.h>\nint num=1;\nint b=2;\nprintf(\"num+b\");\npri\n```"
+        );
+        // All block kinds share the rule; middle blanks stay.
+        for (src, want) in [
+            (
+                "```mermaid\nflowchart TD\n\n\n```",
+                "```mermaid\nflowchart TD\n```",
+            ),
+            (
+                "```mindmap\n中心\n\n  分支\n\n```",
+                "```mindmap\n中心\n\n  分支\n```",
+            ),
+            ("```abc\nX:1\nK:C\n\n```", "```abc\nX:1\nK:C\n```"),
+            ("```tab\ne|---0---|\n\n```", "```tab\ne|---0---|\n```"),
+            ("```gongche\n上 尺\n\n```", "```gongche\n上 尺\n```"),
+            (
+                "```graphviz\ndigraph { a -> b }\n\n```",
+                "```graphviz\ndigraph { a -> b }\n```",
+            ),
+            ("$$\nx^2\n\n$$", "$$\nx^2\n$$"),
+            (
+                "```rust\nlet x = 1;\n```\n说明",
+                "```rust\nlet x = 1;\n```\n说明",
+            ),
+            ("普通段落\n\n", "普通段落\n\n"),
+        ] {
+            assert_eq!(strip_fence_trailing_blank_lines(src), want, "{src}");
+        }
+    }
+
+    #[test]
     fn structural_and_empty_fence_detection() {
         for source in [
             "```rust\nlet x = 1;\n```",
@@ -2247,6 +2404,55 @@ mod tests {
         assert!(is_empty_fenced_block("$$\n\n$$"));
         assert!(!is_empty_fenced_block("```rust\nlet x = 1;\n```"));
         assert!(!is_empty_fenced_block("普通段落"));
+    }
+
+    #[test]
+    fn backspace_below_every_block_kind_reenters_or_deletes() {
+        // Empty line under any structural block: Backspace
+        // re-enters it (never dead); under a plain paragraph
+        // it merges; first block does nothing.
+        for prev in [
+            "```c\nint a;\n```",
+            "> [!summary]\n> 内容",
+            "```mermaid\ngraph TD; A-->B\n```",
+            "```mindmap\n中心\n```",
+            "```abc\nC D E\n```",
+            "| a |\n| --- |\n| 甲 |",
+            "$$\nx^2\n$$",
+            "## 标题",
+            "- 列表项",
+        ] {
+            assert_eq!(
+                backspace_at_start(true, !is_structural_block(prev)),
+                BackspaceAtStart::EnterPrevious,
+                "{prev}"
+            );
+        }
+        assert_eq!(backspace_at_start(true, true), BackspaceAtStart::Merge);
+        assert_eq!(backspace_at_start(false, true), BackspaceAtStart::Nothing);
+        // Emptied blocks delete whole on Backspace at start.
+        for empty in [
+            "```rust\n```",
+            "> [!summary]\n> ",
+            "> [!note]",
+            "$$\n$$",
+            "---",
+            "## ",
+        ] {
+            assert!(is_empty_structural_block(empty), "{empty}");
+        }
+        for full in ["> [!summary]\n> 有字", "```rust\nlet x;\n```", "## 标题"] {
+            assert!(!is_empty_structural_block(full), "{full}");
+        }
+        // Callout editing display: card title, no raw id/syntax.
+        let markup = HiddenMarkup::parse("> [!summary]\n> 正文");
+        assert!(markup.display().contains("总结"), "{}", markup.display());
+        assert!(
+            !markup.display().contains("summary"),
+            "{}",
+            markup.display()
+        );
+        assert!(!markup.display().contains("[!"), "{}", markup.display());
     }
 
     #[test]

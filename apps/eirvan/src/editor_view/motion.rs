@@ -139,16 +139,18 @@ pub(super) fn drawer_pose_from(
 }
 
 /// Sidebar veil opacity at shown-factor `factor`. The veil
-/// is a curtain over the real dock content (which stays
-/// mounted through the exit): opening it slides toward its
-/// edge while fading out, revealing the panels; closing it
-/// slides back in covering them, then the dock hides. Both
-/// directions the sheet is most opaque when the sidebar is
-/// least shown. It must be panel-coloured, never popover
-/// white — a blank white rectangle flashing over the
-/// document was the reported defect.
+/// is only a translucent tint cue sliding with the sidebar —
+/// never an opaque sheet. The previous near-opaque (0.96)
+/// panel-coloured blank rectangle WAS the white sidebar
+/// flashing over the document on close (user screenshot:
+/// a big empty white panel, content already gone): in light
+/// themes background/popover mixes are near-white, so any
+/// blank opaque sheet reads as a white flash no matter how
+/// it is tinted. Cap the tint low enough that the real
+/// panels/document always show through; motion visibility
+/// comes from the slide + accent edge, not from covering.
 pub(super) fn sidebar_veil_opacity(factor: f32, _closing: bool) -> f32 {
-    (1. - factor.clamp(0., 1.)) * 0.96
+    (1. - factor.clamp(0., 1.)) * 0.16
 }
 
 /// Horizontal slide-in pose (toast / update popup from the right
@@ -875,11 +877,10 @@ impl EditorView {
         // covered the ribbon depending on state.
         let ribbon_expanded = self.shared.settings().ribbon_pinned || self.ribbon_peek;
         let top = if ribbon_expanded { 196. } else { 96. };
-        // Panel surface colour (background→popover mix, the
-        // same the real panels paint), opaque: popover alone
-        // is near-white in light themes and read as a blank
-        // white box flashing over the document.
-        let surface = super::fan_glass::opaque_mix(cx.theme().background, cx.theme().popover, 0.72);
+        // Translucent accent tint only — no opaque blank
+        // sheet, no shadow: the real content stays visible
+        // through it in both directions, so nothing white can
+        // flash. The accent edge carries the motion cue.
         let strip = div()
             .absolute()
             .top(px(top))
@@ -887,9 +888,8 @@ impl EditorView {
             .w(px(width))
             .rounded(px(design::radius::PANEL))
             .border_1()
-            .border_color(cx.theme().border.opacity(design::hairline::SHELL))
-            .bg(surface)
-            .shadow_lg();
+            .border_color(cx.theme().primary.opacity(0.45))
+            .bg(cx.theme().primary);
         Some(
             strip
                 .with_animation(
@@ -1775,11 +1775,22 @@ mod tests {
             drawer_pose_from(1., AnimationMode::Full, -960., 0., false),
             (0., 1.)
         );
-        // Veil: opening reveals (fades out), closing carries.
-        assert!(sidebar_veil_opacity(0., false) > 0.9);
-        assert_eq!(sidebar_veil_opacity(1., false), 0.);
-        assert_eq!(sidebar_veil_opacity(1., true), 0.);
-        assert!(sidebar_veil_opacity(0., true) > 0.9);
+        // Veil: a translucent tint cue only. Regression (user
+        // screenshot): a near-opaque blank sheet flashed as a
+        // big empty white sidebar on close. Opacity must stay
+        // low at every factor, both directions, while still
+        // being visible mid-slide.
+        for closing in [false, true] {
+            for step in 0..=20 {
+                let factor = step as f32 / 20.;
+                assert!(
+                    sidebar_veil_opacity(factor, closing) <= 0.16,
+                    "factor {factor} closing {closing}"
+                );
+            }
+            assert!(sidebar_veil_opacity(0., closing) > 0.1);
+            assert_eq!(sidebar_veil_opacity(1., closing), 0.);
+        }
     }
 
     #[test]

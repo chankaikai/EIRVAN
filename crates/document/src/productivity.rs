@@ -1002,6 +1002,22 @@ pub fn clip_site_rule(url: &str) -> Option<ClipSiteRule> {
             title_markers: &["note-title", "title"],
             author_markers: &["author-name", "author"],
         }
+    } else if host == "baike.baidu.com" {
+        // 百度百科：正文在 main-content（新版类名带哈希后缀时
+        // 靠 lemma-summary/basic-info 等稳定片段兜底，
+        // readability 再兜底）；图片 bkimg 防盗链，靠剪藏
+        // 下载本地化（Referer）显示。
+        ClipSiteRule {
+            site_name: "百度百科",
+            content_markers: &[
+                "main-content",
+                "J-lemma-content",
+                "lemma-content",
+                "lemma-summary",
+            ],
+            title_markers: &["lemmaWgt-lemmaTitle-title", "J-lemma-title", "lemma-title"],
+            author_markers: &[],
+        }
     } else if host.contains("wikipedia.org") {
         ClipSiteRule {
             site_name: "维基百科",
@@ -1474,6 +1490,14 @@ pub fn clip_blocked_reason(html: &str, markdown: &str) -> Option<&'static str> {
         ("打开小红书", "小红书网页版常常只给壳，正文要在 App 里看"),
         ("打开微博", "微博网页版常常只给壳，正文要在 App 里看"),
         ("打开知乎", "知乎网页版常常只给壳，正文要在 App 里看"),
+        (
+            "百度安全验证",
+            "百度百科弹了安全验证，自动抓取过不去；可在浏览器打开词条后复制正文粘贴剪藏",
+        ),
+        (
+            "请输入验证码",
+            "网站弹了验证码，自动抓取过不去；可在浏览器打开后复制正文粘贴剪藏",
+        ),
     ];
     WALLS
         .iter()
@@ -1527,6 +1551,133 @@ pub fn clip_from_pasted(pasted: &str, source_url: &str) -> ClippedPage {
             .map(|rule| rule.site_name.to_owned())
             .unwrap_or_default(),
     }
+}
+
+/// Pick an <img> URL: lazy-load attributes beat a placeholder
+/// `src` (data: URI, blank/spacer/placeholder file), and srcset
+/// yields its largest candidate, not the first thumbnail.
+fn pick_img_src(raw_tag: &str) -> Option<String> {
+    let usable = |src: &String| {
+        !src.trim().is_empty() && !src.trim().to_ascii_lowercase().starts_with("data:")
+    };
+    let lazy = ["data-src", "data-original", "data-lazy-src", "data-url"]
+        .iter()
+        .find_map(|attr| attr_value(raw_tag, attr))
+        .filter(usable);
+    let plain = attr_value(raw_tag, "src").filter(usable);
+    let placeholder = plain.as_ref().is_some_and(|src| {
+        let lower = src.to_ascii_lowercase();
+        [
+            "placeholder",
+            "blank",
+            "spacer",
+            "1x1",
+            "transparent",
+            "loading",
+        ]
+        .iter()
+        .any(|mark| lower.contains(mark))
+    });
+    if placeholder && lazy.is_some() {
+        return lazy;
+    }
+    plain
+        .or(lazy)
+        .or_else(|| attr_value(raw_tag, "srcset").and_then(|set| largest_srcset(&set)))
+        .or_else(|| attr_value(raw_tag, "data-srcset").and_then(|set| largest_srcset(&set)))
+}
+
+fn largest_srcset(set: &str) -> Option<String> {
+    let mut best: Option<(u32, String)> = None;
+    for candidate in set.split(',') {
+        let mut parts = candidate.split_whitespace();
+        let Some(url) = parts.next() else { continue };
+        if url.to_ascii_lowercase().starts_with("data:") {
+            continue;
+        }
+        let width = parts
+            .next()
+            .and_then(|desc| desc.strip_suffix('w'))
+            .and_then(|n| n.parse::<u32>().ok())
+            .unwrap_or(0);
+        if best.as_ref().is_none_or(|(held, _)| width >= *held) {
+            best = Some((width, url.to_owned()));
+        }
+    }
+    best.map(|(_, url)| url)
+}
+
+/// Remote image URLs referenced by clipped Markdown, in order,
+/// deduplicated. The app downloads these into a local assets
+/// folder: GPUI cannot fetch http images, so a remote image
+/// rendered as alt text only (user screenshot).
+pub fn clip_remote_images(markdown: &str) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    let mut rest = markdown;
+    while let Some(at) = rest.find("![") {
+        rest = &rest[at + 2..];
+        let Some(close) = rest.find("](") else { break };
+        let inner = &rest[close + 2..];
+        let Some(end) = inner.find(')') else { break };
+        let dest = inner[..end].trim().trim_matches(['<', '>']);
+        let dest = dest.split_whitespace().next().unwrap_or_default();
+        let lower = dest.to_ascii_lowercase();
+        if (lower.starts_with("https://") || lower.starts_with("http://"))
+            && !urls.iter().any(|held| held == dest)
+        {
+            urls.push(dest.to_owned());
+        }
+        rest = &inner[end..];
+    }
+    urls
+}
+
+/// Rewrite clipped image destinations after downloading:
+/// `Some(local)` becomes the local relative path, `None`
+/// (download failed) becomes a clean link placeholder instead
+/// of raw image syntax that renders as a broken icon.
+pub fn rewrite_clip_images(markdown: &str, map: &[(String, Option<String>)]) -> String {
+    let mut out = markdown.to_owned();
+    for (url, local) in map {
+        match local {
+            Some(local) => {
+                out = out.replace(&format!("]({url})"), &format!("]({local})"));
+                out = out.replace(&format!("](<{url}>)"), &format!("]({local})"));
+            }
+            None => {
+                let needle = format!("]({url})");
+                let mut rebuilt = String::with_capacity(out.len());
+                let mut rest = out.as_str();
+                while let Some(at) = rest.find(&needle) {
+                    let head = &rest[..at];
+                    if let Some(open) = head.rfind("![") {
+                        rebuilt.push_str(&head[..open]);
+                        rebuilt.push_str("[图片：");
+                        rebuilt.push_str(&head[open + 2..]);
+                        rebuilt.push_str(&format!("]({url})"));
+                    } else {
+                        rebuilt.push_str(&rest[..at + needle.len()]);
+                    }
+                    rest = &rest[at + needle.len()..];
+                }
+                rebuilt.push_str(rest);
+                out = rebuilt;
+            }
+        }
+    }
+    // Linked images [![alt](src)](href) leak raw syntax in the
+    // preview; the image alone is the content that matters.
+    while let Some(at) = out.find("[![") {
+        let Some(mid) = out[at..].find(")](") else {
+            break;
+        };
+        let Some(end) = out[at + mid + 3..].find(')') else {
+            break;
+        };
+        let image = out[at + 1..at + mid + 1].to_owned();
+        out.replace_range(at..at + mid + 3 + end + 1, &image);
+    }
+    out
 }
 
 /// Converts fetched HTML to Markdown: drops script/style/nav/
@@ -1666,22 +1817,39 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
             "follow",
             "download-app",
             "app-guide",
+            // 百科/维基 chrome: edit links, navboxes, TOC,
+            // reference superscripts, catalogues.
+            "editsection",
+            "navbox",
+            "noprint",
+            "jump",
+            "toc",
+            "catalog",
+            "reference",
+            "ambox",
+            "hatnote",
+            "dablink",
         ];
-        let noise_block = !closing && matches!(name.as_str(), "div" | "section" | "ul" | "ol") && {
-            let ident = format!(
-                "{} {}",
-                attr_value(raw_tag, "class").unwrap_or_default(),
-                attr_value(raw_tag, "id").unwrap_or_default()
+        let noise_block = !closing
+            && matches!(
+                name.as_str(),
+                "div" | "section" | "ul" | "ol" | "span" | "sup" | "table" | "aside"
             )
-            .to_ascii_lowercase();
-            // Token match, not substring: `shared-content`,
-            // `commentary` and `ranking-table` are article
-            // content, while `share-bar` / `recommend-list`
-            // still count as chrome.
-            ident
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|token| NOISE.iter().any(|word| token == word.trim_matches('-')))
-        };
+            && {
+                let ident = format!(
+                    "{} {}",
+                    attr_value(raw_tag, "class").unwrap_or_default(),
+                    attr_value(raw_tag, "id").unwrap_or_default()
+                )
+                .to_ascii_lowercase();
+                // Token match, not substring: `shared-content`,
+                // `commentary` and `ranking-table` are article
+                // content, while `share-bar` / `recommend-list`
+                // still count as chrome.
+                ident
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|token| NOISE.iter().any(|word| token == word.trim_matches('-')))
+            };
         if skip_depth > 0 {
             if name == skip_tag {
                 if closing {
@@ -1798,24 +1966,7 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
             ("img", false) => {
                 // Lazy-loaded images keep the real URL in
                 // data-src & friends (WeChat, Zhihu, Bilibili).
-                let src = [
-                    "src",
-                    "data-src",
-                    "data-original",
-                    "data-lazy-src",
-                    "data-url",
-                ]
-                .iter()
-                .find_map(|attr| attr_value(raw_tag, attr))
-                .filter(|src| !src.is_empty() && !src.to_ascii_lowercase().starts_with("data:"))
-                .or_else(|| {
-                    attr_value(raw_tag, "srcset").and_then(|set| {
-                        set.split(',')
-                            .next()
-                            .and_then(|first| first.split_whitespace().next())
-                            .map(str::to_owned)
-                    })
-                });
+                let src = pick_img_src(raw_tag);
                 if let Some(src) = src {
                     let alt = attr_value(raw_tag, "alt")
                         .unwrap_or_default()
@@ -1838,6 +1989,25 @@ pub fn html_to_markdown(html: &str, base_url: &str) -> ClippedPage {
                     }
                 }
             }
+            ("math", false) => {
+                // Wikipedia formula: alttext carries the TeX.
+                if let Some(tex) =
+                    attr_value(raw_tag, "alttext").filter(|tex| !tex.trim().is_empty())
+                {
+                    out.push_str(&format!("${}$", tex.trim()));
+                }
+                if !raw_tag.ends_with('/') {
+                    skip_depth = 1;
+                    skip_tag = "math".to_owned();
+                }
+            }
+            ("dt", false) => {
+                push_block(&mut out);
+                out.push_str("**");
+            }
+            ("dt", true) => out.push_str("**"),
+            ("dd", false) => out.push('：'),
+            ("dd", true) => push_block(&mut out),
             ("table", false) => {
                 push_block(&mut out);
                 table_first_row = true;
@@ -2021,6 +2191,108 @@ fn t_title_fallback(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_extracts_images_relative_lazy_srcset_linked() {
+        let html = r#"<html><head><title>Safari</title></head><body><article>
+        <p>Intro text that is long enough to keep the article body around for clipping.</p>
+        <img src="/img/plains.jpg" alt="Serengeti Plains">
+        <img src="https://cdn.test/placeholder.gif" data-src="https://cdn.test/real.jpg" alt="Lazy">
+        <img srcset="https://cdn.test/small.jpg 320w, https://cdn.test/big.jpg 1600w" alt="Srcset">
+        <a href="https://example.test/safaris"><img src="https://cdn.test/linked.jpg" alt="Safaris"></a>
+        </article></body></html>"#;
+        let page = html_to_markdown(html, "https://example.test/post");
+        let md = &page.markdown;
+        assert!(
+            md.contains("![Serengeti Plains](https://example.test/img/plains.jpg)"),
+            "{md}"
+        );
+        assert!(md.contains("![Lazy](https://cdn.test/real.jpg)"), "{md}");
+        assert!(md.contains("![Srcset](https://cdn.test/big.jpg)"), "{md}");
+        let urls = clip_remote_images(md);
+        assert_eq!(urls.len(), 4, "{urls:?}");
+        // Download rewrite: local path for success, clean link
+        // placeholder for failure, nested linked image unwrapped.
+        let map: Vec<(String, Option<String>)> = urls
+            .iter()
+            .enumerate()
+            .map(|(i, url)| {
+                (
+                    url.clone(),
+                    if i == 1 {
+                        None
+                    } else {
+                        Some(format!("assets/img-{i}.jpg"))
+                    },
+                )
+            })
+            .collect();
+        let rewritten = rewrite_clip_images(md, &map);
+        assert!(rewritten.contains("](assets/img-0.jpg)"), "{rewritten}");
+        assert!(
+            rewritten.contains("[图片：Lazy](https://cdn.test/real.jpg)"),
+            "{rewritten}"
+        );
+        assert!(!rewritten.contains("[!["), "{rewritten}");
+        assert!(!rewritten.contains("placeholder.gif"), "{rewritten}");
+    }
+
+    #[test]
+    fn clip_baike_and_wikipedia_fixtures() {
+        // 百度百科 structure: summary, basic-info dl, headings,
+        // in-place album image, reference superscripts.
+        let baike = r#"<html><head><title>塞伦盖蒂_百度百科</title></head><body>
+        <div class="lemmaWgt-lemmaTitle-title"><h1>塞伦盖蒂</h1></div>
+        <div class="main-content">
+        <div class="lemma-summary"><p>塞伦盖蒂是坦桑尼亚的草原生态系统，以角马大迁徙闻名于世，面积广阔。</p></div>
+        <dl class="basicInfo-block"><dt>中文名</dt><dd>塞伦盖蒂</dd><dt>所属国家</dt><dd>坦桑尼亚</dd></dl>
+        <h2>地理环境</h2><p>草原位于东非大裂谷以西。<sup class="reference">[1]</sup></p>
+        <div class="album"><img src="https://bkimg.cdn.bcebos.com/pic/abc.jpg" alt="草原全景"></div>
+        <p>迁徙季节动物群向北移动，场面壮观，吸引全球游客前来观赏拍摄。</p>
+        </div></body></html>"#;
+        let page = html_to_markdown(baike, "https://baike.baidu.com/item/塞伦盖蒂/123");
+        assert_eq!(page.title, "塞伦盖蒂", "{}", page.markdown);
+        assert!(page.markdown.contains("## 地理环境"), "{}", page.markdown);
+        assert!(page.markdown.contains("**中文名**"), "{}", page.markdown);
+        assert!(
+            page.markdown
+                .contains("![草原全景](https://bkimg.cdn.bcebos.com/pic/abc.jpg)"),
+            "{}",
+            page.markdown
+        );
+        // Image sits between the paragraphs, not dumped at end.
+        let img_at = page.markdown.find("草原全景").unwrap();
+        let after_at = page.markdown.find("迁徙季节").unwrap();
+        assert!(img_at < after_at);
+        assert!(!page.markdown.contains("[1]"), "{}", page.markdown);
+
+        // 维基百科 structure: infobox table, editsection,
+        // math alttext, reference sup, in-place thumb image.
+        let wiki = r#"<html><head><title>质能等价 - 维基百科</title></head><body>
+        <h1 id="firstHeading">质能等价</h1>
+        <div id="mw-content-text"><div class="mw-parser-output">
+        <table class="infobox"><tr><th>提出者</th><td>爱因斯坦</td></tr><tr><th>年份</th><td>1905</td></tr></table>
+        <p>质能等价是物理学概念，公式为 <math alttext="E=mc^2"><mi>E</mi></math>，能量与质量可以互相转换。<sup class="reference">[2]</sup></p>
+        <h2><span class="mw-headline">历史</span><span class="mw-editsection">[编辑]</span></h2>
+        <figure><img src="//upload.wikimedia.org/thumb/einstein.jpg" alt="爱因斯坦"><figcaption>爱因斯坦肖像</figcaption></figure>
+        <p>该公式是狭义相对论的重要推论，影响深远，广泛应用于核物理领域研究。</p>
+        <div class="navbox">导航模板噪声</div>
+        </div></div></body></html>"#;
+        let page = html_to_markdown(wiki, "https://zh.wikipedia.org/wiki/质能等价");
+        assert_eq!(page.title, "质能等价", "{}", page.markdown);
+        assert!(page.markdown.contains("| 提出者"), "{}", page.markdown);
+        assert!(page.markdown.contains("$E=mc^2$"), "{}", page.markdown);
+        assert!(page.markdown.contains("## 历史"), "{}", page.markdown);
+        assert!(!page.markdown.contains("编辑"), "{}", page.markdown);
+        assert!(
+            page.markdown
+                .contains("![爱因斯坦](https://upload.wikimedia.org/thumb/einstein.jpg)"),
+            "{}",
+            page.markdown
+        );
+        assert!(!page.markdown.contains("导航模板噪声"), "{}", page.markdown);
+        assert!(!page.markdown.contains("[2]"), "{}", page.markdown);
+    }
 
     #[test]
     fn date_round_trip_and_weekday() {

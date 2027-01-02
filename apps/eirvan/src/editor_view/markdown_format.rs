@@ -256,6 +256,7 @@ impl EditorView {
             self.tab_mut().preview_editing = None;
             self.tab_mut().preview_edit_insert = false;
             self.preview_markup = None;
+            self.preview_markup_tab = None;
             let editor = self.tab().editor.clone();
             editor.update(cx, |editor, cx| {
                 editor.set_selected_range(doc_range, cx);

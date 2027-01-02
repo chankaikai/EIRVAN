@@ -49,6 +49,7 @@ mod music_page;
 mod optimize;
 mod plugins;
 mod productivity;
+mod progress;
 mod protected;
 mod score;
 mod service;
@@ -3261,6 +3262,11 @@ pub struct EditorView {
     /// Tab strip / per-tab bounds in window coordinates, captured by
     /// canvas overlays each frame for cross-window drop hit-testing.
     tab_strip_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Reading progress bar bounds / scrub state / tick cache
+    /// (per tab revision; scroll path never rescans).
+    progress_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    progress_dragging: bool,
+    progress_cache: progress::ProgressCache,
     tab_bounds: Rc<RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
     /// Width of this strip's drop placeholder slot, recorded by
     /// `tab_strip` each frame. The drag hit-test un-shifts tab
@@ -3322,7 +3328,7 @@ pub struct EditorView {
     /// line height / paragraph gap, as bits): when it
     /// changes, cached item heights are invalidated or the
     /// rows overlap the next paragraph.
-    preview_height_sig: std::cell::Cell<(u32, u32, u32, u32)>,
+    preview_height_sig: std::cell::Cell<(u32, u32, u32, u32, u64)>,
     /// Preview image currently selected (size toolbar target).
     selected_image: Option<usize>,
     /// Settings callout rename input + row being renamed.
@@ -3604,6 +3610,12 @@ pub struct EditorView {
     /// characters), edits rebuild the Markdown source through
     /// this. `None` while no paragraph is being edited.
     preview_markup: Option<wysiwyg::HiddenMarkup>,
+    /// Tab that owns the preview edit session above. The markup
+    /// model and block editor are window-global while
+    /// `preview_editing` is per-tab; without an owner, a stale
+    /// code block from one tab rendered inside another tab's
+    /// document (and typing would have written it there).
+    preview_markup_tab: Option<u64>,
     /// Code-block pill bar / language picker / completion state
     /// plus the picker search box (see code_block.rs).
     code_ui: code_block::CodeUi,
@@ -4848,6 +4860,9 @@ impl EditorView {
             window_id,
             window_handle: window.window_handle(),
             tab_strip_bounds: Rc::new(RefCell::new(None)),
+            progress_bounds: Rc::new(RefCell::new(None)),
+            progress_dragging: false,
+            progress_cache: Rc::new(RefCell::new(None)),
             tab_bounds: Rc::new(RefCell::new(Vec::new())),
             tab_marker_w: Cell::new(0.),
             window_screen: Rc::new(RefCell::new((0., 0., 0., 0.))),
@@ -4872,7 +4887,7 @@ impl EditorView {
             table_cols_input,
             selected_table: None,
             selected_table_cell: None,
-            preview_height_sig: std::cell::Cell::new((0, 0, 0, 0)),
+            preview_height_sig: std::cell::Cell::new((0, 0, 0, 0, 0)),
             selected_image: None,
             callout_title_input,
             callout_editing: None,
@@ -5035,6 +5050,7 @@ impl EditorView {
             history_scroll: gpui::ScrollHandle::new(),
             block_editor,
             preview_markup: None,
+            preview_markup_tab: None,
             code_ui: code_block::CodeUi::default(),
             code_lang_search,
             tool_search,
@@ -5514,6 +5530,7 @@ impl EditorView {
     }
 
     fn push_tab(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_preview_edit_session(window, cx);
         self.close_transient_popups(cx);
         self.close_transient_overlays();
         let tab = self.make_tab(session, window, cx);
@@ -5569,15 +5586,44 @@ impl EditorView {
         self.code_ui.caret_cache = None;
     }
 
+    /// Whether the window-global preview edit session (markup
+    /// model + block editor) belongs to the active tab.
+    fn preview_edit_owned(&self) -> bool {
+        self.preview_markup.is_some()
+            && self.preview_markup_tab == Some(self.tab().id)
+            && self.tab().preview_editing.is_some()
+    }
+
+    /// End the preview edit session completely: markup model,
+    /// owner, every tab's editing index, and the shared block
+    /// editor's text. Called on every tab switch/open/close so
+    /// no code/diagram/score block can leak across documents.
+    /// Edits already applied live, so nothing is lost.
+    fn end_preview_edit_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_markup = None;
+        self.preview_markup_tab = None;
+        for tab in &mut self.tabs {
+            tab.preview_editing = None;
+            tab.preview_edit_insert = false;
+        }
+        let editor = self.block_editor.clone();
+        editor.update(cx, |editor, cx| {
+            if !editor.value().is_empty() {
+                editor.set_value("", window, cx);
+            }
+        });
+    }
+
     fn activate_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index >= self.tabs.len() {
             return;
         }
         // Focus-paragraph edits apply live, so leaving a tab ends
-        // its preview caret; the shared focus editor must not
-        // carry text across tabs.
-        self.tab_mut().preview_editing = None;
-        self.tab_mut().preview_edit_insert = false;
+        // its preview caret. End the whole session (markup +
+        // owner + every tab's index + editor text): clearing
+        // only the outgoing tab left the incoming tab able to
+        // render the old tab's code block in its document.
+        self.end_preview_edit_session(window, cx);
         // Block-indexed selection/popup state belongs to the
         // old tab's document; carrying it over pointed the
         // toolbar at an unrelated block in the new tab (the
@@ -5823,6 +5869,7 @@ impl EditorView {
         if index >= self.tabs.len() {
             return;
         }
+        self.end_preview_edit_session(window, cx);
         self.close_transient_popups(cx);
         self.close_transient_overlays();
         self.tabs.remove(index);
@@ -11733,6 +11780,7 @@ impl EditorView {
             None => display.len(),
         };
         self.preview_markup = Some(markup);
+        self.preview_markup_tab = Some(self.tab().id);
         self.selected_table = None;
         self.selected_table_cell = None;
         self.selected_image = None;
@@ -11766,6 +11814,7 @@ impl EditorView {
         self.tab_mut().preview_editing = None;
         self.tab_mut().preview_edit_insert = false;
         self.preview_markup = None;
+        self.preview_markup_tab = None;
         cx.notify();
     }
 
@@ -11822,8 +11871,25 @@ impl EditorView {
         let Some(index) = self.tab().preview_editing else {
             return false;
         };
-        if self.tab().preview_edit_insert || self.editor_locked(cx) {
+        if self.editor_locked(cx) {
             return false;
+        }
+        // The append slot (empty line under the last block) is
+        // exactly where Backspace must re-enter that block;
+        // it used to early-return here, a dead key under every
+        // code block / callout.
+        if self.tab().preview_edit_insert {
+            let selection = self.block_editor.read(cx).selected_range();
+            if selection.start != 0 || selection.end != 0 {
+                return false;
+            }
+            let blocks = self.tab().session.blocks();
+            if blocks.is_empty() {
+                return false;
+            }
+            self.start_block_edit(blocks.len() - 1, None, window, cx);
+            cx.notify();
+            return true;
         }
         let selection = self.block_editor.read(cx).selected_range();
         if selection.start != 0 || selection.end != 0 {
@@ -11838,7 +11904,7 @@ impl EditorView {
         if let Some(markup) = self.preview_markup.as_ref()
             && wysiwyg::is_structural_block(markup.source())
         {
-            if !wysiwyg::is_empty_fenced_block(markup.source()) {
+            if !wysiwyg::is_empty_structural_block(markup.source()) {
                 return false;
             }
             let blocks = self.tab().session.blocks();
@@ -11874,11 +11940,24 @@ impl EditorView {
             return false;
         };
         let prev_source = prev.text.trim_end().to_owned();
-        if !matches!(
+        let previous_is_plain = matches!(
             markdown_preview::classify(prev_source.trim()),
             markdown_preview::BlockKind::Plain | markdown_preview::BlockKind::TaskList
-        ) {
-            return false;
+        ) && !wysiwyg::is_structural_block(&prev_source);
+        match wysiwyg::backspace_at_start(true, previous_is_plain) {
+            wysiwyg::BackspaceAtStart::EnterPrevious => {
+                // Empty line under a code block / callout /
+                // table / score / formula: Backspace moves
+                // the caret into that block's end so deleting
+                // continues inside it (it used to be a dead
+                // key). The empty block below is dropped by
+                // the edit-session switch.
+                self.start_block_edit(index - 1, None, window, cx);
+                cx.notify();
+                return true;
+            }
+            wysiwyg::BackspaceAtStart::Nothing => return false,
+            wysiwyg::BackspaceAtStart::Merge => {}
         }
         let Some(markup) = self.preview_markup.as_ref() else {
             return false;
@@ -11929,6 +12008,11 @@ impl EditorView {
     /// differs, caret anchored through the source.
     fn apply_block_edit(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor_locked(cx) {
+            return;
+        }
+        // A change event from a session owned by another tab
+        // must not write that tab's block into this document.
+        if self.preview_markup_tab != Some(self.tab().id) {
             return;
         }
         let Some(index) = self.tab().preview_editing else {
@@ -11992,6 +12076,12 @@ impl EditorView {
         };
         let insert = self.tab().preview_edit_insert;
         self.doc_snapshot(false, cx);
+        // No auto empty last line inside a fence/math block in
+        // what is written back (saved Markdown / rendered card /
+        // copied code). The editor display keeps the user's
+        // fresh Enter line while typing; only the stored block
+        // is normalised.
+        let value = &wysiwyg::strip_fence_trailing_blank_lines(value);
         let edited = if value.trim().is_empty() {
             String::new()
         } else {
@@ -12091,6 +12181,7 @@ impl EditorView {
                 self.tab_mut().preview_editing = None;
                 self.tab_mut().preview_edit_insert = false;
                 self.preview_markup = None;
+                self.preview_markup_tab = None;
             }
         } else {
             // Ordinary one-paragraph edit (or the append slot
@@ -12227,6 +12318,9 @@ impl EditorView {
         // Annotate the tab the dialog was opened from, even if the
         // user switched tabs meanwhile.
         if let Some(index) = self.tab_index(dialog.tab_id) {
+            if index != self.active {
+                self.end_preview_edit_session(window, cx);
+            }
             self.active = index;
         }
         self.add_annotation_flow(dialog.block, dialog.quote, kind, window, cx);
@@ -12423,11 +12517,14 @@ impl EditorView {
         let cache = self.image_cache.clone();
         move |uri| {
             let target = uri.as_ref();
-            if target.starts_with("http://")
-                || target.starts_with("https://")
-                || target.starts_with("data:")
-            {
+            if target.starts_with("data:") {
                 return uri.clone().into();
+            }
+            if target.starts_with("http://") || target.starts_with("https://") {
+                // GPUI does not fetch http images; a placeholder
+                // beats a broken icon + raw syntax. Clipped
+                // pages download images locally instead.
+                return placeholder_image().into();
             }
             if let Some(image) = embedded.get(target) {
                 return image.clone().into();
@@ -12896,7 +12993,14 @@ impl EditorView {
         let left = self.left_desired && width >= px(760.);
         let right = self.right_desired && width >= px(980.);
         for kind in PanelKind::ALL {
-            if kind == PanelKind::Document || !self.panels.is_present(kind) {
+            if kind == PanelKind::Document {
+                continue;
+            }
+            if !self.panels.is_present(kind) {
+                // An absent panel left visible=true keeps its
+                // tab group (and its split size) alive as a
+                // blank white pane after the side folds.
+                self.panels.set_visible(kind, false);
                 continue;
             }
             if self.is_minimized(kind) {
@@ -13122,6 +13226,7 @@ impl EditorView {
     }
 
     fn close_panel(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
+        let side = self.panel_side(kind, cx);
         // Capture the exact group/index/size before removal so
         // reopening (even after restart) returns it there.
         self.refresh_panel_memory(cx);
@@ -13133,6 +13238,10 @@ impl EditorView {
             self.show_history = false;
         }
         self.minimized.retain(|(held, _)| *held != kind);
+        self.panels.set_visible(kind, false);
+        if let Some(left) = side {
+            self.fold_side_if_empty(left, cx);
+        }
         self.sync_dock_state(cx);
         self.schedule_layout_save(cx);
         cx.notify();
@@ -13199,6 +13308,32 @@ impl EditorView {
         }
     }
 
+    /// After a panel minimises/closes, if nothing visible is
+    /// left on its side, fold the side flag too. Leaving
+    /// `*_desired = true` over an empty side desynced the
+    /// state machine (user repro: status-bar pomodoro opened,
+    /// clicked again to minimise, blank white pane remained
+    /// and the side toggle / workspace icons then seemed
+    /// dead — the first toggle click only flipped the stale
+    /// flag with no visible change).
+    fn fold_side_if_empty(&mut self, left: bool, cx: &App) {
+        let others = PanelKind::ALL.into_iter().any(|other| {
+            other != PanelKind::Document
+                && self.panels.is_present(other)
+                && !self.is_minimized(other)
+                && self.panel_side(other, cx) == Some(left)
+        });
+        if side_should_fold(others) {
+            if left {
+                self.left_desired = false;
+                self.left_open = false;
+            } else {
+                self.right_desired = false;
+                self.right_open = false;
+            }
+        }
+    }
+
     /// Shrink a workspace to an icon under its side's drawer
     /// button. The panel keeps its dock place (just hidden), so
     /// restoring puts it back exactly where it was; closing is
@@ -13212,6 +13347,7 @@ impl EditorView {
         self.minimized.push((kind, left));
         self.sidebar_motion_begin(left, false, cx);
         self.set_panel_visible(kind, false, cx);
+        self.fold_side_if_empty(left, cx);
         self.sync_dock_state(cx);
         self.schedule_layout_save(cx);
         self.report(
@@ -13289,9 +13425,12 @@ impl EditorView {
                         this.dispatch(Command::SideWorkspaceIcon(kind), window, cx);
                     }))
                     .into_any_element();
-                h_flex()
-                    .items_center()
-                    .gap_0p5()
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(40.))
+                    .flex()
+                    .justify_center()
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -13307,8 +13446,18 @@ impl EditorView {
                             );
                         }),
                     )
-                    .children(float_toggle)
                     .child(icon)
+                    .children(float_toggle.map(|toggle| {
+                        // Corner badge: never widens the icon
+                        // column (that read as two icons per row
+                        // plus a stray small box).
+                        div()
+                            .absolute()
+                            .top(px(-4.))
+                            .right(px(0.))
+                            .child(toggle)
+                            .into_any_element()
+                    }))
                     .into_any_element()
             })
             .collect()
@@ -13371,7 +13520,7 @@ impl EditorView {
                 self.right_desired = false;
             }
             self.sidebar_motion_begin(left, false, cx);
-            self.apply_drawer_visibility(window, cx);
+            self.schedule_drawer_hide(left, window, cx);
             self.sync_dock_state(cx);
             self.schedule_layout_save(cx);
             cx.notify();
@@ -13762,6 +13911,57 @@ impl EditorView {
         }
     }
 
+    /// Hide a folded side only after its slide-out finishes,
+    /// keeping the real panel content mounted through the
+    /// animation. Hiding instantly left an empty white dock
+    /// shell / blank sheet flashing over the document. Every
+    /// fold path (toggle button, side icon, minimise) goes
+    /// through here; re-expanding mid-flight bumps the motion
+    /// sequence and cancels the pending hide.
+    fn schedule_drawer_hide(&mut self, left: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.dock_enabled(cx) {
+            self.apply_drawer_visibility(window, cx);
+            return;
+        }
+        let wait = if left {
+            self.chrome.left_anim
+        } else {
+            self.chrome.right_anim
+        };
+        let seq = if left {
+            self.chrome.left_seq
+        } else {
+            self.chrome.right_seq
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let current = if left {
+                    this.chrome.left_seq
+                } else {
+                    this.chrome.right_seq
+                };
+                // A later motion (minimise, other toggle) bumps
+                // the seq and used to cancel this hide forever,
+                // leaving a blank pane where the folded side
+                // was. Hiding is idempotent: apply whenever the
+                // side is still desired-closed.
+                let still_closed = if left {
+                    !this.left_desired
+                } else {
+                    !this.right_desired
+                };
+                if current == seq || still_closed {
+                    this.apply_drawer_visibility(window, cx);
+                    this.sanitize_dock_sizes(window, cx);
+                    this.sync_dock_state(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Sidebar toggle (Adobe-style): one click folds/expands
     /// a whole side. Before folding, the side's existing
     /// workspaces are checked by position — they fold away
@@ -13796,36 +13996,7 @@ impl EditorView {
                 self.apply_drawer_visibility(window, cx);
                 self.sanitize_dock_sizes(window, cx);
             } else {
-                // Keep the content mounted while the veil
-                // slides over it; hiding instantly left a
-                // blank white box sliding over the document.
-                let wait = if left {
-                    self.chrome.left_anim
-                } else {
-                    self.chrome.right_anim
-                };
-                let seq = if left {
-                    self.chrome.left_seq
-                } else {
-                    self.chrome.right_seq
-                };
-                cx.spawn_in(window, async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        let current = if left {
-                            this.chrome.left_seq
-                        } else {
-                            this.chrome.right_seq
-                        };
-                        if current == seq {
-                            this.apply_drawer_visibility(window, cx);
-                            this.sanitize_dock_sizes(window, cx);
-                            this.sync_dock_state(cx);
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                self.schedule_drawer_hide(left, window, cx);
             }
             self.sync_dock_state(cx);
             // Sidebar fold state is part of the layout; persist
@@ -14017,6 +14188,7 @@ impl EditorView {
                 .size_full()
                 .min_w_0()
                 .children((!self.focus_mode).then(|| self.tab_strip(cx)))
+                .child(self.reading_progress_bar(cx))
                 .child(
                     if self.folder_active && self.folder_tab.is_some() && !library_panel {
                         self.folder_view(cx)
@@ -14315,6 +14487,8 @@ impl EditorView {
         self.close_transient_popups(cx);
         self.tab_mut().preview_editing = None;
         self.tab_mut().preview_edit_insert = false;
+        self.preview_markup = None;
+        self.preview_markup_tab = None;
         let keep = self.shared.settings().keep_last_state;
         let default_split = self.shared.settings().default_source_split;
         let tab = self.tab_mut();
@@ -22956,7 +23130,14 @@ impl EditorView {
             (blocks, block_ids, highlighted)
         };
         // Read-only surfaces never show the expanded source form.
-        let editing = if editable { tab.preview_editing } else { None };
+        // The edit session must belong to THIS tab: a stale
+        // session from another tab rendered its code block
+        // inside this document.
+        let editing = if editable {
+            preview_session_editing(self.preview_markup_tab, tab.id, tab.preview_editing)
+        } else {
+            None
+        };
         let item_count = blocks.len().max(editing.map_or(0, |i| i + 1));
         // Keep the list's item count in sync without losing scroll.
         let known = tab.preview_items.get();
@@ -22979,11 +23160,15 @@ impl EditorView {
                 settings.clamped_editor_font_scale().to_bits(),
                 settings.clamped_editor_line_height().to_bits(),
                 settings.clamped_paragraph_spacing().to_bits(),
-                // Selection toolbars float (no height change),
-                // so they are not part of the signature.
+                // Selection toolbars sit in flow under the block
+                // (they used to float over the next paragraph);
+                // selection changes item height, so it is part
+                // of the signature.
+                (self.selected_table.map_or(0, |i| i as u64 + 1) << 32)
+                    | self.selected_image.map_or(0, |i| i as u64 + 1),
             );
             if self.preview_height_sig.get() != sig {
-                let first = self.preview_height_sig.get() == (0, 0, 0, 0);
+                let first = self.preview_height_sig.get() == (0, 0, 0, 0, 0);
                 self.preview_height_sig.set(sig);
                 if !first && item_count > 0 {
                     tab.preview_list.splice(0..item_count, item_count);
@@ -23055,6 +23240,24 @@ impl EditorView {
         } else {
             None
         };
+        // Callout being edited keeps its card frame + colour,
+        // same as rendered — clicking in must not strip the
+        // card down to raw text.
+        let focus_callout_color = self.preview_markup.as_ref().and_then(|markup| {
+            match markdown_preview::classify(markup.source().trim()) {
+                markdown_preview::BlockKind::Callout(id, _, _) => {
+                    let hex = callout_defs
+                        .iter()
+                        .find(|(held, _, _)| *held == id)
+                        .map(|(_, _, color)| color.clone())
+                        .unwrap_or_else(|| "#57606a".to_owned());
+                    Some(rgb(
+                        u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0x57606a)
+                    ))
+                }
+                _ => None,
+            }
+        });
         // Exact rendered metrics, or clicking a block jumps:
         // headings render at absolute sizes (markdown_preview
         // table, unscaled by the font-scale setting) and code
@@ -23236,11 +23439,19 @@ impl EditorView {
                                     .px_2()
                                     .py_2()
                             })
+                            .when_some(focus_callout_color, |this, color| {
+                                this.rounded(px(design::radius::CARD))
+                                    .border_1()
+                                    .border_color(color.opacity(0.45))
+                                    .bg(color.opacity(0.08))
+                                    .px_3()
+                                    .py_2()
+                            })
                             .child(
                                 h_flex()
                                     .items_start()
                                     .children(focus_gutter.then(|| {
-                                        let lines = focus_display.lines().count().max(1);
+                                        let lines = focus_display.split('\n').count().max(1);
                                         v_flex()
                                             .flex_none()
                                             .w(px(30.))
@@ -23721,14 +23932,14 @@ impl EditorView {
                 // instead of growing the block: selecting a
                 // table/image must not shift every line below
                 // (no layout jump unless text wraps).
-                .children(toolbar.map(|toolbar| {
-                    div()
-                        .absolute()
-                        .left(px(8.))
-                        .bottom(px(-34.))
-                        .child(toolbar)
-                        .into_any_element()
-                }))
+                // Toolbar in flow under the block: floating it
+                // over the following paragraph covered body text
+                // (user screenshot). Selecting pushes text down
+                // once instead of hiding it.
+                .children(
+                    toolbar
+                        .map(|toolbar| div().pt_1().pl(px(8.)).child(toolbar).into_any_element()),
+                )
                 .into_any_element()
         })
         .size_full();
@@ -30908,6 +31119,8 @@ impl Render for EditorView {
                         // with the resident Adobe-style icon bar
                         // of that side's workspaces under it.
                         v_flex()
+                            .flex_none()
+                            .w(px(40.))
                             .gap_1()
                             .items_center()
                             .child(
@@ -31027,6 +31240,8 @@ impl Render for EditorView {
                         // with that side's resident workspace
                         // icons under it.
                         v_flex()
+                            .flex_none()
+                            .w(px(40.))
                             .gap_1()
                             .items_center()
                             .child(
@@ -31138,6 +31353,11 @@ impl Render for EditorView {
             // card's 设置 button really opens it.
             .children(drawer_below)
             .children(self.presentation_overlay(cx))
+            // Focus mode exit pill: fixed top-right, always
+            // visible; Esc/Ctrl+Alt+F also exit.
+            .children(self.focus_mode.then(|| {
+                self.immersive_exit_button("focus-exit", "退出专注", Command::ToggleFocusMode, cx)
+            }))
             .children(self.tool_dialog_wrap("word-goal", self.word_goal_overlay(cx), cx))
             .children(self.tool_dialog_wrap("quick-capture", self.quick_capture_overlay(cx), cx))
             .children(self.tool_dialog_wrap("ocr", self.ocr_overlay(cx), cx))
@@ -31246,6 +31466,12 @@ fn sidebar_icon_folds(displayed: bool, minimized: bool, side_expanded: bool) -> 
     displayed && !minimized && side_expanded
 }
 
+/// A side with no visible panel left must fold its flag, or
+/// the toggle/icon state desyncs from what is on screen.
+fn side_should_fold(any_other_visible: bool) -> bool {
+    !any_other_visible
+}
+
 /// Layout migration for the Adobe sidebar rule: minimised
 /// entries on a folded side came from the seventeenth pass
 /// auto-minimising on drawer close, so they are dropped
@@ -31268,9 +31494,46 @@ fn prune_folded_minimized(
         .collect()
 }
 
+/// Pure decision behind the preview edit-session guard: the
+/// session renders/writes only in the tab that owns it, at
+/// that tab's editing index. Any other tab (stale index from
+/// an earlier visit, session left by a switch path that did
+/// not end it) sees no editing block at all.
+fn preview_session_editing(
+    owner: Option<u64>,
+    tab_id: u64,
+    tab_editing: Option<usize>,
+) -> Option<usize> {
+    if owner == Some(tab_id) {
+        tab_editing
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_edit_session_never_crosses_tabs() {
+        // Untitled (tab 1) editing its code block at index 0;
+        // the question-bank tab (tab 2) still carries a stale
+        // editing index from an earlier click. Switching to
+        // tab 2 must show no editing block there (the code
+        // block used to appear inside that document), and
+        // switching back shows nothing until re-clicked
+        // because the switch ends the session (owner None).
+        assert_eq!(preview_session_editing(Some(1), 1, Some(0)), Some(0));
+        assert_eq!(preview_session_editing(Some(1), 2, Some(9)), None);
+        assert_eq!(preview_session_editing(Some(1), 2, None), None);
+        assert_eq!(preview_session_editing(None, 1, Some(0)), None);
+        assert_eq!(preview_session_editing(None, 2, Some(9)), None);
+        // Same rule for diagram/score blocks: they share this
+        // session, so ownership is block-kind agnostic.
+        assert_eq!(preview_session_editing(Some(7), 8, Some(3)), None);
+        assert_eq!(preview_session_editing(Some(7), 7, Some(3)), Some(3));
+    }
 
     #[test]
     fn glass_alpha_snaps_to_tiers_with_custom_background_floor() {
@@ -31553,6 +31816,11 @@ mod tests {
         assert!(sidebar_icon_folds(true, false, true));
         // Showing but side flagged folded (narrow): expand.
         assert!(!sidebar_icon_folds(true, false, false));
+        // Pomodoro repro: minimising the last visible panel on
+        // a side folds the side flag, so the toggle/icon next
+        // click opens instead of flipping a stale flag.
+        assert!(side_should_fold(false));
+        assert!(!side_should_fold(true));
     }
 
     #[test]

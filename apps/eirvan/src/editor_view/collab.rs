@@ -387,6 +387,7 @@ impl EditorView {
         self.tab_mut().session.set_text(text);
         self.tab_mut().preview_editing = None;
         self.preview_markup = None;
+        self.preview_markup_tab = None;
         let editor = self.tab().editor.clone();
         let caret = editor.read(cx).selected_range().start.min(text.len());
         editor.update(cx, |editor, cx| {

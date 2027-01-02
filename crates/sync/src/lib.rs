@@ -913,6 +913,62 @@ pub fn fetch_web_page_final(url: &str) -> Result<(String, String), SyncError> {
     Ok((final_url, decode_html_bytes(&bytes)))
 }
 
+/// Download one clipped image (http/https only, 16 MiB cap,
+/// page as Referer — many CDNs 403 without it). Returns the
+/// bytes and the response content type for extension choice.
+pub fn fetch_clip_image(url: &str, referer: &str) -> Result<(Vec<u8>, String), SyncError> {
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("https://") && !lower.starts_with("http://") {
+        return Err(config_err(t("图片地址要以 https:// 或 http:// 开头")));
+    }
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .proxy(system_proxy())
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build(),
+    );
+    let request = ureq::http::Request::builder()
+        .method(ureq::http::Method::GET)
+        .uri(url)
+        .header(
+            "user-agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        )
+        .header("accept", "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.8")
+        .header("referer", referer)
+        .body(Vec::new())
+        .map_err(|e| remote_err(tf("请求组装失败：{error}", &[("error", e.to_string())])))?;
+    let mut response = agent
+        .run(request)
+        .map_err(|e| remote_err(tf("下载图片失败：{error}", &[("error", e.to_string())])))?;
+    let status = response.status().as_u16();
+    if !(200..=299).contains(&status) {
+        return Err(remote_err(tf(
+            "图片返回 {status}",
+            &[("status", status.to_string())],
+        )));
+    }
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .with_config()
+        .limit(16 * 1024 * 1024)
+        .reader()
+        .read_to_end(&mut bytes)
+        .map_err(|e| remote_err(tf("读图片失败：{error}", &[("error", e.to_string())])))?;
+    if bytes.is_empty() {
+        return Err(remote_err(t("图片是空的")));
+    }
+    Ok((bytes, content_type))
+}
+
 /// System proxy (env, else Windows WinINET registry) so
 /// clipping works where direct connections are blocked.
 /// Cached for 60s: the registry lookup spawns `reg.exe` twice,

@@ -537,6 +537,10 @@ impl EditorView {
     /// Called on every block-editor change; only fires inside a
     /// fenced code block.
     pub(super) fn update_code_completion_preview(&mut self, cx: &mut Context<Self>) {
+        if !self.preview_edit_owned() {
+            self.code_completion_close(cx);
+            return;
+        }
         self.capture_caret_cache(cx);
         // IME composition: the prefix is pinyin, not code, and
         // Enter/number keys belong to the candidate window.
@@ -617,7 +621,7 @@ impl EditorView {
     /// Ctrl+Space: force completion open at the caret.
     pub(super) fn code_completion_force(&mut self, cx: &mut Context<Self>) {
         self.capture_caret_cache(cx);
-        if self.tab().preview_editing.is_some() {
+        if self.preview_edit_owned() {
             let value = self.block_editor.read(cx).value().to_string();
             let cursor = self.block_editor.read(cx).selected_range().end;
             if let Some(parsed) = self
@@ -1741,6 +1745,10 @@ impl EditorView {
             let detail = match item.source {
                 CandidateSource::LanguageKeyword => tf(
                     "{lang} 关键词",
+                    &[("lang", language(&current.lang_id).name.to_owned())],
+                ),
+                CandidateSource::BuiltinFunction => tf(
+                    "{lang} 内置函数",
                     &[("lang", language(&current.lang_id).name.to_owned())],
                 ),
                 CandidateSource::BuiltinType => tf(

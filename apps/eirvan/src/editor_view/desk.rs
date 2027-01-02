@@ -1428,8 +1428,7 @@ impl EditorView {
                         )
                         .child(
                             Button::new("reading-exit")
-                                .ghost()
-                                .small()
+                                .primary()
                                 .icon(gpui_kit_assets::IconName::Close)
                                 .label(t("退出阅读"))
                                 .on_click(cx.listener(|this, _, window, cx| {

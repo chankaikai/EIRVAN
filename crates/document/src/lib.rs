@@ -5,6 +5,7 @@
 pub mod assist;
 mod blocks;
 pub mod code;
+pub mod code_builtins;
 pub mod desk;
 pub mod export;
 pub mod format;

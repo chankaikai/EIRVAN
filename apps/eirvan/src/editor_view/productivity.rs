@@ -20,14 +20,55 @@
 use super::*;
 use eirvan_document::productivity::{
     ClippedPage, Pomodoro, PomodoroConfig, PomodoroEvent, PomodoroPhase, WritingStats,
-    civil_from_days, clip_blocked_reason, clip_file_name, clip_from_pasted, clip_note, format_date,
-    has_tag, heat_level, heatmap_cell_px, heatmap_columns, html_to_markdown, local_day, month_grid,
-    normalize_tag, parse_tags, tag_counts, validate_clip_url,
+    civil_from_days, clip_blocked_reason, clip_file_name, clip_from_pasted, clip_note,
+    clip_remote_images, format_date, has_tag, heat_level, heatmap_cell_px, heatmap_columns,
+    html_to_markdown, local_day, month_grid, normalize_tag, parse_tags, rewrite_clip_images,
+    tag_counts, validate_clip_url,
 };
 use std::collections::BTreeMap;
 
 pub(super) type SharedPomodoro = Rc<RefCell<Pomodoro>>;
 pub(super) type SharedWritingStats = Rc<RefCell<WritingStats>>;
+
+/// Local file name for a downloaded clip image: sanitised URL
+/// basename + index (collision-proof), extension from the URL
+/// or the response content type.
+fn clip_image_name(url: &str, content_type: &str, index: usize) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let base = path.rsplit('/').next().unwrap_or_default();
+    let (stem, ext) = match base.rsplit_once('.') {
+        Some((stem, ext))
+            if (2..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            (stem, ext.to_ascii_lowercase())
+        }
+        _ => (
+            base,
+            match content_type.split(';').next().unwrap_or_default().trim() {
+                "image/png" => "png",
+                "image/gif" => "gif",
+                "image/webp" => "webp",
+                "image/svg+xml" => "svg",
+                "image/avif" => "avif",
+                _ => "jpg",
+            }
+            .to_owned(),
+        ),
+    };
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let stem = stem.trim_matches('-');
+    let stem = if stem.is_empty() { "image" } else { stem };
+    format!("{stem}-{index}.{ext}")
+}
 
 pub(super) fn writing_stats_path() -> PathBuf {
     eirvan_settings::user_data_dir().join("writing-stats.json")
@@ -704,14 +745,39 @@ impl EditorView {
                 .spawn(async move {
                     let (final_url, html) =
                         eirvan_sync::fetch_web_page_final(&url).map_err(|e| e.to_string())?;
-                    let page = html_to_markdown(&html, &final_url);
+                    let mut page = html_to_markdown(&html, &final_url);
                     let url = final_url;
                     let blocked = clip_blocked_reason(&html, &page.markdown);
-                    Ok::<(String, ClippedPage, Option<&'static str>), String>((
-                        url.clone(),
-                        page,
-                        blocked,
-                    ))
+                    // Download body images into a local assets
+                    // folder next to the clip: GPUI cannot fetch
+                    // http images, so remote references rendered
+                    // as alt text / broken icons. Failures become
+                    // a clean link placeholder, never raw syntax.
+                    let mut images: Vec<(String, Vec<u8>)> = Vec::new();
+                    if blocked.is_none() {
+                        let mut map: Vec<(String, Option<String>)> = Vec::new();
+                        for (n, image_url) in
+                            clip_remote_images(&page.markdown).into_iter().take(40).enumerate()
+                        {
+                            match eirvan_sync::fetch_clip_image(&image_url, &url) {
+                                Ok((bytes, content_type)) => {
+                                    let name = clip_image_name(&image_url, &content_type, n);
+                                    map.push((image_url, Some(format!("assets/{name}"))));
+                                    images.push((name, bytes));
+                                }
+                                Err(_) => map.push((image_url, None)),
+                            }
+                        }
+                        if !map.is_empty() {
+                            page.markdown = rewrite_clip_images(&page.markdown, &map);
+                        }
+                    }
+                    Ok::<(
+                        String,
+                        ClippedPage,
+                        Option<&'static str>,
+                        Vec<(String, Vec<u8>)>,
+                    ), String>((url.clone(), page, blocked, images))
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {
@@ -722,7 +788,7 @@ impl EditorView {
                     return;
                 }
                 match fetched {
-                    Ok((url, page, blocked)) => {
+                    Ok((url, page, blocked, images)) => {
                         if let Some(reason) = blocked {
                             // Login/paywall/captcha shell: do not
                             // save junk; switch to the paste tab
@@ -733,7 +799,7 @@ impl EditorView {
                                 &[("reason", t(reason).to_owned())],
                             );
                             cx.notify();
-                        } else if let Some(path) = this.save_clip(&url, &page, cx) {
+                        } else if let Some(path) = this.save_clip(&url, &page, &images, cx) {
                             this.dispatch(Command::OpenTreeFile(path), window, cx);
                         }
                     }
@@ -783,7 +849,7 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if let Some(path) = self.save_clip(&source, &page, cx) {
+        if let Some(path) = self.save_clip(&source, &page, &[], cx) {
             self.dispatch(Command::OpenTreeFile(path), window, cx);
         }
     }
@@ -792,6 +858,7 @@ impl EditorView {
         &mut self,
         url: &str,
         page: &ClippedPage,
+        images: &[(String, Vec<u8>)],
         cx: &mut Context<Self>,
     ) -> Option<PathBuf> {
         if page.markdown.trim().is_empty() {
@@ -838,6 +905,16 @@ impl EditorView {
             // suffixed path produced `title-2-3-4.md`.
             path = directory.join(format!("{base_stem}-{suffix}.md"));
             suffix += 1;
+        }
+        // Downloaded clip images land in assets/ beside the
+        // note; the Markdown references them relatively.
+        if !images.is_empty() {
+            let assets = directory.join("assets");
+            if std::fs::create_dir_all(&assets).is_ok() {
+                for (name, bytes) in images {
+                    let _ = std::fs::write(assets.join(name), bytes);
+                }
+            }
         }
         match std::fs::write(&path, clip_note(page, url, today)) {
             Ok(()) => {

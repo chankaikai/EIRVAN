@@ -477,55 +477,113 @@ pub fn plain_text(text: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slide {
     pub title: String,
+    /// Plain-text lines (fallback / search); NOT what the
+    /// presentation overlay renders.
     pub lines: Vec<String>,
+    /// Raw Markdown body of this slide (heading excluded).
+    /// Presentation renders this through the same preview
+    /// pipeline as the editor — code highlighted with line
+    /// numbers, diagrams drawn, scores rendered — instead of
+    /// flattening everything to plain text lines.
+    pub markdown: String,
 }
 
 /// Split by H1/H2 headings into slides. Content before the first
 /// heading becomes a title slide named `doc_title`. No headings at
-/// all: one slide with everything.
+/// all: one slide with everything. Headings inside fenced blocks
+/// do not split. Long slides are NOT paginated: the overlay
+/// scrolls, so a code/diagram/score block is never cut in half.
 pub fn split_slides(doc_title: &str, markdown: &str) -> Vec<Slide> {
-    let mut slides: Vec<Slide> = Vec::new();
-    let mut current = Slide {
-        title: doc_title.to_owned(),
-        lines: Vec::new(),
-    };
+    let mut raw: Vec<(String, String)> = Vec::new();
+    let mut title = doc_title.to_owned();
+    let mut body = String::new();
     let mut started = false;
-    for block in parse_blocks(markdown) {
-        match block {
-            ExportBlock::Heading(level, text) if level <= 2 => {
-                if started || !current.lines.is_empty() {
-                    slides.push(std::mem::replace(
-                        &mut current,
-                        Slide {
-                            title: plain_text(&text),
-                            lines: Vec::new(),
-                        },
+    let mut fence: Option<char> = None;
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        let fence_mark = if trimmed.starts_with("```") {
+            Some('`')
+        } else if trimmed.starts_with("~~~") {
+            Some('~')
+        } else {
+            None
+        };
+        if let Some(mark) = fence_mark {
+            match fence {
+                None => fence = Some(mark),
+                Some(open) if open == mark => fence = None,
+                _ => {}
+            }
+            body.push_str(line);
+            body.push('\n');
+            continue;
+        }
+        let heading = if fence.is_none() {
+            let level = trimmed.chars().take_while(|c| *c == '#').count();
+            if (1..=2).contains(&level)
+                && trimmed[level..].starts_with([' ', '\t'])
+                && !trimmed[level..].trim().is_empty()
+            {
+                Some(plain_text(trimmed[level..].trim()))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        match heading {
+            Some(text) => {
+                if started || !body.trim().is_empty() {
+                    raw.push((
+                        std::mem::replace(&mut title, text),
+                        std::mem::take(&mut body),
                     ));
                 } else {
-                    current.title = plain_text(&text);
+                    title = text;
                 }
                 started = true;
             }
-            ExportBlock::Heading(_, text) => current.lines.push(plain_text(&text)),
+            None => {
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+    }
+    raw.push((title, body));
+    raw.into_iter()
+        .map(|(title, markdown)| Slide {
+            lines: slide_lines(&markdown),
+            title,
+            markdown,
+        })
+        .collect()
+}
+
+/// Plain-text lines for one slide body (fallback rendering).
+fn slide_lines(markdown: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for block in parse_blocks(markdown) {
+        match block {
+            ExportBlock::Heading(_, text) => lines.push(plain_text(&text)),
             ExportBlock::Paragraph(text)
             | ExportBlock::Quote(text)
-            | ExportBlock::Callout(_, text, _) => current.lines.push(plain_text(&text)),
+            | ExportBlock::Callout(_, text, _) => lines.push(plain_text(&text)),
             ExportBlock::ListItem { checked, text, .. } => {
                 let mark = match checked {
                     Some(true) => "☑ ",
                     Some(false) => "☐ ",
                     None => "• ",
                 };
-                current.lines.push(format!("{mark}{}", plain_text(&text)));
+                lines.push(format!("{mark}{}", plain_text(&text)));
             }
             ExportBlock::Code(code) => {
                 for line in code.lines() {
-                    current.lines.push(line.to_owned());
+                    lines.push(line.to_owned());
                 }
             }
             ExportBlock::Table(rows, _) => {
                 for row in rows {
-                    current.lines.push(
+                    lines.push(
                         row.iter()
                             .map(|c| plain_text(c))
                             .collect::<Vec<_>>()
@@ -536,32 +594,7 @@ pub fn split_slides(doc_title: &str, markdown: &str) -> Vec<Slide> {
             ExportBlock::Rule => {}
         }
     }
-    slides.push(current);
-    // Paginate long slides: the overlay used to take(24) and
-    // silently drop the rest (and 24 large lines overflowed
-    // the window anyway). Continuation slides keep the title.
-    const LINES_PER_SLIDE: usize = 14;
-    let mut paged = Vec::new();
-    for slide in slides {
-        if slide.lines.len() <= LINES_PER_SLIDE {
-            paged.push(slide);
-            continue;
-        }
-        let chunks = slide.lines.chunks(LINES_PER_SLIDE);
-        let mut first = true;
-        for chunk in chunks {
-            paged.push(Slide {
-                title: if first {
-                    slide.title.clone()
-                } else {
-                    format!("{}（续）", slide.title)
-                },
-                lines: chunk.to_vec(),
-            });
-            first = false;
-        }
-    }
-    paged
+    lines
 }
 
 // ---------- word goal / quick capture ----------
@@ -1975,6 +2008,27 @@ mod tests {
     }
 
     #[test]
+    fn slides_keep_code_diagram_score_markdown() {
+        // Presentation renders slide.markdown through the
+        // preview pipeline; fences must survive verbatim and a
+        // heading inside a fence must not split the slide.
+        let md = "# 演示\n\n```c\n#include <stdio.h>\nint main() { return 0; }\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n```abc\nX:1\nK:C\nC D E F|\n```\n\n```rust\n# not a heading\n```\n";
+        let slides = split_slides("文档", md);
+        assert_eq!(slides.len(), 1);
+        assert_eq!(slides[0].title, "演示");
+        for needle in [
+            "```c",
+            "#include <stdio.h>",
+            "```mermaid",
+            "graph TD; A-->B",
+            "```abc",
+            "# not a heading",
+        ] {
+            assert!(slides[0].markdown.contains(needle), "missing {needle}");
+        }
+    }
+
+    #[test]
     fn export_parity_table_callout_title_and_cjk_join() {
         // Table without outer pipes + alignment + escaped pipe.
         let blocks = parse_blocks("名称 | 值\n:--- | ---:\n甲\\|乙 | 1\n");
@@ -2019,15 +2073,15 @@ mod tests {
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/F2"), "bold font used: {text:.200}");
         assert!(text.contains("(boldword)"));
-        // Long slide paginates instead of truncating.
+        // Long slides scroll in the overlay, never paginate:
+        // a block must not be cut across pages.
         let md = (0..30)
             .map(|i| format!("- 要点{i}"))
             .collect::<Vec<_>>()
             .join("\n");
         let slides = split_slides("长页", &md);
-        assert_eq!(slides.len(), 3);
-        assert_eq!(slides.iter().map(|s| s.lines.len()).sum::<usize>(), 30);
-        assert!(slides[1].title.contains("续"));
+        assert_eq!(slides.len(), 1);
+        assert_eq!(slides[0].lines.len(), 30);
     }
 
     #[test]
